@@ -1218,29 +1218,26 @@ export const BASE_BUILDINGS = [
   { id: "vault", name: "Хранилище", icon: "chest", baseCost: 1500, upgradeMult: 1.4, production: {} },
 ];
 
-/* ================= TOURNAMENT ================= */
+/* ================= ТУРНИР СЕЗОНА ================= */
+// Надстройка над реальными дуэлями: очки начисляет duelFinish, награды
+// считаются в золоте и жетонах. Кристаллы здесь не выдают: их считает только
+// сервер (DUEL_RANK_CLAIM), а клиентское состояние подделать можно.
 export const TOURNAMENT_CONFIG = {
-  freeTickets: 10,
-  ticketRefillDays: 7,
-  currencyPerWin: 10,
-  currencyPerLoss: 2,
-  seasonDurationDays: 14,
+  seasonDays: 7,
+  pointsPerWin: 3,
+  pointsPerLoss: 1,
 };
 
-export const TOURNAMENT_REWARDS = [
-  { position: 1, currency: 500, title: "Чемпион Арены" },
-  { position: 2, currency: 300, title: "Претендент" },
-  { position: 3, currency: 200, title: "Гладиатор" },
-  { position: 5, currency: 150 },
-  { position: 10, currency: 100 },
-  { position: 25, currency: 50 },
-  { position: 50, currency: 30 },
-  { position: 100, currency: 15 },
+// ~1 жетон в день + возвраты за победы: 10-15 дуэлей за сезон реалистично.
+export const TOURNAMENT_TIERS = [
+  { points: 9, gold: 2500, tokens: 1, name: "Претендент" },
+  { points: 21, gold: 8000, tokens: 2, name: "Гладиатор" },
+  { points: 36, gold: 20000, tokens: 3, name: "Чемпион Арены" },
 ];
 
 /* ================= ОФЛАЙН-ДОХОД ================= */
 // Единственный работающий AFK-механизм: накопление по offline-рейту при заходе.
-// Предел и порог — отсюда же, чтобы вкладка «AFK» не врала про другие цифры.
+// Предел и порог — отсюда же, чтобы вкладка «Офлайн» не врала про другие цифры.
 export const OFFLINE_MIN_SEC = 90;
 export const OFFLINE_CAP_SEC = 8 * 3600;
 

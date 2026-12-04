@@ -22,11 +22,11 @@ import {
   PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, petStarCost, INVITE_REWARD_GEMS,
   RUNES, RUNE_SETS,
   BASE_BUILDINGS,
-  TOURNAMENT_CONFIG, TOURNAMENT_REWARDS,
+  TOURNAMENT_CONFIG, TOURNAMENT_TIERS,
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
   OFFLINE_MIN_SEC, OFFLINE_CAP_SEC,
 } from "./data";
-import type { Action, BaseSlot, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats } from "./types";
+import type { Action, BaseSlot, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
 import { autoIlvl, getBalance, getDropPools, statValue, statRoll } from "./balanceConfig";
 
@@ -762,6 +762,31 @@ export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: 
 }
 
 /* =============== ДУЭЛИ =============== */
+export const newTournament = (): TournamentS => ({
+  season: 1, seasonEndsAt: 0, points: 0, duels: 0, wins: 0, claimed: [],
+});
+
+// Сезон заводится при первом входе и обнуляется, когда срок вышел. Вызывается
+// из loadGame, как сезон боевого пропуска: без него счётчик просто висит нулём.
+export function rollTournamentSeason(st: GameState): void {
+  const t = st.tournament;
+  const now = Date.now();
+  const next = now + TOURNAMENT_CONFIG.seasonDays * 86400000;
+  if (!t.seasonEndsAt) { st.tournament = { ...t, seasonEndsAt: next }; return; }
+  if (now < t.seasonEndsAt) return;
+  st.tournament = { season: t.season + 1, seasonEndsAt: next, points: 0, duels: 0, wins: 0, claimed: [] };
+}
+
+function gainTournamentPoints(st: GameState, win: boolean): void {
+  const t = st.tournament;
+  st.tournament = {
+    ...t,
+    points: t.points + (win ? TOURNAMENT_CONFIG.pointsPerWin : TOURNAMENT_CONFIG.pointsPerLoss),
+    duels: t.duels + 1,
+    wins: t.wins + (win ? 1 : 0),
+  };
+}
+
 export const newDuel = (): DuelS => ({
   state: "idle", mmr: 1000, tokens: DUEL_TOKENS_START, wins: 0, losses: 0,
   searchT: 0, foe: null, heroHp: 0, heroT: 0, foeT: 0, skillT: 0, foeSkillT: 0, dotDps: 0, dotT: 0,
@@ -842,6 +867,7 @@ function duelFinish(st: GameState, win: boolean): GameState {
   st.duel.reward = reward;
   st.duel.result = win ? "win" : "lose";
   st.duel.state = "result";
+  gainTournamentPoints(st, win);
   return st;
 }
 
@@ -1526,7 +1552,7 @@ export function newGame(): GameState {
     guildBoss: null,
     battlePass: { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] },
     pet: { unlocked: false, equipped: null, petId: null, owned: [], pets: {}, canLevelUp: false, level: 1, xp: 0, levelUpCost: 20 },
-    tournament: { active: false, tickets: 10, wins: 0, losses: 0, fightsLeft: 5, bestWins: 0, currency: 0, endDate: 0, seasonEndsAt: 0, canClaimReward: false, lastSeasonRank: 0, leaderboard: [] },
+    tournament: newTournament(),
     runes: { gear: {}, inventory: [] },
     base: { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 },
     social: { referred: [] },
@@ -2213,7 +2239,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!m || m.t !== "offline") return s;
       const st = { ...s, hero: { ...s.hero }, totals: { ...s.totals }, modal: null };
       // Сумму назначает серверная выдача (/api/rewards/claim), но потолок — то,
-      // что принёс этот офлайн-окон: удвоение, а не печать золота. Модалка
+      // что принёс этот уход в офлайн: удвоение, а не печать золота. Модалка
       // закрывается, иначе повторный диспатч доливает награду бесконечно.
       const gold = Math.max(0, Math.min(Math.round(Number(a.gold)) || 0, m.gold));
       const xp = Math.max(0, Math.min(Math.round(Number(a.xp)) || 0, m.xp));
@@ -2629,30 +2655,19 @@ export function reducer(s: GameState, a: Action): GameState {
       };
     }
 
-    case "TOURNAMENT_FIGHT": {
-      if (!s.tournament.active || s.tournament.tickets <= 0) return s;
-      const win = Math.random() < 0.5;
-      const currencyGain = win ? TOURNAMENT_CONFIG.currencyPerWin : TOURNAMENT_CONFIG.currencyPerLoss;
+    case "TOURNAMENT_CLAIM_TIER": {
+      const tier = TOURNAMENT_TIERS[a.index];
+      if (!tier) return s;
+      const t = s.tournament;
+      if (t.claimed.includes(a.index)) return s;
+      if (t.points < tier.points) return s;
+      const tokens = Math.min(DUEL_TOKENS_MAX, s.duel.tokens + tier.tokens);
       return {
         ...s,
-        tournament: {
-          ...s.tournament,
-          tickets: s.tournament.tickets - 1,
-          wins: win ? s.tournament.wins + 1 : s.tournament.wins,
-          losses: win ? s.tournament.losses : s.tournament.losses + 1,
-          bestWins: Math.max(s.tournament.bestWins, win ? s.tournament.wins + 1 : s.tournament.wins),
-          currency: s.tournament.currency + currencyGain,
-        },
-      };
-    }
-    
-    case "TOURNAMENT_CLAIM_REWARD": {
-      const reward = TOURNAMENT_REWARDS.find(r => r.position >= a.position);
-      if (!reward || s.tournament.currency < reward.currency) return s;
-      return {
-        ...s,
-        tournament: { ...s.tournament, currency: s.tournament.currency - reward.currency },
-        hero: { ...s.hero, gold: s.hero.gold + reward.currency * 100 },
+        hero: { ...s.hero, gold: s.hero.gold + tier.gold },
+        totals: { ...s.totals, goldEarned: s.totals.goldEarned + tier.gold },
+        duel: { ...s.duel, tokens },
+        tournament: { ...t, claimed: [...t.claimed, a.index] },
       };
     }
     
@@ -3272,14 +3287,27 @@ export function migrateState(input: GameState): GameState {
   };
   s.inv = (s.inv || []).map(it => backfillSockets(it) ?? it);
   for (const slot of SLOTS) s.equip[slot] = backfillSockets(s.equip[slot]) as GameState["equip"][typeof slot];
-  if (!s.tournament) s.tournament = { active: false, tickets: 10, wins: 0, losses: 0, fightsLeft: 5, bestWins: 0, currency: 0, endDate: 0, seasonEndsAt: 0, canClaimReward: false, lastSeasonRank: 0, leaderboard: [] };
+  // Турнир был витриной: active/tickets/currency/leaderboard никогда не
+  // заполнялись редьюсером.сейв. Если в сейве нет маркеров новой формы (duels),
+  // берём чистый слайс — иначе фейковые wins уехали бы в облако как настоящие.
+  const oldT = s.tournament as unknown as Partial<TournamentS> | undefined;
+  s.tournament = typeof oldT?.duels === "number"
+    ? {
+        season: Number(oldT?.season) || 1,
+        seasonEndsAt: Number(oldT?.seasonEndsAt) || 0,
+        points: Number(oldT?.points) || 0,
+        duels: Number(oldT?.duels) || 0,
+        wins: Number(oldT?.wins) || 0,
+        claimed: Array.isArray(oldT?.claimed) ? oldT.claimed.filter(n => Number.isInteger(n)) : [],
+      }
+    : newTournament();
   if (!s.runes) s.runes = { gear: {}, inventory: [] };
   if (!s.base) s.base = { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 };
   // Старые сейвы несли поля friends/gifts, которые никакая система не заполняла;
   // чистим их вместо переноса, чтобы в облаке не размножались мёртвые ключи.
   s.social = { referred: [...(s.social?.referred || [])] };
   // Мёртвый выбор AFK-наград: ни одна система не заполняла options, а экран
-  // обещал «x2 за рекламу» и вложенную кнопку. Остался только реальный офлайн-окон.
+  // обещал «x2 за рекламу» и вложенную кнопку. Работает только реальный доход за время отсутствия.
   delete (s as { afkRewards?: unknown }).afkRewards;
 
   return s;
@@ -3297,6 +3325,7 @@ export function loadGame(vkUserId?: number): GameState {
   }
   migrateState(s);
   rollBattlePassSeason(s);
+  rollTournamentSeason(s);
   const elapsed = (Date.now() - (s.lastSeen || Date.now())) / 1000;
   if (elapsed > OFFLINE_MIN_SEC && s.battle.enemy && !s.battle.paused) {
     const stats = getStats(s);
@@ -3307,7 +3336,7 @@ export function loadGame(vkUserId?: number): GameState {
     s.totals = { ...s.totals, goldEarned: s.totals.goldEarned + gold };
     gainXp(s, xp, true);
     s.modal = { t: "offline", gold, xp, sec };
-    // Вкладку «AFK» читает игрок уже после модалки, поэтому окно запоминаем:
+    // Вкладку «Офлайн» читает игрок уже после модалки, поэтому окно запоминаем:
     // иначе экран показывал бы «0ч 0м» и обещал награды, которых не существует.
     s.meta = { ...s.meta, lastOfflineAt: Date.now(), lastOfflineSec: sec, lastOfflineGold: gold, lastOfflineXp: xp };
   }

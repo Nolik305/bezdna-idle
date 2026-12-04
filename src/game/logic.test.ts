@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG } from "./data";
-import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX } from "./data";
+import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -940,5 +940,76 @@ describe("боевой пропуск: опыт капает, сезон зак�
     const before = fresh.battlePass;
     rollBattlePassSeason(fresh);
     expect(fresh.battlePass).toBe(before);
+  });
+});
+
+describe("турнир: сезон считается по реальным дуэлям", () => {
+  // До переделки турнир жил сам по себе: актив был false, бои не считались, а
+  // валюта покупала кристаллы. Теперь источник очков один — окончание дуэли.
+  const duelToEnd = () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = reducer(s, { type: "DUEL_SEARCH" });
+    s = reducer(s, { type: "DUEL_FOUND" });
+    s = reducer(s, { type: "DUEL_CONFIRM" });
+    if (s.duel.foe) s.duel.foe = { ...s.duel.foe, hp: 1 };
+    s.duel.heroHp = 1e9;
+    for (let i = 0; i < 40 && s.duel.state === "fight"; i++) s = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    return s;
+  };
+
+  it("законченная дуэль приносит очки сезона", () => {
+    const s = duelToEnd();
+    expect(s.duel.state).toBe("result");
+    expect(s.tournament.duels).toBe(1);
+    expect(s.tournament.wins).toBe(1);
+    expect(s.tournament.points).toBe(TOURNAMENT_CONFIG.pointsPerWin);
+  });
+
+  it("сезон заводится при входе и обнуляется по сроку", () => {
+    let s = newGame();
+    rollTournamentSeason(s);
+    expect(s.tournament.seasonEndsAt).toBeGreaterThan(Date.now());
+    const before = s.tournament;
+    rollTournamentSeason(s);
+    expect(s.tournament).toBe(before);
+
+    s.tournament = { ...s.tournament, season: 5, points: 40, duels: 15, wins: 12, claimed: [0, 1], seasonEndsAt: Date.now() - 1000 };
+    rollTournamentSeason(s);
+    expect(s.tournament.season).toBe(6);
+    expect(s.tournament.points).toBe(0);
+    expect(s.tournament.duels).toBe(0);
+    expect(s.tournament.claimed).toEqual([]);
+  });
+
+  it("ступень требует очков, выдаётся один раз и не печёт кристаллы", () => {
+    const tier = TOURNAMENT_TIERS[0];
+    let s = newGame();
+    expect(reducer(s, { type: "TOURNAMENT_CLAIM_TIER", index: 0 })).toBe(s);
+
+    s = { ...s, tournament: { ...s.tournament, points: tier.points } };
+    const before = { gold: s.hero.gold, gems: s.hero.gems, tokens: s.duel.tokens, earned: s.totals.goldEarned };
+    const claimed = reducer(s, { type: "TOURNAMENT_CLAIM_TIER", index: 0 });
+    expect(claimed.hero.gold - before.gold).toBe(tier.gold);
+    expect(claimed.totals.goldEarned - before.earned).toBe(tier.gold);
+    expect(claimed.hero.gems).toBe(before.gems);
+    expect(claimed.duel.tokens).toBe(Math.min(DUEL_TOKENS_MAX, before.tokens + tier.tokens));
+    expect(claimed.tournament.claimed).toEqual([0]);
+    expect(reducer(claimed, { type: "TOURNAMENT_CLAIM_TIER", index: 0 })).toBe(claimed);
+  });
+
+  it("старый сейв теряет мёртвые поля турнира", () => {
+    const raw = newGame();
+    raw.tournament = {
+      active: true, tickets: 10, wins: 4, losses: 2, fightsLeft: 5, bestWins: 4, currency: 900,
+      endDate: 0, seasonEndsAt: 0, canClaimReward: true, lastSeasonRank: 3, leaderboard: [],
+    } as unknown as typeof raw.tournament;
+    // migrateState возвращает копию — проверять надо её, а не входной объект.
+    expect(migrateState(raw).tournament).toEqual({ season: 1, seasonEndsAt: 0, points: 0, duels: 0, wins: 0, claimed: [] });
+
+    // Уже переехавший на новую форму сейв сохраняет реальный прогресс.
+    const kept = newGame();
+    kept.tournament = { ...kept.tournament, season: 3, points: 12, duels: 5, wins: 4, claimed: [0] };
+    expect(migrateState(kept).tournament).toEqual({ season: 3, seasonEndsAt: 0, points: 12, duels: 5, wins: 4, claimed: [0] });
   });
 });

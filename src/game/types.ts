@@ -357,19 +357,16 @@ export interface PetS {
   levelUpCost: number;
 }
 
+// Сезон дуэлей: очки растут от реальных окончаний дуэлей, ступени забираются
+// вручную до конца сезона. Старые поля (active/tickets/currency/leaderboard)
+// никогда не заполнялись редьюсером и были удалены вместе с фейковой витриной.
 export interface TournamentS {
-  active: boolean;
-  tickets: number; // бесплатные билеты (10)
-  wins: number;
-  losses: number;
-  fightsLeft: number; // оставшихся боёв
-  bestWins: number; // лучшее количество побед за сезон
-  currency: number; // валюта турнира
-  endDate: number; // дата окончания турнира
+  season: number;
   seasonEndsAt: number;
-  canClaimReward: boolean; // можно ли забрать награду
-  lastSeasonRank: number; // ранг прошлого сезона
-  leaderboard: { name: string; wins: number; losses: number; rating: number }[];
+  points: number;
+  duels: number;
+  wins: number;
+  claimed: number[]; // индексы ступеней из TOURNAMENT_TIERS
 }
 
 export interface RuneSlot {
@@ -555,8 +552,7 @@ export type Action =
   | { type: "PET_LEVEL_UP"; petId: string }
   | { type: "PET_FEED"; petId: string; itemId: number }
   | { type: "PET_STAR_UP"; petId: string }
-  | { type: "TOURNAMENT_FIGHT" }
-  | { type: "TOURNAMENT_CLAIM_REWARD"; position: number }
+  | { type: "TOURNAMENT_CLAIM_TIER"; index: number }
   | { type: "RUNE_INSERT"; gearUid: number; slotIndex: number; runeId: string; tier?: number }
   | { type: "RUNE_REMOVE"; gearUid: number; slotIndex: number }
   | { type: "SOCKET_DRILL"; itemUid: number }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX } from "./data";
-import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
+import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -940,6 +940,64 @@ describe("боевой пропуск: опыт капает, сезон зак�
     const before = fresh.battlePass;
     rollBattlePassSeason(fresh);
     expect(fresh.battlePass).toBe(before);
+  });
+});
+
+describe("загрузка сейва: миграция применяется, мусор не доживает до боя", () => {
+  const withStorage = (payload: string, fn: () => void) => {
+    const g = globalThis as { localStorage?: unknown };
+    const prev = g.localStorage;
+    g.localStorage = { getItem: () => payload, setItem: () => {}, removeItem: () => {} };
+    try {
+      fn();
+    } finally {
+      if (prev === undefined) delete g.localStorage;
+      else g.localStorage = prev;
+    }
+  };
+
+  it("сейв без новых систем получает их схему и рабочий сезон", () => {
+    const legacy = { ...newGame() } as unknown as Record<string, unknown>;
+    delete legacy.battlePass;
+    delete legacy.tournament;
+    delete legacy.social;
+    delete legacy.afkRewards;
+    withStorage(JSON.stringify(legacy), () => {
+      const s = loadGame();
+      expect(s.battlePass.level).toBe(1);
+      // сезон обязан завестись именно при загрузке: без этого пропуска нет
+      expect(s.battlePass.seasonEnd).toBeGreaterThan(Date.now());
+      expect(s.tournament.seasonEndsAt).toBeGreaterThan(Date.now());
+      expect(s.social).toEqual({ referred: [] });
+      expect((s as unknown as { afkRewards?: unknown }).afkRewards).toBeUndefined();
+    });
+  });
+
+  it("NaN, null и отрицательные числа правятся, а не уходят в интерфейс", () => {
+    const broken = newGame();
+    broken.hero.gold = NaN;
+    broken.hero.gems = -50;
+    broken.hero.level = null as unknown as number;
+    broken.shards = Number.NaN;
+    broken.zones = 999;
+    broken.battle.wave = null as unknown as number;
+    broken.battle.enemy = { ...spawnEnemy(0, 1), hp: NaN, maxHp: NaN };
+    withStorage(JSON.stringify(broken), () => {
+      const s = loadGame();
+      expect(Number.isFinite(s.hero.gold)).toBe(true);
+      expect(s.hero.gems).toBe(0);
+      expect(s.hero.level).toBe(1);
+      expect(Number.isFinite(s.shards)).toBe(true);
+      expect(s.zones).toBe(ZONES.length);
+      expect(s.battle.wave).toBeGreaterThanOrEqual(1);
+      expect(s.battle.enemy).toBeNull();
+    });
+  });
+
+  it("битый джейсон или чужой объект грузят новую игру", () => {
+    withStorage("{не джейсон", () => expect(loadGame().v).toBe(1));
+    withStorage("[]", () => expect(loadGame().battle).toBeTruthy());
+    withStorage("{\"v\":1}", () => expect(loadGame().hero.level).toBe(1));
   });
 });
 

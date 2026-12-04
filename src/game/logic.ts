@@ -3242,6 +3242,44 @@ export function migrateState(input: GameState): GameState {
       })),
     };
   }
+  // Числовая гигиена сейва. JSON с диска или из облака может принести null,
+  // строку или NaN — структура ниже это переживёт, а вот бой и интерфейс нет:
+  // NaN в hero.gold превращается в «NaN» на весь сеанс, NaN в hp останавливает
+  // фарм, а отрицательные осколки делают Алтарь бесплатным.
+  const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  const int = (v: unknown, fallback: number) => Math.round(num(v, fallback));
+  s.hero = {
+    ...s.hero,
+    level: Math.max(1, int(s.hero.level, 1)),
+    xp: Math.max(0, int(s.hero.xp, 0)),
+    gold: Math.max(0, int(s.hero.gold, 0)),
+    gems: Math.max(0, int(s.hero.gems, 0)),
+    potions: Math.max(0, int(s.hero.potions, 0)),
+    hp: num(s.hero.hp, 1),
+    skillPoints: Math.max(0, int(s.hero.skillPoints, 0)),
+  };
+  s.zones = Math.min(ZONES.length, Math.max(1, int(s.zones, 1)));
+  s.shards = Math.max(0, int(s.shards, 0));
+  s.blood = Math.max(0, int(s.blood, 0));
+  s.bestWave = Math.max(0, int(s.bestWave, 0));
+  s.portalDepth = Math.max(1, int(s.portalDepth, 1));
+  s.expeditionDepth = Math.min(EXPEDITION_MAX_TIER, Math.max(1, int(s.expeditionDepth, 1)));
+  s.pathXp = Math.max(0, int(s.pathXp, 0));
+  s.vip = Math.min(VIP_LEVELS.length - 1, Math.max(0, int(s.vip, 0)));
+  s.godstone = s.godstone == null ? null : Math.max(0, int(s.godstone, 0));
+  s.lastSeen = num(s.lastSeen, Date.now());
+  for (const k of Object.keys(s.totals) as (keyof typeof s.totals)[]) s.totals[k] = Math.max(0, int(s.totals[k], 0));
+  for (const k of Object.keys(s.resources)) s.resources[k] = Math.max(0, int(s.resources[k], 0));
+  for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
+  for (const sl of SLOTS) s.slotLevel[sl] = Math.max(0, int(s.slotLevel[sl], 0));
+  s.battle = { ...s.battle, wave: Math.max(1, int(s.battle.wave, 1)), respawnT: Math.max(0, num(s.battle.respawnT, 0)) };
+  const savedEnemy = s.battle.enemy;
+  if (savedEnemy && !(num(savedEnemy.hp, NaN) > 0) && !(num(savedEnemy.maxHp, NaN) > 0)) {
+    // Враг без валидных хитов бой не продолжит — снимаем его, респавн сам
+    // выставит respawnT и поднимет новую волну штатным путём.
+    s.battle = { ...s.battle, enemy: null, respawnT: 0 };
+  }
+
   // если герой застрял мёртвым в старом сейве — сразу воскрешаем
   if (s.hero.hp <= 0) s.hero = { ...s.hero, hp: Math.round(getStats(s).maxHp * 0.6) };
   if (s.battle.paused && s.battle.respawnT <= 0 && s.battle.enemy) s.battle.paused = false;
@@ -3314,16 +3352,22 @@ export function migrateState(input: GameState): GameState {
 }
 
 export function loadGame(vkUserId?: number): GameState {
-  let s: GameState;
+  let saved: GameState;
   try {
     const raw = localStorage.getItem(getSaveKey(vkUserId));
     if (!raw) return newGame();
-    s = JSON.parse(raw) as GameState;
-    if (!s || s.v !== 1 || !s.hero || !s.battle) return newGame();
+    const parsed = JSON.parse(raw) as GameState | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return newGame();
+    if (parsed.v !== 1 || !parsed.hero || !parsed.battle) return newGame();
+    saved = parsed;
   } catch {
     return newGame();
   }
-  migrateState(s);
+  // migrateState работает с копией и возвращает её. Раньше loadGame вызывал
+  // миграцию «в пустоту» и продолжал жить с сырым объектом: у сейва, где
+  // battlePass ещё не было, он оставался undefined, и ближай же шаг
+  // rollBattlePassSeason падал с TypeError — игра не грузилась вовсе.
+  const s = migrateState(saved);
   rollBattlePassSeason(s);
   rollTournamentSeason(s);
   const elapsed = (Date.now() - (s.lastSeen || Date.now())) / 1000;

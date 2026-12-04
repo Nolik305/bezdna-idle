@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Dispatch } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Dispatch } from "react";
 import type { Action, GameState, Stats } from "./types";
 import { getStats, loadGame, newGame, reducer, saveGame } from "./logic";
 import { registerCustomContent } from "./customContent";
@@ -6,6 +6,27 @@ import { loadBalanceConfig } from "./balanceConfig";
 import { useVk } from "../platform/vk";
 
 const Ctx = createContext<{ s: GameState; d: Dispatch<Action>; stats: Stats; cloudBooted: boolean; cloudUnreachable: boolean; playOffline: () => void } | null>(null);
+
+// Ключевые моменты — трата ресурсов / получение наград / изменение инвентаря / сброс.
+// При таких действиях пушем состояние в облако почти сразу (с дедупликацией), чтобы
+// не потерять важный прогресс, даже если приложение убьют через секунду. Обычный
+// фарм (TICK) по-прежнему сохраняется по таймеру.
+const KEY_SYNC_ACTIONS = new Set<string>([
+  "CHOOSE_CLASS", "BUY_SHOP", "LEVEL_SKILL", "LEVEL_PASSIVE",
+  "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
+  "CLAIM_SEASON_TIER", "CLAIM_AD_OFFLINE", "CLAIM_AD",
+  "UPGRADE_SLOT", "BUY_VIP", "BUY_META", "BUY_GODSTONE", "UP_GODSTONE",
+  "DUEL_RANK_CLAIM", "CRAFT", "CRAFT_SLOT", "RESET",
+  "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN", "RUN_PICK",
+  "PET_STAR_UP", "PRESTIGE_DO", "PRESTIGE_BUY_BONUS", "PRESTIGE_BUY_TALENT",
+  // Всё, что стоит или приносит вечную валюту, тоже пушим сразу: раньше эти
+  // действия терялись при убийстве приложения (пережиток ждал 15-секундного сейва).
+  "ABANDON_RUN", "RUN_CLOSE", "PARTY_CLOSE", "DUEL_CONFIRM",
+  "BATTLE_PASS_BUY_PREMIUM", "BATTLE_PASS_CLAIM_FREE", "BATTLE_PASS_CLAIM_PREMIUM",
+  "TOURNAMENT_FIGHT", "TOURNAMENT_CLAIM_REWARD", "GUILD_BOSS_CLAIM",
+  "SOCIAL_INVITE_FRIEND", "SOCIAL_CLAIM_GIFT", "ATLAS_UP", "CHOOSE_PATH",
+  "PET_UNLOCK", "PET_LEVEL_UP", "SOCKET_DRILL", "BESTIARY_CLAIM",
+]);
 
 export function GameProvider({ children }: { children: ReactNode }) {
   const [s, d] = useReducer(reducer, null, () => loadGame());
@@ -28,18 +49,6 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const lastTotals = useRef({ kills: 0, gold: 0 });
   ref.current = s;
 
-  // Ключевые моменты — трата ресурсов / получение наград / изменение инвентаря / сброс.
-  // При таких действиях пушем состояние в облако почти сразу (с дедупликацией), чтобы
-  // не потерять важный прогресс, даже если приложение убьют через секунду. Обычный
-  // фарм (TICK) по-прежнему сохраняется по таймеру.
-  const KEY_SYNC_ACTIONS = new Set<string>([
-    "CHOOSE_CLASS", "BUY_SHOP", "LEVEL_SKILL", "LEVEL_PASSIVE",
-    "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
-    "CLAIM_SEASON_TIER", "CLAIM_AD_OFFLINE", "CLAIM_AD",
-    "UPGRADE_SLOT", "BUY_VIP", "BUY_META", "BUY_GODSTONE", "UP_GODSTONE",
-    "DUEL_RANK_CLAIM", "CRAFT", "CRAFT_SLOT", "RESET",
-    "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN", "RUN_PICK",
-  ]);
   const keySyncTimer = useRef<number | null>(null);
   const flushKey = (force: boolean) => {
     if (keySyncTimer.current) { clearTimeout(keySyncTimer.current); keySyncTimer.current = null; }
@@ -57,11 +66,15 @@ export function GameProvider({ children }: { children: ReactNode }) {
     if (force) void doPush();
     else keySyncTimer.current = window.setTimeout(() => void doPush(), 1200);
   };
-  const dKey = (a: Action) => {
+  // dKey отдаётся всему UI через контекст и попадает в чужые deps, поэтому он
+  // обязан быть стабильным: провайдер перерендеривается каждые 100 мс на TICK.
+  // Свежая версия flushKey (в ней есть inVk и saveGameState) лежит в ref.
+  const flushRef = useRef(flushKey);
+  flushRef.current = flushKey;
+  const dKey = useCallback((a: Action) => {
     d(a);
-    if (KEY_SYNC_ACTIONS.has(a.type)) flushKey(false);
-  };
-  void flushKey; // ref-стабильная функция
+    if (KEY_SYNC_ACTIONS.has(a.type)) flushRef.current(false);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

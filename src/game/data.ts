@@ -334,8 +334,11 @@ export interface QuestDef {
 /* ================= КАМЕНЬ БОГА ================= */
 export const GODSTONE = {
   price: 40, // кристаллы за пробуждение
-  cost: (lvl: number) => Math.round(400 * Math.pow(1.33, lvl)),
-  chance: (lvl: number) => Math.max(1.5, Math.round(90 * Math.pow(0.92, lvl) * 10) / 10),
+  // Затухание мягче прежнего (1.33→1.24 по цене, 0.92→0.94 по шансу, пол 1.5→6%):
+  // на 30-м уровне старая формула требовала ~1.9м золота за попытку с шансом 3.5%,
+  // то есть десятки часов на один уровень — шкала выглядела мёртвой.
+  cost: (lvl: number) => Math.round(400 * Math.pow(1.24, lvl)),
+  chance: (lvl: number) => Math.max(6, Math.round(90 * Math.pow(0.94, lvl) * 10) / 10),
   desc: "бесконечная шкала: урон, HP, крит, скорость, удача, золото, опыт, броня",
 };
 
@@ -535,6 +538,12 @@ export const DUNGEONS: DungeonDef[] = [
 ];
 export const PARTY_TICKETS_DAILY = 3;
 export const PARTY_TIME = 60; // сек на убийство босса
+// Щедрость экспедиции на день. Экспедиция I бесплатна и не имеет ключа, поэтому
+// без лимита она превращалась в кнопку: замер 24ч дал 992 забега и 12.8к осколков
+// при полной стоимости Алтаря ~10.8к. После лимита награды режутся, забег остаётся
+// доступным — наказывать за игру нельзя, обесценивать прогресс — можно.
+export const EXP_DAILY_FULL = 15;
+export const EXP_DAILY_SOFT = 0.15;
 export const MATE_NAMES = [
   "Борода из Бряцании", "Тихоня Лю", "Сэр Швабра", "Матушка Гроза",
   "Хмырь", "Дон Кихот 2.0", "Ведьмочка Чуча", "Капитан Очевидность",
@@ -730,8 +739,10 @@ export const expeditionDef = (tier: number): ExpeditionTierDef =>
   EXPEDITION_TIERS[Math.min(Math.max(1, tier), EXPEDITION_MAX_TIER) - 1] ?? EXPEDITION_TIERS[0];
 
 // Сила монстров и щедрость наград этапа.
-export const expeditionHpMult = (tier: number) => Math.pow(1.6, Math.max(0, tier - 1));
-export const expeditionDmgMult = (tier: number) => Math.pow(1.4, Math.max(0, tier - 1));
+// Шаг тира умеренный: базовая кривая волны уже растёт, а тир 1 обязан
+// проходиться героем, который только что открыл экспедиции.
+export const expeditionHpMult = (tier: number) => Math.pow(1.35, Math.max(0, tier - 1));
+export const expeditionDmgMult = (tier: number) => Math.pow(1.25, Math.max(0, tier - 1));
 export const expeditionGoldMult = (tier: number) => 1 + 0.4 * Math.max(0, tier - 1);
 export const expeditionXpMult = (tier: number) => 1 + 0.25 * Math.max(0, tier - 1);
 export const expeditionShardMult = (tier: number) => 1 + 0.35 * Math.max(0, tier - 1);
@@ -783,19 +794,30 @@ export interface MetaDef {
   desc: (rank: number) => string;
   dmgPct?: number; hpPct?: number; goldPct?: number; luck?: number; xpPct?: number; headstart?: number;
 }
+// Цена ранга Алтаря растёт быстрее линейной. Алтарь — единственный сток осколков
+// в игре (престиж его не сбрасывает), поэтому он должен пережить несколько недель
+// а не выгорать за вечер: прежняя шкала (6410) закрывалась за сутки.
+const metaCost = (base: number) => (r: number) => Math.round(base * (r + 1) * (1 + 0.18 * r));
 export const META: MetaDef[] = [
-    { id: "temper", name: "Закалка", icon: "sword", max: 10, cost: r => 25 * (r + 1), dmgPct: 3, desc: r => `+${r * 3}% к урону` },
-  { id: "hide", name: "Шкура носорога", icon: "shield", max: 10, cost: r => 25 * (r + 1), hpPct: 2, desc: r => `+${r * 2}% к HP` },
-  { id: "hunch", name: "Предчувствие", icon: "clover", max: 10, cost: r => 20 * (r + 1), luck: 2, desc: r => `+${r * 2} к удаче` },
-  { id: "greed", name: "Алчность", icon: "coin", max: 10, cost: r => 20 * (r + 1), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
-  { id: "savant", name: "Мудрец", icon: "book", max: 10, cost: r => 20 * (r + 1), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
-  { id: "headstart", name: "Фора", icon: "spark", max: 3, cost: r => 60 * (r + 1), headstart: 1, desc: r => `+${r} случайный дар в начале забега` },
+  { id: "temper", name: "Закалка", icon: "sword", max: 10, cost: metaCost(25), dmgPct: 3, desc: r => `+${r * 3}% к урону` },
+  { id: "hide", name: "Шкура носорога", icon: "shield", max: 10, cost: metaCost(25), hpPct: 2, desc: r => `+${r * 2}% к HP` },
+  { id: "hunch", name: "Предчувствие", icon: "clover", max: 10, cost: metaCost(20), luck: 2, desc: r => `+${r * 2} к удаче` },
+  { id: "greed", name: "Алчность", icon: "coin", max: 10, cost: metaCost(20), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
+  { id: "savant", name: "Мудрец", icon: "book", max: 10, cost: metaCost(20), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
+  { id: "headstart", name: "Фора", icon: "spark", max: 3, cost: metaCost(60), headstart: 1, desc: r => `+${r} случайный дар в начале забега` },
 ];
 
 export const RUN_WAVES = 20;
 export const RUN_BOSS_EVERY = 5;
-export const shardReward = (wave: number, bosses: number, win: boolean) =>
-  wave * 2 + bosses * 10 + (win ? 100 : 0);
+// Провал забега платит втрое меньше пройденного: «зашёл → умер на 40-й секунде»
+// не должен быть выгоднее честной победы. Числа держатся от дневного дохода:
+// полностью пройденный этап I даёт ~142 осколка, пятнадцать забегов в день —
+// ~2к, а Алтарь стоит ~13к. Прежняя шкала (base×2 + 120 за победу) при бесплатном
+// этапе I приносила 31к осколков за сутки спам-режима на единственный сток в игре.
+export const shardReward = (wave: number, bosses: number, win: boolean) => {
+  const base = wave * 1.5 + bosses * 8;
+  return win ? Math.round(base + 80) : Math.ceil(base * 0.3);
+};
 
 /* ================= VIP ================= */
 export interface VipDef {

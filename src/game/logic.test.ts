@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD } from "./data";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY } from "./data";
 import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
 
 describe("progression balance and class passives", () => {
@@ -101,10 +101,42 @@ describe("resources & crafting", () => {
       const dead = reducer(dying, { type: "TICK", dt: 2 } as any);
       expect(dead.battle.paused).toBe(true);
       const revived = reducer(dead, { type: "TICK", dt: 4 } as any);
-      expect(revived.battle.wave).toBe(18 - DEATH_WAVE_ROLLBACK);
+      // Откат пропорционален глубине (15%), но не больше DEATH_WAVE_ROLLBACK:
+      // плоский откат в 10 волн на волне 18-20 сбрасывал в начало зоны.
+      expect(revived.battle.wave).toBe(18 - 3);
       expect(revived.hero.hp).toBe(getStats(revived).maxHp);
       expect(revived.battle.paused).toBe(false);
+      const deepDead = reducer({
+        ...state,
+        hero: { ...state.hero, hp: 1 },
+        battle: { ...state.battle, wave: 120, enemy: { ...state.battle.enemy!, hp: 1e9, maxHp: 1e9, dmg: 1000 } },
+      }, { type: "TICK", dt: 2 } as any);
+      expect(reducer(deepDead, { type: "TICK", dt: 4 } as any).battle.wave).toBe(120 - DEATH_WAVE_ROLLBACK);
     });
+
+    it("softens expedition rewards after the daily cap instead of banning the run", () => {
+      const base = newGame().shards;
+      const opened = reducer(newGame(), { type: "START_RUN", kind: "exp", depth: 1 });
+      const abandon = (expRuns: number) => reducer(
+        { ...opened, daily: { ...opened.daily, expRuns }, run: { ...opened.run, wave: 40, bosses: 4 } },
+        { type: "ABANDON_RUN" },
+      );
+      const freshGain = abandon(0).shards - base;
+      expect(freshGain).toBeGreaterThan(0);
+      const capped = abandon(EXP_DAILY_FULL);
+      expect(capped.run.active).toBe(false);
+      expect(capped.daily.expRuns).toBe(EXP_DAILY_FULL + 1);
+      expect(capped.shards - base).toBe(Math.round(freshGain * EXP_DAILY_SOFT));
+    });
+  });
+
+  it("repairs daily counters coming from a broken cloud save", () => {
+    const broken = newGame() as any;
+    broken.daily.expRuns = null;
+    delete broken.daily.tickets;
+    const migrated = migrateState(broken);
+    expect(migrated.daily.expRuns).toBe(0);
+    expect(migrated.daily.tickets).toBe(PARTY_TICKETS_DAILY);
   });
   it("starts with empty resources", () => {
     const state = newGame();
@@ -304,16 +336,16 @@ describe("resources & crafting", () => {
         expect(EXPEDITION_RUNE_RECIPES.length).toBe(8);
   });
 
-  it("expedition monster HP growth is capped at 1.6x per tier", () => {
+  it("expedition monster HP grows 1.35x per tier", () => {
     expect(expeditionHpMult(1)).toBeCloseTo(1);
-    expect(expeditionHpMult(2)).toBeCloseTo(1.6);
-    expect(expeditionHpMult(5)).toBeCloseTo(Math.pow(1.6, 4));
-    expect(expeditionHpMult(8)).toBeCloseTo(Math.pow(1.6, 7));
+    expect(expeditionHpMult(2)).toBeCloseTo(1.35);
+    expect(expeditionHpMult(5)).toBeCloseTo(Math.pow(1.35, 4));
+    expect(expeditionHpMult(8)).toBeCloseTo(Math.pow(1.35, 7));
   });
 
   it("expedition damage and reward multipliers are balanced", () => {
     expect(expeditionDmgMult(1)).toBeCloseTo(1);
-    expect(expeditionDmgMult(4)).toBeCloseTo(Math.pow(1.4, 3));
+    expect(expeditionDmgMult(4)).toBeCloseTo(Math.pow(1.25, 3));
     expect(expeditionGoldMult(3)).toBeCloseTo(1.8);
     expect(expeditionXpMult(3)).toBeCloseTo(1.5);
     expect(expeditionShardMult(8)).toBeCloseTo(1 + 0.35 * 7);
@@ -860,7 +892,9 @@ describe("ручной каст: гладиаторские кнопки реа�
     s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     s.hero.level = 10;
     s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e6, hp: 1e6, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
-    s.run.enemy = spawnRunEnemy(1, "exp", 1);
+    // Врага делаю неприступным: иначе удар его добивает, волна уходит вперёд,
+    // и сравнение hp ниже hp0 проверяло бы уже следующий спаун.
+    s.run.enemy = { ...spawnRunEnemy(1, "exp", 1), hp: 1e6, maxHp: 1e6 };
     const hp0 = s.run.enemy.hp;
     const cast = reducer(s, { type: "RUN_CAST", id: "fireball" });
     expect(cast.run.cds.fireball).toBeGreaterThan(0);
@@ -1023,9 +1057,11 @@ describe("бестиарий: записи рождаются из реальн�
     s.modal = null;
     for (const key of keys) {
       const target = s.totals.kills + perKey;
-      for (let i = 0; i < 300 && s.totals.kills < target; i++) {
+      // Шаг 0.1, а не 1: за большой тик герой успевает убить и следующего, уже
+      // не подменённого моба, и в бестиарий попадает чужой вид.
+      for (let i = 0; i < 3000 && s.totals.kills < target; i++) {
         if (s.battle.enemy) s.battle.enemy = { ...s.battle.enemy, key, hp: 1, maxHp: 1 };
-        s = reducer(s, { type: "TICK", dt: 1 } as any);
+        s = reducer(s, { type: "TICK", dt: 0.1 } as any);
       }
     }
     return s;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, RESOURCE_ICON } from "../game/data";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, RESOURCE_ICON } from "../game/data";
 import { fmt, runStats } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
@@ -259,6 +259,10 @@ function StartScreen() {
                 {" "}· ключ: руна {tierDef.roman} {runeKey ? `(есть ×${runeKey.count})` : "(нет — скрафти в Мастерской)"}
               </span>
             )}
+            <div className={s.daily.expRuns >= EXP_DAILY_FULL ? "text-ember" : "text-dim/70"}>
+              Экспедиций сегодня: {s.daily.expRuns}/{EXP_DAILY_FULL}
+              {s.daily.expRuns >= EXP_DAILY_FULL ? " — награды за забеги дальше мягче" : ""}
+            </div>
           </div>
           <button disabled={tier > 1 && !keyOk} onClick={() => d({ type: "START_RUN", kind: "exp", depth: tier })} className="btn btn-arc w-full py-3.5 text-[15px]">
             НАЧАТЬ ЭКСПЕДИЦИЮ {tierDef.roman}{tier > 1 ? " (−1 руна)" : ""}

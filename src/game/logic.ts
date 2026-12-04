@@ -7,6 +7,7 @@ import {
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed,
   DUNGEONS, PARTY_TICKETS_DAILY, PARTY_TIME, MATE_NAMES,
+  EXP_DAILY_FULL, EXP_DAILY_SOFT,
   LOGIN_REWARDS,
   RESOURCES, RESOURCE_ICON, ZONE_RESOURCES, CRAFT_RECIPES, EXPEDITION_RUNE_RECIPES,
   EXPEDITION_MAX_TIER, EXPEDITION_TIERS, expeditionDef, expeditionHpMult, expeditionDmgMult,
@@ -47,7 +48,10 @@ export function itemSellValue(item: Partial<Item>): number {
   return Math.max(1, Math.round(Math.pow(rarity + 1, 2.1) * 9 + ilvl * 1.4));
 }
 export const SLOTS: Slot[] = ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring1", "ring2"];
-export const xpNeed = (level: number) => Math.floor(50 * Math.pow(level, 1.55));
+// крутая часть после ~30 уровня: пассивки (120 очков) и скиллы выдыхаются,
+// а уровни продолжали сыпаться до 139-го за первые сутки простой стойки.
+// Множитель намеренно почти не трогает старт: на 1-м уровне он +0.8%.
+export const xpNeed = (level: number) => Math.floor(50 * Math.pow(level, 1.55) * (1 + level / 120));
 
 /** Пул сетов, включающий кастомные сеты из админки (по тиру). */
 function allSetPool(tier: number): SetDef[] {
@@ -533,18 +537,35 @@ export function spawnEnemy(zone: number, wave: number, bossLocked = false): Enem
   // если босс отбит, на его волне стоят усиленные стражи, пока его не призовут вручную
   const boss = wave % 10 === 0 && !bossLocked;
   const key = boss ? z.boss : z.mobs[Math.floor(Math.random() * z.mobs.length)];
-  const p = zone * 12 + wave;
   const guard = bossLocked && wave % 10 === 0 ? 2.2 : 1; // стражи на волне отбитого босса
   const b = getBalance();
-  let hp = (b.enemyHpBase + zone * b.enemyHpPerZone) * Math.pow(b.enemyHpPow, p) * (boss ? b.bossHpMult : 1) * guard;
-  let dmg = (b.enemyDmgBase + zone * b.enemyDmgPerZone) * Math.pow(b.enemyDmgPow, p) * (boss ? b.bossDmgMult : 1) * (guard > 1 ? 1.4 : 1);
-  if (z.endless && wave > 10) {
-    hp *= 1 + (wave - 10) * 0.22;
-    dmg *= 1 + (wave - 10) * 0.12;
+  // Волновой рост работает только в первых десяти волнах: после босса зона
+  // должна быть фермой, а не стеной ×1.085^wave, о которую герой бьётся часами.
+  // Шаг сложности между зонами даёт enemyXZoneStep.
+  const ramp = Math.min(wave, 10);
+  // Награда считается по той же полосе из десяти волн: счётчик волны в ферме
+  // не ограничен, и без этой привязки 1.018^wave на 2500-й волне давало ~10^19
+  // опыта за убийство (замер: уровень героя уходил в миллиарды за час).
+  const p = zone * 12 + ramp;
+  let hp = (b.enemyHpBase + zone * b.enemyHpPerZone) * Math.pow(b.enemyHpPow, ramp) * Math.pow(b.enemyHpZoneStep, zone) * (boss ? b.bossHpMult : 1) * guard;
+  let dmg = (b.enemyDmgBase + zone * b.enemyDmgPerZone) * Math.pow(b.enemyDmgPow, ramp) * Math.pow(b.enemyDmgZoneStep, zone) * (boss ? b.bossDmgMult : 1) * (guard > 1 ? 1.4 : 1);
+  // Полоса из десяти волн — это «проход зоны», дальше начинается ферма. Но и на
+  // ферме глубина обязана упираться в потолок: без роста мобов счётчик волны
+  // уходил в тысячи (замер: 11347-я волна за сутки), а награда за неё уже
+  // зафиксирована, то есть рост превращался в бессмысленный счёт.
+  if (wave > 10) {
+    const over = wave - 10;
+    if (z.endless) {
+      hp *= 1 + over * 0.22;
+      dmg *= 1 + over * 0.12;
+    } else {
+      hp *= 1 + over * 0.08;
+      dmg *= 1 + over * 0.05;
+    }
   }
-  const gold = Math.round((4 + zone * 6 + wave * 1.4) * (boss ? 13 : 1) * (0.9 + Math.random() * 0.2));
+  const gold = Math.round((4 + zone * 6 + ramp * 1.4) * (boss ? 13 : 1) * (0.9 + Math.random() * 0.2));
   const depthReward = Math.pow(1.018, Math.max(0, p - 1));
-  const xp = Math.round((7 + zone * 7 + wave * 1.6) * depthReward * (boss ? 9 : 1));
+  const xp = Math.round((7 + zone * 7 + ramp * 1.6) * depthReward * (boss ? 9 : 1));
   const r = Math.round(hp);
   return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: boss ? 0.6 : 0.85, boss, gold, xp };
 }
@@ -722,16 +743,20 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
   const z = ZONES[tier];
   const boss = wave % RUN_BOSS_EVERY === 0;
   const key = boss ? z.boss : z.mobs[Math.floor(Math.random() * z.mobs.length)];
-  const hpK = kind === "portal" ? 1.42 : 1.33;
-  const dmgK = kind === "portal" ? 1.3 : 1.24;
-  // Этапы Экспедиции: каждый тир ~×1.85 HP и ×1.5 урона поверх базовой кривой.
+  // Экспедиция стартует мягко: этап I обязан проходиться героем, который только
+  // что открыл лестницу (замер 24ч при 1.19/1.11 давал 18 побед из 992 забегов).
+  // Портал остаётся крутым — он эндгейм за Кровь Демона.
+  const isPortal = kind === "portal";
+  const hpK = isPortal ? 1.18 : 1.14;
+  const dmgK = isPortal ? 1.10 : 1.09;
+  // Этапы Экспедиции: каждый тир ~×1.35 HP и ×1.25 урона поверх базовой кривой.
   const expHp = kind === "exp" ? expeditionHpMult(expTier) : 1;
   const expDmg = kind === "exp" ? expeditionDmgMult(expTier) : 1;
   // глубины Портала: Бездна I, II, III… каждая заметно злее
-  const depthHp = kind === "portal" ? Math.pow(2.1, depth - 1) : 1;
-  const depthDmg = kind === "portal" ? Math.pow(1.68, depth - 1) : 1;
-  const hp = 60 * Math.pow(hpK, wave) * (boss ? 5 : 1) * depthHp * expHp;
-  const dmg = 8 * Math.pow(dmgK, wave) * (boss ? 1.6 : 1) * depthDmg * expDmg;
+  const depthHp = isPortal ? Math.pow(1.75, depth - 1) : 1;
+  const depthDmg = isPortal ? Math.pow(1.45, depth - 1) : 1;
+  const hp = (isPortal ? 44 : 46) * Math.pow(hpK, wave) * (boss ? (isPortal ? 3.5 : 3) : 1) * depthHp * expHp;
+  const dmg = (isPortal ? 7 : 6) * Math.pow(dmgK, wave) * (boss ? (isPortal ? 1.4 : 1.35) : 1) * depthDmg * expDmg;
   const expGold = kind === "exp" ? expeditionGoldMult(expTier) : 1;
   const gold = Math.round((10 + wave * 3) * (boss ? 8 : 1) * (0.9 + Math.random() * 0.2) * (kind === "portal" ? 1.6 * depth : expGold));
   const r = Math.round(hp);
@@ -1141,12 +1166,21 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
   if (kind === "exp") {
     // Этапы Экспедиции щедрее: множители на шарды, золото и опыт за волны.
     const tier = Math.min(Math.max(1, st.run.depth), EXPEDITION_MAX_TIER);
+    // Дневной лимит щедрости: до EXP_DAILY_FULL забегов награда полная, дальше
+    // мягче. Забег не запрещаем — игрок вправе фармить, но осколки не должны
+    // выгорать пачкой за вечер.
+    const done = st.daily.expRuns || 0;
+    const soft = done >= EXP_DAILY_FULL ? EXP_DAILY_SOFT : 1;
+    st.daily = { ...st.daily, expRuns: done + 1 };
+    if (done === EXP_DAILY_FULL) {
+      toast(st, `Дневная щедрость экспедиций исчерпана: дальше награды ×${EXP_DAILY_SOFT}`, "warn");
+    }
     const base = shardReward(reached, st.run.bosses, win);
-    shards = Math.round(base * expeditionShardMult(tier) * (abandoned ? 0.5 : 1));
+    shards = Math.round(base * expeditionShardMult(tier) * (abandoned ? 0.5 : 1) * soft);
     st.shards += shards;
-    const goldBonus = Math.round(st.run.goldEarned * (expeditionGoldMult(tier) - 1));
+    const goldBonus = Math.round(st.run.goldEarned * (expeditionGoldMult(tier) - 1) * soft);
     if (goldBonus > 0 && !abandoned) { st.hero.gold += goldBonus; st.totals.goldEarned += goldBonus; }
-    const xpBonus = Math.round(reached * 12 * expeditionXpMult(tier) * (win ? 1 : 0.3) * (abandoned ? 0.5 : 1));
+    const xpBonus = Math.round(reached * 12 * expeditionXpMult(tier) * (win ? 1 : 0.3) * (abandoned ? 0.5 : 1) * soft);
     if (xpBonus > 0) gainXp(st, xpBonus, true);
     // Победа открывает следующий этап (лестница I..VIII).
     if (win && !abandoned && tier >= st.expeditionDepth && tier < EXPEDITION_MAX_TIER) {
@@ -1216,9 +1250,12 @@ function pushFx(st: GameState, text: string, kind: "dmg" | "crit" | "hurt" | "he
 }
 
 function gainXp(st: GameState, xp: number, silent = false) {
+  if (!Number.isFinite(xp) || xp <= 0) return;
   st.hero.xp += xp;
   let leveled = false;
-  while (st.hero.xp >= xpNeed(st.hero.level)) {
+  // Потолок проходов вместо голого while: сейв с неподъёмным опытом (или NaN в
+  // множителе) иначе загоняет цикл в бесконечность и вешает вкладку навсегда.
+  for (let guard = 0; guard < 1000 && st.hero.xp >= xpNeed(st.hero.level); guard++) {
     st.hero.xp -= xpNeed(st.hero.level);
     st.hero.level += 1;
     st.hero.skillPoints += 1;
@@ -1456,6 +1493,13 @@ function killEnemy(st: GameState, stats: Stats) {
   if (e.boss) {
     st.battle.bossLocked = false; // босс повержен — блокировка снята
     if (!st.bossDone[st.battle.zone]) {
+      // Разовый трофей за первого зонного босса. Без него Алтарь и Портал
+      // были недостижимы для тех, кто не спамит экспедиции: 24 часа простоя
+      // давали ровно 0 осколков и 0 крови.
+      const gain = 60 + st.battle.zone * 40;
+      st.shards += gain;
+      st.blood += 1;
+      toast(st, `Трофей с босса: +${gain} осколков бездны и капля Крови Демона`, "loot");
       st.bossDone = [...st.bossDone];
       st.bossDone[st.battle.zone] = true;
     }
@@ -1555,7 +1599,7 @@ export function newGame(): GameState {
     totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, events: 0, questsDone: 0, partyWins: 0, setPieces: 0 },
     achClaimed: [], questsClaimed: [], resources: {}, buffs: [], toasts: [],
     modal: { t: "class" },
-    daily: { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY },
+    daily: { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 },
     activity: { day: 1, claimed: [], lastClaimDate: "" },
     weekly: emptyWeekly(),
     vip: 0,
@@ -2909,7 +2953,7 @@ function tick(s: GameState, dt: number): GameState {
     current = {
       ...current,
       daily: s.daily.date !== todayStr()
-        ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY }
+        ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 }
         : s.daily,
       weekly: s.weekly.week !== weekKey() ? emptyWeekly() : s.weekly,
       duel: { ...s.duel, tokens: s.daily.date !== todayStr() ? Math.min(DUEL_TOKENS_MAX, s.duel.tokens + 1) : s.duel.tokens, rankClaimed: s.daily.date !== todayStr() ? false : s.duel.rankClaimed },
@@ -3005,7 +3049,7 @@ function tick(s: GameState, dt: number): GameState {
 function farmTick(s: GameState, dt: number): GameState {
   if (!s.battle.enemy && !s.battle.fx.length && !s.buffs.length) {
     // даже без боя нужны сбросы дня/недели
-    const daily = s.daily.date !== todayStr() ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [] as string[], tickets: PARTY_TICKETS_DAILY } : s.daily;
+    const daily = s.daily.date !== todayStr() ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [] as string[], tickets: PARTY_TICKETS_DAILY, expRuns: 0 } : s.daily;
     const weekly = s.weekly?.week !== weekKey() ? emptyWeekly() : s.weekly;
     if (daily !== s.daily || weekly !== s.weekly) return { ...s, daily, weekly };
     return s;
@@ -3050,7 +3094,11 @@ function farmTick(s: GameState, dt: number): GameState {
       B.enemyT = 0;
       B.heroT = 0;
       const oldWave = B.wave;
-      B.wave = Math.max(1, B.wave - DEATH_WAVE_ROLLBACK);
+      // Откат пропорционален глубине, но не больше DEATH_WAVE_ROLLBACK: плоский
+      // откат в 10 волн на волне 12-15 сбрасывал игрока в самое начало зоны и
+      // превращал фарм в бесконечную петлю «умер — отбежал — умер».
+      const back = Math.max(1, Math.min(DEATH_WAVE_ROLLBACK, Math.ceil(B.wave * 0.15)));
+      B.wave = Math.max(1, B.wave - back);
       B.enemy = spawnEnemy(B.zone, B.wave, false);
       st.hero.hp = getStats(st).maxHp;
       if (B.wave < oldWave) {
@@ -3274,7 +3322,9 @@ export function migrateState(input: GameState): GameState {
   const int = (v: unknown, fallback: number) => Math.round(num(v, fallback));
   s.hero = {
     ...s.hero,
-    level: Math.max(1, int(s.hero.level, 1)),
+    // Потолок по высоте: сейв приходит с сервера, а раздувшийся уровень
+    // умножает все статы и дальше, и лечится только новым сбросом.
+    level: Math.min(10_000, Math.max(1, int(s.hero.level, 1))),
     xp: Math.max(0, int(s.hero.xp, 0)),
     gold: Math.max(0, int(s.hero.gold, 0)),
     gems: Math.max(0, int(s.hero.gems, 0)),
@@ -3293,6 +3343,7 @@ export function migrateState(input: GameState): GameState {
   s.godstone = s.godstone == null ? null : Math.max(0, int(s.godstone, 0));
   s.lastSeen = num(s.lastSeen, Date.now());
   for (const k of Object.keys(s.totals) as (keyof typeof s.totals)[]) s.totals[k] = Math.max(0, int(s.totals[k], 0));
+  s.daily = { ...s.daily, kills: Math.max(0, int(s.daily.kills, 0)), bosses: Math.max(0, int(s.daily.bosses, 0)), gold: Math.max(0, int(s.daily.gold, 0)), resources: Math.max(0, int(s.daily.resources, 0)), tickets: Math.max(0, int(s.daily.tickets, PARTY_TICKETS_DAILY)), expRuns: Math.max(0, int(s.daily.expRuns, 0)) };
   for (const k of Object.keys(s.resources)) s.resources[k] = Math.max(0, int(s.resources[k], 0));
   for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
   for (const sl of SLOTS) s.slotLevel[sl] = Math.max(0, int(s.slotLevel[sl], 0));

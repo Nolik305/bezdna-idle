@@ -120,6 +120,7 @@ export interface DailyS {
   resources: number; // собранные ресурсы за день (квесты крафта)
   claimed: string[];
   tickets: number; // билеты пати-подземелий (восполняются ежедневно)
+  expRuns: number; // завершённые экспедиции за день (после лимита награды мягче)
 }
 
 export interface ActivityS {

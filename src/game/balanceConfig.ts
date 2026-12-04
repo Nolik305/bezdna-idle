@@ -22,13 +22,17 @@ export interface BalanceConfig {
   ilvlZoneMult: number;        // ilvl = zone*mult + wave*? + bossBonus
   ilvlWaveAdd: number;
   ilvlBossBonus: number;
-  // Враги: HP = (hpBase + zone*hpPerZone) * hpPow^(zone*12+wave) * (boss ? bossHpMult : 1)
+  // Враги: HP = (hpBase + zone*hpPerZone) * hpPow^min(wave,10) * hpZoneStep^zone * (boss ? bossHpMult : 1)
+  // Волновой рост в экспоненте живёт только в первых десяти волнах: дальше зона —
+  // ферма с линейным потолком глубины. Реальный шаг сложности делает zona-step.
   enemyHpBase: number;
   enemyHpPerZone: number;
   enemyHpPow: number;
+  enemyHpZoneStep: number;
   enemyDmgBase: number;
   enemyDmgPerZone: number;
   enemyDmgPow: number;
+  enemyDmgZoneStep: number;
   bossHpMult: number;
   bossDmgMult: number;
 }
@@ -56,16 +60,21 @@ export const DEFAULT_BALANCE: BalanceConfig = {
   // одной зоны имеют одинаковый ilvl независимо от достигнутой волны.
   ilvlWaveAdd: 0.5,
   ilvlBossBonus: 4,
-  // Сглаженная кривая врагов: экспонента снижена (1.17->1.085 HP, 1.135->1.065 урон),
-  // множитель босса смягчён (7->3.2 HP, 1.8->1.4 урон), чтобы шмот (линейный по ilvl) поспевал.
+  // Сглаженная кривая врагов: рост по волне живёт только в первых десяти волнах
+  // (дальше зона — ферма), а между зонами шаг делает zona-step. Раньше и то и
+  // другое делило одну экспоненту 1.085^((zone*12+wave)), из-за чего на 30-й
+  // волне моб был в десятки раз жирнее, чем герой умел убивать за один заход:
+  // замер 24ч давал ~160 смертей в час и три босса за сутки.
   enemyHpBase: 24,
   enemyHpPerZone: 12,
   enemyHpPow: 1.085,
+  enemyHpZoneStep: 1.75,
   enemyDmgBase: 5,
   enemyDmgPerZone: 3.2,
   enemyDmgPow: 1.065,
-  bossHpMult: 3.2,
-  bossDmgMult: 1.4,
+  enemyDmgZoneStep: 1.45,
+  bossHpMult: 2.8,
+  bossDmgMult: 1.35,
 };
 
 // Дефолтная база статов (дублирует прежние формулы).
@@ -121,9 +130,11 @@ export function loadBalanceConfig(raw: unknown): void {
     enemyHpBase: num(b?.enemyHpBase, DEFAULT_BALANCE.enemyHpBase),
     enemyHpPerZone: num(b?.enemyHpPerZone, DEFAULT_BALANCE.enemyHpPerZone),
     enemyHpPow: num(b?.enemyHpPow, DEFAULT_BALANCE.enemyHpPow),
+    enemyHpZoneStep: num(b?.enemyHpZoneStep, DEFAULT_BALANCE.enemyHpZoneStep),
     enemyDmgBase: num(b?.enemyDmgBase, DEFAULT_BALANCE.enemyDmgBase),
     enemyDmgPerZone: num(b?.enemyDmgPerZone, DEFAULT_BALANCE.enemyDmgPerZone),
     enemyDmgPow: num(b?.enemyDmgPow, DEFAULT_BALANCE.enemyDmgPow),
+    enemyDmgZoneStep: num(b?.enemyDmgZoneStep, DEFAULT_BALANCE.enemyDmgZoneStep),
     bossHpMult: num(b?.bossHpMult, DEFAULT_BALANCE.bossHpMult),
     bossDmgMult: num(b?.bossDmgMult, DEFAULT_BALANCE.bossDmgMult),
   };
@@ -193,5 +204,8 @@ export function statValue(key: StatKey, ilvl: number): number {
 
 /** Автоматический ilvl от источника. */
 export function autoIlvl(zone: number, wave: number, boss: boolean): number {
-  return zone * balance.ilvlZoneMult + wave * balance.ilvlWaveAdd + (boss ? balance.ilvlBossBonus : 0);
+  // Волновой вклад ограничен той же полосой в десять волн, что и сила врагов:
+  // счётчик волны в ферме не растёт вверх, и без ограничения лут с 500-й волны
+  // имел бы уровень в десятки раз выше зоны.
+  return zone * balance.ilvlZoneMult + Math.min(wave, 10) * balance.ilvlWaveAdd + (boss ? balance.ilvlBossBonus : 0);
 }

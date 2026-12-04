@@ -16,6 +16,11 @@ import type { Action, GameState } from "../src/game/types";
  * без замера правки на 30-й день расходятся на порядки.
  *
  * Запуск: SIM_DAYS=30 npx vitest run --config vitest.sim.config.ts
+ * Правки, влияющие на силу героя, замеряются так: SIM_SEEDS=7,11,13,23,41. Тогда в
+ * конце печатается МЕДАНА с разбросом [мин..макс] по каждому числовому полю, а по
+ * суткам логирует только первый сид. Причина: разброс dps за первые сутки между
+ * сидами сам по себе в 4-5 раз, поэтому одиночный прогон «до/после» измеряет удачу
+ * с дропом, а не баланс.
  * (в основной `npm test` каталог tools/ не входит намеренно)
  */
 
@@ -29,6 +34,10 @@ const HOLD_ZONE = process.env.SIM_HOLD_ZONE === undefined ? -1 : Number(process.
 const DT = 0.5;
 
 // Детерминированный Math.random: иначе прогоны несравнимы между собой.
+// Генератор меняется на месте (rand, а не const), чтобы один процесс vitest мог
+// прогнать несколько сидов подряд: правка «8 камней вместо 1» сдвигает длину всей
+// серии бросков, и одиночный прогон до/после измеряет шум выпавшего шмота, а не
+// баланс (замер: два прогона одной сборки дали dps 29 682 и 6 788).
 function mulberry(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -39,9 +48,16 @@ function mulberry(seed: number) {
   };
 }
 
-const rnd = mulberry(SEED);
+let rand = mulberry(SEED);
+const rnd = () => rand();
 const realRandom = Math.random;
 Math.random = rnd;
+
+/** Сколько сидов прогнать в одном процессе для медианы. 1 = обычный одиночный прогон. */
+const SEEDS = (process.env.SIM_SEEDS || "")
+  .split(",")
+  .map(x => Number(x.trim()))
+  .filter(x => Number.isFinite(x));
 
 function act(s: GameState, a: Action): GameState {
   try {
@@ -281,7 +297,10 @@ function freshDaily(s: GameState): GameState {
   };
 }
 
-it(`симуляция активного игрока: ${DAYS} дн., ${CLASS}, политика ${POLICY}`, () => {
+type Row = Record<string, string | number>;
+
+function simulate(seed: number, verbose: boolean) {
+  rand = mulberry(seed);
   let s = newGame();
   s = act(s, { type: "CHOOSE_CLASS", classId: CLASS, name: "Сим" });
   s = act(s, { type: "CLOSE_MODAL" });
@@ -291,6 +310,15 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
   // Исходы забегов по тирам: «тир 2» в суточном отчёте выглядит как сломанная
   // механика, а на деле это непроходимый этап — без счётчика не различить.
   const runAgg: Record<string, { starts: number; wins: number; bestWave: number }> = {};
+  // Запас здоровья внутри забега по каждой глубине. «84 победы из 84» (замер)
+  // означает, что лестница ничего не стоит, но насколько именно — из побед/поражений
+  // не видно: счётчик не различает забег, закончившийся на 3% здоровья, и тот, где
+  // цена боя была незаметна. Без этой шкалы не выбрать рычаг (крутизна цены,
+  // броня в забеге, лечение с боссов).
+  const margin: Record<string, { starts: number; wins: number; worst: number; endLo: number; endHi: number }> = {};
+  let mKey = "";
+  let mMin = 1;
+  let mEnd = 1;
   let prevRun = false;
   let prevWins = 0;
   let curRun = "";
@@ -305,11 +333,24 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
     if (!prevRun && s.run.active) {
       curRun = `${s.run.kind === "exp" ? "Э" : "П"}${s.run.depth}`;
       (runAgg[curRun] ||= { starts: 0, wins: 0, bestWave: 0 }).starts += 1;
+      mKey = curRun;
+      mMin = 1;
+      mEnd = 1;
+    }
+    if (s.run.active) {
+      const frac = s.run.hp / (s.run.maxHp || 1);
+      if (frac < mMin) mMin = frac;
+      mEnd = frac;
     }
     if (prevRun && !s.run.active) {
+      const g = (margin[mKey] ||= { starts: 0, wins: 0, worst: 1, endLo: 1, endHi: 0 });
+      g.starts += 1;
+      g.worst = Math.min(g.worst, mMin);
+      g.endLo = Math.min(g.endLo, mEnd);
+      g.endHi = Math.max(g.endHi, mEnd);
       const a = runAgg[curRun];
       if (a) {
-        if (s.totals.runWins > prevWins) a.wins += 1;
+        if (s.totals.runWins > prevWins) { a.wins += 1; g.wins += 1; }
         const reached = s.modal?.t === "runover" ? Number(s.modal.wave || 0) : 0;
         if (reached > a.bestWave) a.bestWave = reached;
       }
@@ -318,7 +359,7 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
     prevWins = s.totals.runWins;
 
     const day = Math.floor(t / 86400) + 1;
-    if (HOURS_LOG && i % Math.round(3600 / DT) === 0) {
+    if (verbose && HOURS_LOG && i % Math.round(3600 / DT) === 0) {
       const r = report(s, day - 1, t / 3600) as Record<string, string | number>;
       console.log(
         `ч ${String(r.hours).padStart(3)} · ур ${r.lvl} · зона ${r.zone}/${r.zones} волна ${r.wave}` +
@@ -330,7 +371,7 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
         ` · забег ${s.run.active ? `${s.run.kind} в${s.run.wave} хп${Math.round(s.run.hp)}/${Math.round(s.run.maxHp)} враг ${Math.round(s.run.enemy?.hp ?? -1)}` : "нет"}`,
       );
     }
-    if (process.env.SIM_TRACE === "1" && t <= 3600 && i % 60 === 0) {
+    if (verbose && process.env.SIM_TRACE === "1" && t <= 3600 && i % 60 === 0) {
       const r = report(s, day, t / 3600) as Record<string, string | number>;
       console.log(
         `[${Math.round(t)}s] ур ${r.lvl} · зона ${r.zone}/${r.zones} волна ${r.wave} · боссов ${r.bosses} · смертей ${r.deaths}` +
@@ -342,7 +383,7 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
       lastReportDay = day;
       if (day > 1) s = freshDaily(s);
       rows.push(report(s, day - 1, (day - 1) * 24));
-      if (day - 1 >= 1) {
+      if (verbose && day - 1 >= 1) {
         const r = rows[rows.length - 1] as Record<string, string | number>;
         const prev = (rows[rows.length - 2] || r) as Record<string, string | number>;
         console.log(
@@ -350,7 +391,7 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
           ` · боссов +${r.bosses - prev.bosses} · смертей +${r.deaths - prev.deaths} · осколки ${r.shards} · алтарь ${r.altar}` +
           ` · атлас ${r.atlas} · летопись ${r.journal} (путь ${r.pathLvl}, опыта +${((r.pathXp - prev.pathXp) / 1000).toFixed(0)}к, убийств +${r.kills - prev.kills}) · тир ${r.tier} · портал ${r.portal} · престиж ${r.prestige}` +
           ` · реген ${r.regen}%/с (сыр ${r.regenRaw}) вамп ${r.lifesteal}% броня -${Math.round((r.mit as number) * 100)}% зелий ${r.pots} (выпито +${r.potUse - prev.potUse}/сут)` +
-          ` · заточка ${r.slots}/${r.stones}к (шмот ${r.eq}) · руны ${r.runeInv} в ${r.sockets} гнёздах` +
+          ` · заточка ${r.slots} ступ. (${r.stones} камней, ${Math.round(r.gold)}к золота, шмот ${r.eq}) · руны ${r.runeInv} в ${r.sockets} гнёздах` +
           ` · dps ${r.dps} · hp ${r.hp} · крит ${r.crit}% [${r.critPool}] · as ${r.as} (+${r.asPct}%) · пассивки ${r.passives}`,
         );
       }
@@ -359,14 +400,67 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
   }
 
   Math.random = realRandom;
-  expect(rows.length).toBeGreaterThan(0);
-  const last = rows[rows.length - 1] as Record<string, string | number>;
-  console.log("ИТОГ:", JSON.stringify(last));
-  console.log("ЗАБЕГИ:", JSON.stringify(runAgg));
   // Какие записи Летописи не закрылись и почему: без этого «летопись 18» выглядит
   // как недостижимый контент, хотя чаще всего одна метрика просто не растёт.
   const stuck = JOURNAL
     .filter((j) => !(s.journal?.claimed || []).includes(j.id))
     .map((j) => `${j.id}:${j.metric} ${getMetric(s, j.metric)}/${j.target}`);
+  return { s, rows: rows as unknown as Row[], runAgg, margin, stuck };
+}
+
+/**
+ * Запас по всем сидам сразу: глубина, на которой хотя бы один забег упёрся в ноль,
+ * и нижняя граница здоровья на финише побед. readout читается так:
+ * «П14: 30/31 вин, фин 0.31..0.88, худш 0.06» — то есть 14-я глубина ещё проходима,
+ * но уже впритык, и это ровно та стена, ради которой лестница существует.
+ */
+function marginLine(list: Record<string, { starts: number; wins: number; worst: number; endLo: number; endHi: number }>[]) {
+  const merged: Record<string, { starts: number; wins: number; worst: number; endLo: number; endHi: number }> = {};
+  for (const m of list) {
+    for (const [k, v] of Object.entries(m)) {
+      const g = (merged[k] ||= { starts: 0, wins: 0, worst: 1, endLo: 1, endHi: 0 });
+      g.starts += v.starts;
+      g.wins += v.wins;
+      g.worst = Math.min(g.worst, v.worst);
+      g.endLo = Math.min(g.endLo, v.endLo);
+      g.endHi = Math.max(g.endHi, v.endHi);
+    }
+  }
+  const key = (k: string) => (k[0] === "П" ? 1000 : 0) + Number(k.slice(1));
+  return Object.entries(merged)
+    .sort((a, b) => key(a[0]) - key(b[0]))
+    .map(([k, v]) => `${k}: ${v.wins}/${v.starts} вин, фин ${v.endLo.toFixed(2)}..${v.endHi.toFixed(2)}, худш ${v.worst.toFixed(2)}`)
+    .join(" | ");
+}
+
+/**
+ * Медиана и разброс ключевых цифр по сидам. Один сид измеряет удачу с дропом,
+ * а не баланс: кривая врагов гладкая, а шмот — сумма сотен бросков.
+ */
+function spread(rows: Row[]) {
+  const keys = Object.keys(rows[0]).filter(k => typeof rows[0][k] === "number");
+  const f = (x: number) => (Math.abs(x) >= 100 ? String(Math.round(x)) : x.toFixed(Math.abs(x) >= 10 ? 1 : 2));
+  return keys.map(k => {
+    const v = rows.map(r => Number(r[k])).sort((a, b) => a - b);
+    return `${k} ${f(v[Math.floor(v.length / 2)])} [${f(v[0])}..${f(v[v.length - 1])}]`;
+  }).join(" · ");
+}
+
+it(`симуляция активного игрока: ${DAYS} дн., ${CLASS}, политика ${POLICY}${SEEDS.length > 1 ? `, ${SEEDS.length} сидов` : ""}`, () => {
+  if (SEEDS.length > 1) {
+    const res = SEEDS.map((sd, i) => simulate(sd, i === 0));
+    res.forEach((r, i) => console.log(`ИТОГ с${SEEDS[i]}:`, JSON.stringify(r.rows[r.rows.length - 1])));
+    console.log("ЗАБЕГИ:", JSON.stringify(res[0].runAgg));
+    console.log("ЗАПАС:", marginLine(res.map(r => r.margin)));
+    console.log("ЛЕТОПИСЬ ОТКРЫТА:", res.map((r, i) => `[с${SEEDS[i]}] ${r.stuck.join(", ") || "нет"}`).join(" | "));
+    console.log("МЕДАНА:", spread(res.map(r => r.rows[r.rows.length - 1])));
+    expect(res[0].rows.length).toBeGreaterThan(0);
+    return;
+  }
+  const { rows, runAgg, margin, stuck } = simulate(SEED, true);
+  expect(rows.length).toBeGreaterThan(0);
+  console.log("ИТОГ:", JSON.stringify(rows[rows.length - 1]));
+  console.log("ЗАБЕГИ:", JSON.stringify(runAgg));
+  console.log("ЗАПАС:", marginLine([margin]));
   console.log("ЛЕТОПИСЬ ОТКРЫТА:", stuck.join(", ") || "нет");
 });

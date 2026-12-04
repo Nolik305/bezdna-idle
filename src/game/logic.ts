@@ -17,7 +17,8 @@ import {
   // === НОВЫЕ ИМПОРТЫ ===
   PRESTIGE_CONFIG, PRESTIGE_BONUSES, PRESTIGE_TALENTS,
   BESTIARY_BONUSES,
-  BATTLE_PASS_CONFIG, BATTLE_PASS_CONFIG_UPDATED, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM,
+  BATTLE_PASS_CONFIG, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM,
+  BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed,
   PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, petStarCost, INVITE_REWARD_GEMS,
   RUNES, RUNE_SETS,
   BASE_BUILDINGS,
@@ -1013,6 +1014,7 @@ function runKill(st: GameState) {
 
   const wasBoss = e.boss;
   if (wasBoss) st.run.bosses += 1;
+  gainBattlePass(st, wasBoss ? BP_XP_PER_BOSS : BP_XP_PER_KILL);
 
   // --- добыча забега ---
   const giveItem = (it: Item) => {
@@ -1307,6 +1309,35 @@ function gainSeasonal(st: GameState, metric: SeasonalEventDef["metric"], units: 
   st.seasonal = { ...st.seasonal, points: st.seasonal.points + units / ev.perPoint };
 }
 
+// Опыт Боевого пропуска капает с убийств. Раньше bp.xp не рос никогда, поэтому
+// премиум за 499 💎 не открывал ни одной награды.
+function gainBattlePass(st: GameState, xp: number): void {
+  const bp = st.battlePass;
+  if (xp <= 0) return;
+  if (bp.level >= BATTLE_PASS_CONFIG.maxLevel) {
+    if (bp.xp !== 0) st.battlePass = { ...bp, xp: 0 };
+    return;
+  }
+  let level = bp.level;
+  let pool = bp.xp + xp;
+  while (level < BATTLE_PASS_CONFIG.maxLevel && pool >= battlePassXpNeed(level)) {
+    pool -= battlePassXpNeed(level);
+    level += 1;
+  }
+  st.battlePass = { ...bp, level, xp: level >= BATTLE_PASS_CONFIG.maxLevel ? 0 : pool };
+}
+
+// Сезон обязан заканчиваться: с seasonEnd = 0 интерфейс показывал «0 дн.», а
+// прогресс не сбрасывался никогда.
+export function rollBattlePassSeason(st: GameState): void {
+  const bp = st.battlePass;
+  const now = Date.now();
+  const next = now + BATTLE_PASS_CONFIG.seasonDurationDays * 86400000;
+  if (!bp.seasonEnd) { st.battlePass = { ...bp, seasonEnd: next }; return; }
+  if (now < bp.seasonEnd) return;
+  st.battlePass = { season: bp.season + 1, level: 1, xp: 0, premium: false, seasonEnd: next, claimedFree: [], claimedPremium: [] };
+}
+
 function killEnemy(st: GameState, stats: Stats) {
   const e = st.battle.enemy;
   if (!e) return;
@@ -1316,6 +1347,7 @@ function killEnemy(st: GameState, stats: Stats) {
   st.daily.kills += 1;
   st.weekly.kills += 1;
   gainSeasonal(st, "kills", 1);
+  gainBattlePass(st, e.boss ? BP_XP_PER_BOSS : BP_XP_PER_KILL);
   if (e.boss) { st.totals.bosses += 1; st.daily.bosses += 1; st.weekly.bosses += 1; gainSeasonal(st, "bosses", 1); }
 
   const gold = Math.round(e.gold * (1 + stats.goldPct / 100));
@@ -1492,7 +1524,7 @@ export function newGame(): GameState {
     prestige: { count: 0, essence: 0, bonuses: {}, talents: {} },
     bestiary: { entries: {}, collectionBonus: {}, bonuses: [], maxKills: {}, milestones: [] },
     guildBoss: null,
-    battlePass: { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, weeklyQuests: [], claimedFree: [], claimedPremium: [], missions: [], expiresAt: 0 },
+    battlePass: { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] },
     pet: { unlocked: false, equipped: null, petId: null, owned: [], pets: {}, canLevelUp: false, level: 1, xp: 0, levelUpCost: 20 },
     tournament: { active: false, tickets: 10, wins: 0, losses: 0, fightsLeft: 5, bestWins: 0, currency: 0, endDate: 0, seasonEndsAt: 0, canClaimReward: false, lastSeasonRank: 0, leaderboard: [] },
     runes: { gear: {}, inventory: [] },
@@ -3212,13 +3244,17 @@ export function migrateState(input: GameState): GameState {
     milestones: [...(s.bestiary?.milestones || [])],
   };
   if (!s.guildBoss) s.guildBoss = null;
-  if (!s.battlePass) s.battlePass = { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, weeklyQuests: [], claimedFree: [], claimedPremium: [], missions: [], expiresAt: 0 };
+  if (!s.battlePass) s.battlePass = { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] };
   else {
-    if (!s.battlePass.seasonEnd) s.battlePass.seasonEnd = 0;
-    if (!Array.isArray(s.battlePass.weeklyQuests)) s.battlePass.weeklyQuests = [];
-    if (!Array.isArray(s.battlePass.claimedFree)) s.battlePass.claimedFree = [];
-    if (!Array.isArray(s.battlePass.claimedPremium)) s.battlePass.claimedPremium = [];
-    if (!Array.isArray(s.battlePass.missions)) s.battlePass.missions = [];
+    s.battlePass = {
+      season: s.battlePass.season || 1,
+      level: s.battlePass.level || 1,
+      xp: s.battlePass.xp || 0,
+      premium: !!s.battlePass.premium,
+      seasonEnd: s.battlePass.seasonEnd || 0,
+      claimedFree: [...(s.battlePass.claimedFree || [])],
+      claimedPremium: [...(s.battlePass.claimedPremium || [])],
+    };
   }
   s.pet = {
     ...ref.pet,
@@ -3260,6 +3296,7 @@ export function loadGame(vkUserId?: number): GameState {
     return newGame();
   }
   migrateState(s);
+  rollBattlePassSeason(s);
   const elapsed = (Date.now() - (s.lastSeen || Date.now())) / 1000;
   if (elapsed > OFFLINE_MIN_SEC && s.battle.enemy && !s.battle.paused) {
     const stats = getStats(s);

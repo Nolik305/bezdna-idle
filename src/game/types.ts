@@ -335,29 +335,14 @@ export interface GuildBossS {
 }
 
 
-export interface BattlePassMission {
-  id: string;
-  title: string;
-  desc: string;
-  metric: string;
-  target: number;
-  progress: number;
-  claimed: boolean;
-  tier: number; // уровень BP для разблокировки
-  icon: string; // иконка награды
-}
-
 export interface BattlePassS {
   season: number; // номер сезона
   level: number; // текущий уровень BP (1-50)
-  xp: number; // опыт BP
-  premium: boolean; // куплен премиум
-  seasonEnd: number; // окончание сезона
-  weeklyQuests: { id: string; description: string; progress: number; target: number; xpReward: number; icon: string; claimed: boolean }[]; // еженедельные квесты
+  xp: number; // опыт до следующего уровня
+  premium: boolean; // премиум куплен на этот сезон
+  seasonEnd: number; // timestamp окончания сезона
   claimedFree: number[]; // забранные награды (бесплатная ветка)
   claimedPremium: number[]; // забранные награды (премиум ветка)
-  missions: BattlePassMission[];
-  expiresAt: number; // окончание сезона
 }
 
 export interface PetS {

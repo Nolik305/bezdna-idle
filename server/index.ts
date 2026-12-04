@@ -168,7 +168,6 @@ function validGameState(game: unknown): boolean {
   if (g["runes"] != null && typeof g["runes"] !== "object") return false;
   if (g["base"] != null && typeof g["base"] !== "object") return false;
   if (g["social"] != null && typeof g["social"] !== "object") return false;
-  if (g["afkRewards"] != null && typeof g["afkRewards"] !== "object") return false;
 
   // Duel — если присутствует, проверяем структуру
   const duel = g["duel"] as Record<string, unknown> | null;
@@ -241,7 +240,7 @@ function gameStateValidationDetail(game: unknown): string {
   if (!isValidRecord(g.passives)) return "passives is not an object";
   const equip = g.equip as Record<string, unknown>;
   for (const slot of Object.keys(equip)) if (!VALID_SLOTS.has(slot)) return `equip.${slot} is invalid`;
-  for (const key of ["prestige", "bestiary", "guildBoss", "battlePass", "pet", "tournament", "runes", "base", "social", "afkRewards"]) {
+  for (const key of ["prestige", "bestiary", "guildBoss", "battlePass", "pet", "tournament", "runes", "base", "social"]) {
     if (g[key] != null && typeof g[key] !== "object") return `${key} is not an object`;
   }
   if (g.duel && typeof g.duel === "object") {

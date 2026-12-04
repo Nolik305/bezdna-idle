@@ -1271,29 +1271,12 @@ export const GUILD_BOSS_CONFIG_UPDATED = {
   playerDamageMultiplier: 10, // урон игрока = stats.dmg * (1+dmgPct/100) * 10
 };
 
-/* ================= BATTLE PASS CONFIG (UPDATED) ================= */
-export const BATTLE_PASS_CONFIG_UPDATED = {
-  seasonDurationDays: 28,
-  maxTier: 50,
-  xpPerTier: 100,
-  dailyQuestsCount: 3,
-  weeklyQuestsCount: 5,
-};
-
-export const BATTLE_PASS_QUESTS_DAILY = [
-  { id: "kill_monsters", desc: "Убейте 100 монстров", xp: 50 },
-  { id: "complete_zones", desc: "Пройдите 5 зон", xp: 40 },
-  { id: "deal_damage", desc: "Нанесите 1M урона", xp: 60 },
-  { id: "upgrade_gear", desc: "Улучшите предмет 3 раза", xp: 30 },
-];
-
-export const BATTLE_PASS_QUESTS_WEEKLY = [
-  { id: "boss_kills", desc: "Убейте 10 боссов", xp: 200 },
-  { id: "prestige", desc: "Сделайте престиж", xp: 300 },
-  { id: "duel_wins", desc: "Победите в 5 дуэлях", xp: 150 },
-  { id: "guild_donation", desc: "Пожертвуйте в гильдию 10к золота", xp: 100 },
-  { id: "tower_floor", desc: "Достигните 50 этажа башни", xp: 250 },
-];
+/* ================= BATTLE PASS: как капает опыт ================= */
+// Пропуск раньше не получал xp никогда: покупка премиума за 499 💎 не давала
+// ничего. Опыт капает с убийств — с тех же событий, что и золото/квесты.
+export const BP_XP_PER_KILL = 2;
+export const BP_XP_PER_BOSS = 40;
+export const battlePassXpNeed = (level: number) => level * BATTLE_PASS_CONFIG.xpPerLevel;
 
 /* ================= SOCIAL ================= */
 export const SOCIAL_CONFIG = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS } from "./data";
-import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG } from "./data";
+import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason } from "./logic";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -884,5 +884,61 @@ describe("инвайт: награду назначает сервер, клие
     const after = gemsOf(s);
     expect(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "77", gems: INVITE_REWARD_GEMS })).toBe(s);
     expect(gemsOf(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "77", gems: INVITE_REWARD_GEMS }))).toBe(after);
+  });
+});
+
+describe("боевой пропуск: опыт капает, сезон заканчивается", () => {
+  const mageRun = (wave: number) => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10;
+    s.activity = { ...s.activity, lastClaimDate: todayStr() };
+    s.modal = null;
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run.enemy = { ...spawnRunEnemy(wave, "exp", 1), hp: 1 };
+    return s;
+  };
+
+  it("убийство в забеге даёт опыт пропуска", () => {
+    const next = reducer(mageRun(1), { type: "TICK", dt: 0.1 } as any);
+    expect(next.battlePass.xp).toBe(BP_XP_PER_KILL);
+    expect(next.battlePass.level).toBe(1);
+  });
+
+  it("главарь даёт больше, чем рядовой монстр", () => {
+    const next = reducer(mageRun(5), { type: "TICK", dt: 0.1 } as any);
+    expect(next.battlePass.xp).toBe(BP_XP_PER_BOSS);
+  });
+
+  it("опыт переводит уровень и не переполняет его", () => {
+    let s = mageRun(1);
+    s.battlePass = { ...s.battlePass, xp: battlePassXpNeed(1) - BP_XP_PER_KILL };
+    s = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(s.battlePass.level).toBe(2);
+    expect(s.battlePass.xp).toBe(0);
+  });
+
+  it("на потолке уровня опыт обнуляется, а не копится", () => {
+    let s = mageRun(1);
+    s.battlePass = { ...s.battlePass, level: BATTLE_PASS_CONFIG.maxLevel, xp: 999 };
+    s = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(s.battlePass.level).toBe(BATTLE_PASS_CONFIG.maxLevel);
+    expect(s.battlePass.xp).toBe(0);
+  });
+
+  it("просроченный сезон сбрасывается, свежий — нет", () => {
+    let s = newGame();
+    s.battlePass = { ...s.battlePass, season: 3, level: 12, xp: 400, premium: true, claimedFree: [1], claimedPremium: [1], seasonEnd: Date.now() - 1000 };
+    rollBattlePassSeason(s);
+    expect(s.battlePass.season).toBe(4);
+    expect(s.battlePass.level).toBe(1);
+    expect(s.battlePass.premium).toBe(false);
+    expect(s.battlePass.claimedFree).toEqual([]);
+
+    const fresh = newGame();
+    fresh.battlePass = { ...fresh.battlePass, seasonEnd: Date.now() + 86400000 };
+    const before = fresh.battlePass;
+    rollBattlePassSeason(fresh);
+    expect(fresh.battlePass).toBe(before);
   });
 });

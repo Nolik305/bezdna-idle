@@ -157,7 +157,7 @@ export function validateClientState(game: GameState): string | null {
   // Новые системы — проверяем что объекты присутствуют если ожидаются
   const requiredObjects: (keyof GameState)[] = [
     "prestige", "bestiary", "battlePass", "pet", "tournament",
-    "runes", "base", "social", "afkRewards",
+    "runes", "base", "social",
   ];
   for (const key of requiredObjects) {
     if (game[key] === undefined) return `missing_${key}`;
@@ -199,7 +199,7 @@ export function isProgressSafe(game: GameState, previous: GameState | null): boo
   // Новые системы — проверяем что не откатились
   const newSystems: (keyof GameState)[] = [
     "prestige", "bestiary", "battlePass", "pet", "tournament",
-    "runes", "base", "social", "afkRewards",
+    "runes", "base", "social",
   ];
   for (const key of newSystems) {
     const prev = (previous as unknown as Record<string, unknown>)[key];

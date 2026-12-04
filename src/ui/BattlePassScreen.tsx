@@ -1,14 +1,13 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
-import { fmt } from "../game/logic";
-import { BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM } from "../game/data";
+import { BATTLE_PASS_CONFIG, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed } from "../game/data";
 
 export function BattlePassScreen() {
   const { s, d } = useGame();
   const { battlePass } = s;
 
   // Защита от неинициализированных данных
-  if (!battlePass || !Array.isArray(battlePass.weeklyQuests)) {
+  if (!battlePass || !Array.isArray(battlePass.claimedFree)) {
     return (
       <div className="space-y-4">
         <div className="panel p-4 text-center relative overflow-hidden bg-gradient-to-b from-purple-900/30 to-transparent">
@@ -20,7 +19,8 @@ export function BattlePassScreen() {
   }
 
   const daysLeft = Math.max(0, Math.ceil((battlePass.seasonEnd - Date.now()) / (1000 * 60 * 60 * 24)));
-  const progressPct = (battlePass.level / 50) * 100;
+  const maxLevel = BATTLE_PASS_CONFIG.maxLevel;
+  const progressPct = Math.min(100, (battlePass.level / maxLevel) * 100);
 
   return (
     <div className="space-y-4">
@@ -29,16 +29,18 @@ export function BattlePassScreen() {
         <h2 className="text-xl font-display text-purple-300 tracking-widest">БОЕВОЙ ПРОПУСК</h2>
         <p className="text-[10px] text-dim mt-1">Сезон #{battlePass.season}</p>
         <div className="flex items-center justify-center gap-2 mt-2 text-[9px] text-dim">
-          <Icon n="clock" className="w-3 h-3" />
-          <span>До конца сезона: {daysLeft} дн.</span>
+          <Icon n="refresh" className="w-3 h-3" />
+          <span>{battlePass.seasonEnd ? `До конца сезона: ${daysLeft} дн.` : "Сезон начнётся при следующем входе"}</span>
         </div>
       </div>
 
       {/* Progress Bar */}
       <div className="panel p-4">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[10px] text-dim uppercase">Уровень {battlePass.level}/50</span>
-          <span className="text-[10px] text-fog">{battlePass.xp} / {battlePass.level * 1000} XP</span>
+          <span className="text-[10px] text-dim uppercase">Уровень {battlePass.level}/{maxLevel}</span>
+          <span className="text-[10px] text-fog">
+            {battlePass.level >= maxLevel ? "Максимум" : `${battlePass.xp} / ${battlePassXpNeed(battlePass.level)} XP`}
+          </span>
         </div>
         <div className="relative h-3 rounded-full bg-black/60 overflow-hidden border border-purple-500/30">
           <div 
@@ -46,36 +48,23 @@ export function BattlePassScreen() {
             style={{ width: progressPct + "%" }}
           />
         </div>
+        <p className="text-[8px] text-dim mt-2">
+          Опыт капает с убийств: +{BP_XP_PER_KILL} за монстра, +{BP_XP_PER_BOSS} за главаря — в походе и в рогалике.
+        </p>
         {!battlePass.premium && (
           <button
             onClick={() => d({ type: "BATTLE_PASS_BUY_PREMIUM" })}
-            className="w-full mt-3 py-2 rounded-lg text-[10px] font-display text-gold border border-gold/50 hover:bg-gold/10 transition-all"
+            disabled={s.hero.gems < BATTLE_PASS_CONFIG.premiumPrice}
+            className="w-full mt-3 py-2 rounded-lg text-[10px] font-display text-gold border border-gold/50 hover:bg-gold/10 transition-all disabled:opacity-40"
           >
-            Купить премиум за 499 💎
+            Купить премиум на сезон за {BATTLE_PASS_CONFIG.premiumPrice} 💎
           </button>
         )}
-      </div>
-
-      {/* Weekly Quests */}
-      <div className="panel p-4">
-        <h3 className="text-sm font-display text-fog mb-3 flex items-center gap-2">
-          <Icon n="scroll" className="w-4 h-4 text-purple-400" />
-          Еженедельные задания
-        </h3>
-        <div className="space-y-2">
-          {battlePass.weeklyQuests.map((quest, idx) => (
-            <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-black/20 border border-white/5">
-              <div className="flex items-center gap-2">
-                <Icon n={quest.icon as any} className="w-4 h-4 text-purple-300" />
-                <div>
-                  <div className="text-[9px] text-fog">{quest.description}</div>
-                  <div className="text-[8px] text-dim">{quest.progress} / {quest.target}</div>
-                </div>
-              </div>
-              <span className="text-[9px] text-gold">+{quest.xpReward} XP</span>
-            </div>
-          ))}
-        </div>
+        {!battlePass.premium && (
+          <p className="text-[8px] text-dim mt-1.5 text-center">
+            В наличии {s.hero.gems} 💎 — премия открывает верхний трек этого сезона
+          </p>
+        )}
       </div>
 
       {/* Rewards Track */}
@@ -145,7 +134,7 @@ export function BattlePassScreen() {
       {/* Info */}
       <div className="panel p-3 text-center">
         <p className="text-[9px] text-dim">
-          💡 Выполняйте задания для получения XP и повышения уровня пропуска
+          💡 Уровень растёт от убийств, награды трека забираются вручную до конца сезона
         </p>
       </div>
     </div>

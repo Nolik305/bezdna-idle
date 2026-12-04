@@ -780,3 +780,74 @@ describe("престиж: гейт достижим, ветки покупают
     expect(s.prestige.talents.essence_boost).toBe(2); // 1 + 2 очка, на третий ранг не хватает
   });
 });
+
+describe("призыв босса и звёзды питомца", () => {
+  it("SUMMON_BOSS доводит волну до кратной 10 и возвращает главаря", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.battle.bossLocked = true;
+    s.battle.wave = 17;
+    const st = reducer(s, { type: "SUMMON_BOSS" });
+    expect(st.battle.bossLocked).toBe(false);
+    expect(st.battle.wave).toBe(20);
+    expect(st.battle.enemy?.boss).toBe(true);
+  });
+
+  it("без «отбитого» босса призыв — пустое действие", () => {
+    const s = newGame();
+    expect(reducer(s, { type: "SUMMON_BOSS" })).toBe(s);
+  });
+
+  it("звезда питомца покупается за эссенцию и кровь, capped по PET_STAR_CAP", () => {
+    let s = newGame();
+    s.pet = { ...s.pet, unlocked: true, equipped: "imp", owned: ["imp"], pets: { imp: { level: 1, xp: 0, stars: 0 } } };
+    s.prestige = { ...s.prestige, essence: 1e6 };
+    s.blood = 1e6;
+    const one = reducer(s, { type: "PET_STAR_UP", petId: "imp" });
+    expect(one.pet.pets.imp.stars).toBe(1);
+    expect(one.prestige.essence).toBeLessThan(1e6);
+    expect(one.blood).toBeLessThan(1e6);
+    expect(getStats(one).dmgPct).toBeGreaterThan(getStats(s).dmgPct);
+    for (let i = 0; i < 10; i++) s = reducer(s, { type: "PET_STAR_UP", petId: "imp" });
+    expect(s.pet.pets.imp.stars).toBe(PET_STAR_CAP);
+  });
+
+  it("звезду не купить без крови", () => {
+    let s = newGame();
+    s.pet = { ...s.pet, unlocked: true, equipped: "imp", owned: ["imp"], pets: { imp: { level: 1, xp: 0, stars: 0 } } };
+    s.prestige = { ...s.prestige, essence: 1e6 };
+    s.blood = 0;
+    expect(reducer(s, { type: "PET_STAR_UP", petId: "imp" }).pet.pets.imp.stars).toBe(0);
+  });
+});
+
+describe("ручной каст: гладиаторские кнопки реально работают", () => {
+  it("CAST тратит готовый скил, второй подряд упирается в КД", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10;
+    s.battle.enemy = { ...spawnEnemy(0, 1), hp: 1e9 };
+    const hp0 = s.battle.enemy.hp;
+    const next = reducer(s, { type: "CAST", id: "fireball" });
+    expect(next.battle.cds.fireball).toBeGreaterThan(0);
+    expect(next.battle.enemy!.hp).toBeLessThan(hp0);
+    expect(next.totals.casts).toBe(1);
+    expect(reducer(next, { type: "CAST", id: "fireball" })).toBe(next);
+  });
+
+  it("RUN_CAST бьёт по готовности и молчит, пока открыт выбор дара", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10;
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e6, hp: 1e6, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run.enemy = spawnRunEnemy(1, "exp", 1);
+    const hp0 = s.run.enemy.hp;
+    const cast = reducer(s, { type: "RUN_CAST", id: "fireball" });
+    expect(cast.run.cds.fireball).toBeGreaterThan(0);
+    expect(cast.run.enemy!.hp).toBeLessThan(hp0);
+    const withModal = { ...cast, modal: { t: "runpick", options: [] } as any };
+    const paused = reducer(withModal, { type: "RUN_CAST", id: "frost" });
+    expect(paused).toBe(withModal);
+    expect(paused.run.cds.frost ?? 0).toBe(0);
+  });
+});

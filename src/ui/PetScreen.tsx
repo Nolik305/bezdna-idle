@@ -1,5 +1,5 @@
 import { useGame } from "../game/useGame";
-import { PETS, RARITY } from "../game/data";
+import { PETS, RARITY, PET_STAR_CAP, petPowerMult, petStarCost } from "../game/data";
 import { Icon } from "./bits";
 
 export function PetScreen() {
@@ -24,6 +24,13 @@ export function PetScreen() {
   const currentPetData = pet.equipped ? pet.pets[pet.equipped] : null;
   const currentLevel = currentPetData?.level || 1;
   const currentXp = currentPetData?.xp || 0;
+  const currentStars = currentPetData?.stars || 0;
+  // Множитель силы = уровень × звёзды — та же формула, что в getStats.
+  const powerMult = petPowerMult(currentLevel, currentStars);
+  const starCost = petStarCost(currentStars);
+  const essence = s.prestige?.essence || 0;
+  const blood = s.blood || 0;
+  const canStarUp = !!currentPetData && currentStars < PET_STAR_CAP && essence >= starCost.essence && blood >= starCost.blood;
   const xpNeeded = currentLevel * 500;
   const levelUpCost = currentPetDef ? currentPetDef.levelUpCost * currentLevel : 0;
   const feedableItems = inv.filter(i => i.rarity >= 0);
@@ -60,6 +67,12 @@ export function PetScreen() {
             </div>
             <h3 className="text-lg font-bold text-fog">{currentPetDef.name}</h3>
             <span className="text-[10px] text-green-300">Уровень {currentLevel}</span>
+            <div className="flex items-center gap-1 mt-1">
+              {Array.from({ length: PET_STAR_CAP }).map((_, i) => (
+                <Icon key={i} n="spark" className={`w-3.5 h-3.5 ${i < currentStars ? "text-gold" : "text-dim/30"}`} filled={i < currentStars} />
+              ))}
+              <span className="text-[9px] text-dim ml-1">сила ×{powerMult.toFixed(2)}</span>
+            </div>
             
             <div className="w-full mt-3">
               <div className="flex items-center justify-between text-[8px] text-dim mb-1">
@@ -81,12 +94,12 @@ export function PetScreen() {
             <div className="mt-3 grid grid-cols-2 gap-2 w-full">
               {Object.entries(currentPetDef.passiveBonus).map(([stat, value]) => (
                 <div key={stat} className="text-[8px] text-green-200 text-center bg-green-500/5 rounded p-1">
-                  +{(value * (1 + (currentLevel - 1) * 0.06)).toFixed(1)}% {stat === "dmgPct" ? "урон" : stat === "hpPct" ? "HP" : stat === "xpPct" ? "опыт" : stat === "goldPct" ? "золото" : stat === "crit" ? "крит" : stat === "critDmg" ? "крит. урон" : stat}
+                  +{(value * powerMult).toFixed(1)}% {stat === "dmgPct" ? "урон" : stat === "hpPct" ? "HP" : stat === "xpPct" ? "опыт" : stat === "goldPct" ? "золото" : stat === "crit" ? "крит" : stat === "critDmg" ? "крит. урон" : stat}
                 </div>
               ))}
               {currentPetDef.lifesteal && (
                 <div className="text-[8px] text-red-300 text-center bg-red-500/5 rounded p-1">
-                                 +{(currentPetDef.lifesteal * (1 + (currentLevel - 1) * 0.04)).toFixed(1)}% вампиризм
+                                 +{(currentPetDef.lifesteal * powerMult).toFixed(1)}% вампиризм
                 </div>
               )}
             </div>
@@ -108,6 +121,35 @@ export function PetScreen() {
       {pet.equipped && currentPetData && currentXp >= xpNeeded && hero.gems < levelUpCost && (
         <div className="panel p-3 text-center border-yellow-500/30 bg-yellow-500/5">
           <span className="text-[10px] text-yellow-300">Недостаточно кристаллов ({levelUpCost} 💎 нужно)</span>
+        </div>
+      )}
+
+      {pet.equipped && currentPetData && (
+        <div className="panel p-4">
+          <h3 className="text-sm font-display text-fog mb-2 flex items-center gap-2">
+            <Icon n="spark" className="w-4 h-4 text-gold" />
+            Возвышение звезды
+          </h3>
+          <p className="text-[9px] text-dim">Звезда даёт +25% ко всем бонусам питомца. Платим эссенцией престижа и кровью демона.</p>
+          {currentStars >= PET_STAR_CAP ? (
+            <div className="text-[10px] text-gold mt-2 text-center">Максимум звёзд собран: {PET_STAR_CAP}/{PET_STAR_CAP}</div>
+          ) : (
+            <>
+              <button
+                onClick={() => d({ type: "PET_STAR_UP", petId: pet.equipped! })}
+                disabled={!canStarUp}
+                className="btn btn-gold w-full py-2 mt-3 text-[11px] flex items-center justify-center gap-2"
+              >
+                <Icon n="spark" className="w-4 h-4" />
+                Звезда {currentStars + 1}: {starCost.essence} эсс. · {starCost.blood} крови
+              </button>
+              {(essence < starCost.essence || blood < starCost.blood) && (
+                <div className="text-[9px] text-yellow-300 mt-1.5 text-center">
+                  В наличии: {essence} эссенции, {blood} крови
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 

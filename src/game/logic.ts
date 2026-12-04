@@ -1961,7 +1961,7 @@ export function reducer(s: GameState, a: Action): GameState {
     }
 
     case "RUN_CAST": {
-      if (!s.run.active || !s.run.enemy) return s;
+      if (!s.run.active || !s.run.enemy || s.modal) return s;
       const def = SKILLS.find(k => k.id === a.id);
       if (!def || def.classId !== s.hero.classId) return s;
       if (s.hero.level < def.unlockLevel) return s;
@@ -2122,7 +2122,12 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "SUMMON_BOSS": {
       if (!s.battle.bossLocked) return s;
-      const st = { ...s, battle: { ...s.battle, bossLocked: false, log: [...s.battle.log] } };
+      const st = { ...s, battle: { ...s.battle, cds: { ...s.battle.cds }, bossLocked: false, log: [...s.battle.log] } };
+      // Босс приходит на «своей» волне (кратной 10): вызов с волны 1 подарил бы
+      // дешёвого главаря и мгновенное открытие следующей зоны.
+      st.battle.wave = Math.max(10, Math.ceil(st.battle.wave / 10) * 10);
+      st.battle.heroT = 0;
+      st.battle.enemyT = 0;
       st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, false);
       pushLog(st, "Босс призван! Он недоволен, что его разбудили");
       return st;

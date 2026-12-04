@@ -174,6 +174,25 @@ export function BattleScreen() {
         </div>
       )}
 
+      {/* босс отбит: без ручного призыва волна 10+ навсегда остаётся «стражем»,
+          следующая зона не открывается, и фарм уходит в пустоту */}
+      {B.bossLocked && !B.paused && (
+        <div className="anim-pop panel border-blood/50 px-3.5 py-3 flex items-center gap-3"
+          style={{ boxShadow: "0 0 22px rgba(229,72,77,0.2)" }}>
+          <div className="w-10 h-10 shrink-0 rounded-full bg-blood/15 border border-blood/50 grid place-items-center text-blood">
+            <Icon n="skull" className="w-6 h-6" />
+          </div>
+          <div className="flex-1">
+            <div className="font-display text-[13px] text-blood tracking-wide">БОСС ОТБИТ</div>
+            <div className="text-[10px] text-dim">Стражи в «{zone.name}» держат волну, пока главарь спит.</div>
+          </div>
+          <button onClick={() => d({ type: "SUMMON_BOSS" })}
+            className="btn btn-gold px-3 py-2 font-display text-[12px] shrink-0">
+            Призвать
+          </button>
+        </div>
+      )}
+
       {/* battle log */}
       {!B.paused && (
         <div key={B.log[0] ?? ""} className="anim-rise text-[11px] text-dim/90 px-1 h-4 truncate">
@@ -181,17 +200,18 @@ export function BattleScreen() {
         </div>
       )}
 
-      {/* скилы (авто-каст, некликабельно) */}
+      {/* скилы: кастуются сами, но готовый можно выжать вручную */}
       <div className="grid grid-cols-4 gap-2">
         {skills.map(sk => {
           const cd = B.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
+          const ready = !locked && cd <= 0 && !!e && !B.paused;
           return (
-            <div key={sk.id}
-              className="relative btn btn-dark py-2.5 px-1 h-[74px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none"
-              title={`${sk.name} — авто-каст`}>
+            <button key={sk.id} onClick={() => d({ type: "CAST", id: sk.id })} disabled={!ready}
+              className="relative btn btn-dark py-2.5 px-1 h-[74px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"
+              title={locked ? `${sk.name} — с ${sk.unlockLevel} уровня` : `${sk.name} — авто-каст, нажмите для немедленного удара`}>
               <Icon n={sk.icon} className="w-6 h-6 text-gold2" style={{ color: locked ? "#8b98a9" : "#f0b429" }} />
-              <span className="text-[9px] leading-tight text-fog font-body font-semibold text-center px-0.5">{sk.name}</span>
+              <span className="text-[9px] leading-tight text-fog font-body font-semibold px-0.5">{sk.name}</span>
               <span className="text-[9px] text-dim font-body">ур. {s.skills[sk.id] || 1}</span>
               {locked && (
                 <span className="absolute inset-0 bg-abyss/80 grid place-items-center">
@@ -204,7 +224,8 @@ export function BattleScreen() {
                   <span className="text-[11px] font-display text-fog pb-1">{cd.toFixed(1)}</span>
                 </span>
               )}
-            </div>
+              {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
+            </button>
           );
         })}
         <button onClick={() => d({ type: "USE_POTION" })} disabled={s.hero.potions <= 0}

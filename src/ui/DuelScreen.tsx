@@ -208,17 +208,18 @@ export function DuelScreen() {
         {/* лог */}
         <div key={D.log[0] ?? ""} className="anim-rise text-[11px] text-dim/90 px-1 h-4 truncate">{D.log[0] ?? "Бой начался..."}</div>
 
-        {/* скилы игрока (авто-каст, некликабельно) */}
+        {/* скилы игрока: авто-каст плюс ручной удар по готовности */}
         <div className="grid grid-cols-3 gap-2">
           {skills.map(sk => {
             const cd = D.cds[sk.id] || 0;
             const locked = s.hero.level < sk.unlockLevel;
+            const ready = !locked && cd <= 0 && D.state === "fight" && !!D.foe;
             return (
-              <div key={sk.id}
-                className="relative btn btn-dark py-2.5 px-1 h-[60px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none"
-                title={`${sk.name} — авто-каст`}>
+              <button key={sk.id} onClick={() => d({ type: "DUEL_CAST", id: sk.id })} disabled={!ready}
+                className="relative btn btn-dark py-2.5 px-1 h-[60px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"
+                title={locked ? `${sk.name} — с ${sk.unlockLevel} уровня` : `${sk.name} — бьёт сам, нажмите для немедленного удара`}>
                 <Icon n={sk.icon} className="w-5 h-5" style={{ color: locked ? "#8b98a9" : "#ff4d6d" }} />
-                <span className="text-[8px] text-fog font-body font-semibold text-center leading-tight px-0.5">{sk.name}</span>
+                <span className="text-[8px] text-fog font-body font-semibold leading-tight px-0.5">{sk.name}</span>
                 {!locked && cd > 0 && (
                   <span className="absolute inset-x-0 bottom-0 bg-abyss/85 border-t border-line flex items-end justify-center pointer-events-none"
                     style={{ height: (cd / sk.cd) * 100 + "%" }}>
@@ -226,11 +227,12 @@ export function DuelScreen() {
                   </span>
                 )}
                 {locked && <span className="absolute inset-0 bg-abyss/80 grid place-items-center text-dim"><Icon n="lock" className="w-4 h-4" /></span>}
-              </div>
+                {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
+              </button>
             );
           })}
         </div>
-        <p className="text-[10px] text-dim/70 text-center -mt-1">Скилы бьют сами — авто-каст срабатывает каждые ~7 сек.</p>
+        <p className="text-[10px] text-dim/70 text-center -mt-1">Скилы бьют сами — готовый можно выжать вручную.</p>
 
         {/* итог */}
         {D.state === "result" && (

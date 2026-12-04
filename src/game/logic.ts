@@ -2390,9 +2390,18 @@ export function reducer(s: GameState, a: Action): GameState {
           bonuses: s.prestige.bonuses,
           talents: s.prestige.talents,
         },
-        // Сброс прогресса
+        // Сброс прогресса. Класс, имя и кристаллы брать из newGame() нельзя:
+        // престиж молча превращал лучника в мага и сжигал купленную валюту.
         battle: { ...newGame().battle },
-        hero: { ...newGame().hero, level: 1, xp: 0, skillPoints: newGame().hero.skillPoints + refund },
+        hero: {
+          ...newGame().hero,
+          classId: s.hero.classId,
+          name: s.hero.name,
+          gems: s.hero.gems,
+          level: 1,
+          xp: 0,
+          skillPoints: newGame().hero.skillPoints + refund,
+        },
         passives: {},
         // Очки атласа даёт уровень героя, а он обнуляется — вложенные ранги
         // иначе остались бы висеть бесплатным наследием первого цикла.
@@ -3085,6 +3094,20 @@ function noteWall(st: GameState, wave: number) {
 }
 
 function farmTick(s: GameState, dt: number): GameState {
+  // Врага может не быть не только во время респауна: престиж возвращает бой из
+  // newGame(), а migrateState снимает запись с побитым врагом. Без этого шага
+  // ферма стояла навсегда — бой не шёл, смерть не считалась, золото не капало.
+  if (!s.battle.enemy && !s.battle.paused && s.battle.respawnT <= 0) {
+    s = {
+      ...s,
+      battle: {
+        ...s.battle,
+        enemy: spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked),
+        heroT: 0,
+        enemyT: 0,
+      },
+    };
+  }
   if (!s.battle.enemy && !s.battle.fx.length && !s.buffs.length) {
     // даже без боя нужны сбросы дня/недели
     const daily = s.daily.date !== todayStr() ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [] as string[], tickets: PARTY_TICKETS_DAILY, expRuns: 0 } : s.daily;

@@ -856,6 +856,38 @@ describe("престиж: гейт достижим, ветки покупают
     expect(s.prestige.talents.essence_boost).toBe(2); // 1 + 2 очка, на третий ранг не хватает
   });
 
+  it("сброс сохраняет класс, имя и кристаллы", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Лучник" });
+    s = { ...s, zones: ZONES.length, hero: { ...s.hero, gems: 340 } };
+    const next = reducer(s, { type: "PRESTIGE_DO" });
+    expect(next.hero.classId).toBe("archer");
+    expect(next.hero.name).toBe("Лучник");
+    expect(next.hero.gems).toBe(340);
+    expect(getStats(next).as).toBeGreaterThan(getStats({ ...next, hero: { ...next.hero, classId: "mage" } }).as);
+  });
+
+  it("сброс не оставляет ферму без врага", () => {
+    // PRESTIGE_DO отдаёт бой из newGame(): врага там нет, а farmTick при пустом
+    // враге выходил раньше спавна — игра замирала навсегда (ни смертей, ни золота).
+    let s = reducer(endgame(), { type: "PRESTIGE_DO" });
+    expect(s.battle.enemy).toBeNull();
+    for (let i = 0; i < 40; i++) s = reducer(s, { type: "TICK", dt: 0.5 });
+    expect(s.battle.enemy).not.toBeNull();
+    expect(s.totals.kills).toBeGreaterThan(0);
+  });
+
+  it("сейв с побитым врагом оживает на первом тике", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    // migrateState снимает врага без валидных хитов — бой обязан начаться заново
+    s.battle.enemy = { hp: 0, maxHp: 0 } as typeof s.battle.enemy;
+    s = migrateState(s);
+    expect(s.battle.enemy).toBeNull();
+    s = reducer(s, { type: "TICK", dt: 0.5 });
+    expect(s.battle.enemy).not.toBeNull();
+  });
+
   it("сброс забирает пассивки, возвращает половину очков и не трогает Алтарь", () => {
     const base = endgame();
     let s: GameState = { ...base, hero: { ...base.hero, level: 12, skillPoints: 4 }, meta: { ...base.meta, temper: 3 } };

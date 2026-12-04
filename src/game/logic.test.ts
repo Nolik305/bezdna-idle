@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP } from "./data";
-import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, sharpenGoldCost, sharpenStones } from "./data";
+import { newGame, reducer, getStats, migrateState, loadGame, mobLevel, xpLevelCut, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, SATURATION } from "./logic";
 import type { GameState } from "./types";
 
 describe("progression balance and class passives", () => {
@@ -369,7 +369,10 @@ describe("resources & crafting", () => {
 
   it("expedition damage and reward multipliers are balanced", () => {
     expect(expeditionDmgMult(1)).toBeCloseTo(1);
-    expect(expeditionDmgMult(4)).toBeCloseTo(Math.pow(1.25, 3));
+    // Урон тира растёт медленнее здоровья: этап обязан быть «долго и толсто», а не
+    // «умер до первого удара» (прежние ×1.25 на VIII тире давали ×5.7 урона).
+    expect(expeditionDmgMult(8)).toBeLessThan(expeditionHpMult(8));
+    expect(expeditionDmgMult(8)).toBeCloseTo(Math.pow(1.12, 7));
     expect(expeditionGoldMult(3)).toBeCloseTo(1.8);
     expect(expeditionXpMult(3)).toBeCloseTo(1.5);
     expect(expeditionShardMult(8)).toBeCloseTo(1 + 0.35 * 7);
@@ -564,6 +567,79 @@ describe("resources & crafting", () => {
     expect(ok.slotLevel.weapon).toBeGreaterThanOrEqual(0);
   });
 
+  it("заточка точит базу предмета, а не крит и не проценты", () => {
+    const weapon = { uid: 1, base: "weapon", name: "Тест", rarity: 3, ilvl: 40, sell: 10,
+      stats: { dmg: 20, dmgPct: 10, crit: 8, critDmg: 20, as: 12 } };
+    const mk = (lvl: number) => ({
+      ...newGame(), hero: { ...newGame().hero, classId: "archer" as const },
+      equip: { ...newGame().equip, weapon }, slotLevel: { ...newGame().slotLevel, weapon: lvl },
+    }) as any;
+    const bare = getStats(mk(0));
+    const sharp = getStats(mk(SLOT_UP_MAX));
+    // «База» остаётся базой: заточка не должна превращать пушку с критом 8 в пушку
+    // с критом 20 (замер прежней модели: база 45 при +259% — шкала прибита к потолку).
+    expect(sharp.pools.critBase).toBe(bare.pools.critBase);
+    expect(sharp.pools.critInc).toBe(bare.pools.critInc);
+    expect(sharp.dmgPct).toBe(bare.dmgPct);
+    expect(sharp.pools.asPct).toBe(bare.pools.asPct);
+    // а вот флэт-урон, HP и броня растут на полный множитель качества
+    expect(sharp.dmg).toBeGreaterThan(bare.dmg * 1.3);
+  });
+
+  it("крит считается от базы: +40% к шансу — это ×1.4, а не +40 пунктов", () => {
+    const s = { ...newGame(), hero: { ...newGame().hero, classId: "archer" as const },
+      atlas: { d6: 4 } } as any;
+    const bare = getStats({ ...s, atlas: {} });
+    const nodes = getStats(s);
+    expect(nodes.pools.critInc).toBe(40);
+    expect(nodes.crit).toBeCloseTo(bare.crit * 1.4, 1);
+    expect(nodes.crit).toBeLessThan(SATURATION.crit.soft);
+  });
+
+  it("броня режет урон тем слабее, чем сильнее моб", () => {
+    expect(mitigationAt(1100, 1)).toBeGreaterThan(0.9);
+    expect(mitigationAt(1100, 60)).toBeLessThan(0.6);
+    expect(mitigationAt(1100, 60)).toBeGreaterThan(mitigationAt(400, 60));
+    expect(mitigationAt(0, 60)).toBe(0);
+  });
+
+  it("скорость атаки имеет потолок", () => {
+    const c = CLASSES.archer.base.as;
+    const s = {
+      ...newGame(), hero: { ...newGame().hero, classId: "archer" as const },
+      equip: { ...newGame().equip, gloves: { uid: 1, base: "gloves", name: "Тест", rarity: 4, ilvl: 60, sell: 10, stats: { as: 4000 } } },
+    } as any;
+    expect(getStats(s).as).toBeLessThanOrEqual(c * (1 + SATURATION.as.hard / 100) + 1e-6);
+  });
+
+  it("заточка дорожает вместе с уровнем", () => {
+    expect(sharpenStones(0)).toBe(1);
+    expect(sharpenStones(29)).toBe(10);
+    expect(sharpenGoldCost(29)).toBeGreaterThan(sharpenGoldCost(0) * 20);
+    expect(SLOT_UP_MAX).toBeGreaterThan(25);
+  });
+
+  it("реген имеет потолок: цена боя остаётся ценой", () => {
+    const s = {
+      ...newGame(), hero: { ...newGame().hero, classId: "archer" as const },
+      equip: { ...newGame().equip, armor: { uid: 1, base: "armor", name: "Тест", rarity: 4, ilvl: 60, sell: 10, stats: { regen: 40 } } },
+    } as any;
+    const st = getStats(s);
+    // Реген и цена боя измеряются в одних и тех же долях здоровья: без потолка
+    // лечение оплачивает любой урон фермы, и глубина перестает что-либо значить.
+    expect(st.pools.regenRaw).toBeGreaterThan(SATURATION.regen.hard);
+    expect(st.regen).toBeLessThanOrEqual(SATURATION.regen.hard);
+    expect(st.regen).toBeLessThan(3);
+  });
+
+  it("Портал имеет дно", () => {
+    // Сейвы, нагулявшие глубину до правки, не должны остаться с лестницей
+    // в бесконечность: престиж платит эссенцией за каждую пройденную глубину.
+    expect(migrateState({ ...newGame(), portalDepth: 59 } as any).portalDepth).toBe(PORTAL_MAX_DEPTH);
+    const e = spawnRunEnemy(1, "portal", PORTAL_MAX_DEPTH);
+    expect(e.lvl).toBe(40 + PORTAL_MAX_DEPTH);
+  });
+
   it("stones are added by the craft recipe", () => {
     const state = { ...newGame(), resources: { ore: 50, bone: 50 } };
     const result = reducer(state, { type: "CRAFT", id: "c_stone0" });
@@ -608,6 +684,18 @@ describe("resources & crafting", () => {
     for (const k of Object.keys(s.resources || {})) {
       expect(pool).toContain(k);
     }
+  });
+
+  it("пояс зелий держит каждый источник, не только дроп с врага", () => {
+    // Без этого крафт и награды обходили POTION_CAP: замер — 1 350 зелий на
+    // 29-е сутки при поясе в 40, то есть цена боя в кольце фермы бесплатна.
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = { ...s, hero: { ...s.hero, potions: POTION_CAP }, resources: { ...s.resources, herb: 500, wood: 500 } };
+    s = reducer(s, { type: "CRAFT", id: "c_potion5" });
+    expect(s.hero.potions).toBe(POTION_CAP);
+    // ресурсы списались: зелья просто некуда положить, а не «крафт запрещён»
+    expect(s.resources.herb).toBeLessThan(500);
   });
 });
 
@@ -858,6 +946,20 @@ describe("престиж: гейт достижим, ветки покупают
     expect(prestigeInfo(endgame()).ready).toBe(true);
   });
 
+  it("сброс — не чаще одного раза в сутки", () => {
+    const once = reducer(endgame(), { type: "PRESTIGE_DO" });
+    expect(once.daily.prestigeDate).toBe(todayStr());
+    // Тот же день, та же вершина: второй сброс не проходит, награда не печатается.
+    const backOnTop = { ...once, zones: ZONES.length };
+    expect(prestigeInfo(backOnTop).usedToday).toBe(true);
+    expect(prestigeInfo(backOnTop).ready).toBe(false);
+    expect(reducer(backOnTop, { type: "PRESTIGE_DO" }).prestige.count).toBe(1);
+    // На следующий день (daily переехал) сброс снова доступен.
+    const tomorrow = reducer({ ...backOnTop, daily: { ...backOnTop.daily, date: "2000-01-01", prestigeDate: "2000-01-01" } }, { type: "TICK", dt: 0.5 });
+    expect(prestigeInfo(tomorrow).ready).toBe(true);
+    expect(reducer(tomorrow, { type: "PRESTIGE_DO" }).prestige.count).toBe(2);
+  });
+
   it("сброс даёт эссенцию и требует снова добить босса перед следующим", () => {
     const next = reducer(endgame(), { type: "PRESTIGE_DO" });
     expect(next.prestige.count).toBe(1);
@@ -945,11 +1047,12 @@ describe("престиж: гейт достижим, ветки покупают
     expect(s.atlas.d1).toBe(1);
     const next = reducer(s, { type: "PRESTIGE_DO" });
     expect(next.passives).toEqual({});
-    // Очки атласа даёт уровень героя, а он падает в единицу — ранги обязан
-    // забирать и сброс, иначе они повиснут бесплатным наследием.
+    // Ранги обязаны сгореть вместе со сбросом: они куплены за очки, которые
+    // остаются (уровень героя вечен), иначе наследие первого цикла висит бесплатно.
     expect(next.atlas).toEqual({});
-    // 2 вложенных очка → половина (1) возвращается сверх стартового запаса
-    expect(next.hero.skillPoints).toBe(newGame().hero.skillPoints + 1);
+    // Несписанные 2 очка + полный возврат вложенных (2). Половина была бы верной
+    // ценой при редком сбросе, но при суточном дерево вычиталось до нуля за неделю.
+    expect(next.hero.skillPoints).toBe(4);
     // Ранги Алтаря — вечная прогрессия, и счётчик престижа больше не должен
     // притворяться ключом в той же записи.
     expect(next.meta.temper).toBe(3);
@@ -1309,6 +1412,7 @@ describe("Летопись: вечная линия прогрессии", () =>
     s.totals = {
       ...s.totals, kills: 9, bosses: 9, crits: 9, items: 9, casts: 9, maxWave: 9,
       legendaries: 9, potions: 9, deaths: 9, goldEarned: 9, partyWins: 9, setPieces: 9, runWins: 9,
+      blood: 9,
     };
     s.hero = { ...s.hero, level: MAX_HERO_LEVEL };
     s.zoneClears = { 0: 1 };
@@ -1340,6 +1444,13 @@ describe("Летопись: вечная линия прогрессии", () =>
     expect(JOURNAL.length).toBe(25);
   });
 
+  it("кровь в Летописи — по добытому, а не по остатку в кошельке", () => {
+    // Портал тратит кровь на каждом забеге; метрика по кошельку откатывалась
+    // назад, и запись «Добудь 10 крови» не закрывалась даже за месяц (замер).
+    const s = { ...maxedCounters(), blood: 0 };
+    expect(getMetric(s, "blood")).toBe(9);
+  });
+
   it("запись выдаётся один раз, только по выполненной метрике и навсегда меняет статы", () => {
     const def = JOURNAL.find(r => r.id === "j13")!;
     let s = newGame();
@@ -1364,7 +1475,10 @@ describe("Летопись: вечная линия прогрессии", () =>
 
     const after = reducer(s, { type: "PRESTIGE_DO" });
     expect(after.journal.claimed).toEqual(["j11"]);
-    expect(after.hero.level).toBe(1);
+    // Уровень героя вечный (иначе дневной опыт уходит на обратный подъём), а вот
+    // вложения в атлас и зачистки — сгорают.
+    expect(after.hero.level).toBe(s.hero.level);
+    expect(after.hero.xp).toBe(0);
     expect(Object.keys(after.atlas)).toHaveLength(0);
     expect(after.zoneClears).toEqual({});
     // Счётчики Летописи вечные: иначе купленные моды обесценились бы при сбросе.
@@ -1383,6 +1497,216 @@ describe("Летопись: вечная линия прогрессии", () =>
   });
 });
 
+describe("кампания: зона открывается зачистками, а не первым трупом босса", () => {
+  // Убийство зонного босса с одного удара: хп 1, редьюсер сам досчитает смерть
+  // и применит гейт открытия следующей зоны. Перед каждым тиком герой здоров и
+  // бой не на паузе: главарь фермы снимает половину здоровья, и без этого он
+  // уходит в респаун, волна откатывается — и ветка босса не срабатывает вовсе.
+  const killBoss = (s: GameState): GameState => {
+    const arm = (x: GameState): GameState => ({
+      ...x,
+      hero: { ...x.hero, hp: getStats(x).maxHp },
+      battle: {
+        ...x.battle,
+        wave: 20,
+        bossLocked: false,
+        paused: false,
+        respawnT: 0,
+        enemy: { ...spawnEnemy(x.battle.zone, 20, false), boss: true, hp: 1 },
+      },
+    });
+    const before = { zones: s.zones, clears: s.zoneClears[0] };
+    let next: GameState = arm(s);
+    for (let i = 0; i < 8 && next.zones === before.zones && next.zoneClears[0] === before.clears; i++) {
+      next = reducer(arm(next), { type: "TICK", dt: 0.5 });
+    }
+    return next;
+  };
+  const hero = () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    return { ...s, hero: { ...s.hero, level: MAX_HERO_LEVEL } };
+  };
+
+  it("первая зачистка зоны не открывает следующую", () => {
+    const s = killBoss(hero());
+    expect(s.zoneClears[0]).toBe(1);
+    expect(s.zones).toBe(1);
+  });
+
+  it("после ZONE_UNLOCK_CLEARS зачисток следующая зона открывается", () => {
+    let s = hero();
+    for (let i = 0; i < ZONE_UNLOCK_CLEARS; i++) {
+      // Каждый зачётный проход — отдельный сутки: засчитанная сегодня зона
+      // повторно очко зачистки не даёт.
+      s = { ...s, zoneClears: { ...s.zoneClears, 0: i }, daily: { ...s.daily, date: `день-${i}`, clears: [] }, battle: { ...s.battle, wave: 1, bossLocked: false } };
+      s = killBoss(s);
+    }
+    expect(s.zoneClears[0]).toBe(ZONE_UNLOCK_CLEARS);
+    expect(s.zones).toBe(2);
+  });
+
+  it("зачётный проход зоны один на сутки", () => {
+    let s = hero();
+    s = killBoss(s);
+    expect(s.zoneClears[0]).toBe(1);
+    // Тот же день, тот же босс: вторая смерть уже не зачитывается.
+    s = killBoss(s);
+    expect(s.zoneClears[0]).toBe(1);
+    expect(s.daily.clears).toEqual([0]);
+    // На следующий день зачёт снова возможен.
+    s = { ...s, daily: { ...s.daily, date: "завтра", clears: [] } };
+    s = killBoss(s);
+    expect(s.zoneClears[0]).toBe(2);
+  });
+});
+
+describe("ферма за боссом: глубина меряется силой героя, а не числом хп", () => {
+  const hero = { dps: 1000, hp: 5000 };
+
+  it("тешка фермы бьётся за десятки секунд даже на 60-й волне", () => {
+    let worst = 0;
+    for (let w = 11; w <= 60; w++) {
+      if (w % 10 === 0) continue; // главарь — отдельная проверка
+      worst = Math.max(worst, spawnEnemy(8, w, false, hero).hp / hero.dps);
+    }
+    expect(worst).toBeLessThan(30);
+  });
+
+  it("урон фермы — доля здоровья за бой, и она растёт вдоль кольца", () => {
+    const costOf = (w: number) => {
+      const e = spawnEnemy(8, w, false, hero);
+      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
+    };
+    // Вход в кольцо дешевле регена: на 11-й волне автобой не умирает.
+    expect(costOf(11)).toBeLessThan(0.1);
+    expect(costOf(15)).toBeGreaterThan(costOf(11));
+    // Верх кольца (19-я — последняя тешка перед главарём) — четверть здоровья.
+    expect(costOf(19)).toBeGreaterThan(0.25);
+    expect(costOf(19)).toBeLessThan(0.35);
+    // Дальше кольца цены нет: на 511-й волне тот же потолок, а не лестница
+    // (без него ферма уезжала за 13 000 волн и 500 смертей в сутки).
+    expect(costOf(511)).toBeLessThan(0.36);
+    // Волна главаря (кратно 10) — отдельная цена: половина здоровья за бой.
+    expect(costOf(20)).toBeGreaterThan(0.4);
+  });
+
+  it("пояс Бездны считается по снабжению, а не по толщине моба", () => {
+    const costOf = (w: number) => {
+      const e = spawnEnemy(4, w, false, hero);
+      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
+    };
+    // Кольцо Бездны втрое длиннее (до 40-й волны), поэтому и дорожает втрое
+    // медленнее: верх стоит сопоставимо с верхом кампании, а не втрое дороже.
+    expect(costOf(FARM_LOOP_START)).toBeLessThan(0.08);
+    expect(costOf(19)).toBeLessThan(0.16);
+    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeGreaterThan(costOf(19));
+    // Бюджет суток замерен в симуляторе: 38 000 убийств ≈ 5 300 зелий по 45% хп
+    // плюс реген, то есть ~0.12 своего здоровья за бой после брони. Верх пояса
+    // (25% до брони) намеренно чуть дороже бюджета — там и проходит граница.
+    // Прежний пояс до 100% давал не границу, а сломанный фарм: 2 800 смертей за
+    // сутки, и это ещё втрое дешевле, чем выходило из-за абсолютной кривой хп.
+    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeLessThan(0.27);
+    expect(costOf(511)).toBeLessThan(0.27);
+    // Толщина моба не уезжает вперёд ttk: иначе цена боя перестаёт быть той, что
+    // заявлена поясом (замер: 6 781 хп на 30-й волне при бою в 4 с).
+    expect(spawnEnemy(4, 29, false, hero).hp / hero.dps).toBeLessThan(4.5);
+  });
+
+  it("ферма — кольцо: после верхнего края счётчик волн возвращается на 11-ю", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = { ...s, hero: { ...s.hero, level: MAX_HERO_LEVEL }, zones: ZONES.length };
+    for (let i = 0; i < 60 && s.battle.wave !== FARM_LOOP_START; i++) {
+      const wave = s.battle.wave >= FARM_LOOP_END ? FARM_LOOP_END : s.battle.wave + 1;
+      s = {
+        ...s,
+        hero: { ...s.hero, hp: getStats(s).maxHp },
+        battle: { ...s.battle, wave, paused: false, respawnT: 0, enemy: { ...spawnEnemy(s.battle.zone, wave, false), hp: 1 } },
+      };
+      s = reducer(s, { type: "TICK", dt: 0.5 });
+    }
+    expect(s.battle.wave).toBe(FARM_LOOP_START);
+    expect(s.totals.maxWave).toBeLessThan(200);
+  });
+
+  it("до десятой волны (кампания) сила героя не меняет мобов", () => {
+    const weak = spawnEnemy(8, 5, false, { dps: 1, hp: 1 });
+    const strong = spawnEnemy(8, 5, false, { dps: 1e6, hp: 1e6 });
+    expect(weak.hp).toBe(strong.hp);
+    expect(weak.dmg).toBe(strong.dmg);
+  });
+});
+
+describe("забеги: глубина продаёт время и цену боя, а не толщину моба", () => {
+  const hero = { dps: 1000, hp: 5000 };
+  // 8-я волна — не главарь (RUN_BOSS_EVERY = 5), чтобы сравнивать тешку с тешкой.
+  const costOf = (depth: number) => {
+    const e = spawnRunEnemy(8, "portal", depth, hero);
+    return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
+  };
+
+  it("глубина Портала остаётся проходимой: бой мерится секундами, а не степенями", () => {
+    const shallow = spawnRunEnemy(8, "portal", 1, hero);
+    const deep = spawnRunEnemy(8, "portal", 20, hero);
+    // Абсолютная кривая (1.75^depth) на 20-й глубине давала мобу 50М хп.
+    expect(deep.hp / shallow.hp).toBeLessThan(10);
+    expect(deep.hp / hero.dps).toBeLessThan(60);
+  });
+
+  it("цена забега растёт со ступенью и упирается в потолок", () => {
+    expect(costOf(1)).toBeLessThan(0.1);
+    expect(costOf(10)).toBeGreaterThan(costOf(1));
+    expect(costOf(20)).toBeGreaterThan(0.2);
+    expect(costOf(20)).toBeLessThan(0.4); // один бой не снимает половину запаса
+    const exp = (tier: number) => {
+      const e = spawnRunEnemy(8, "exp", tier, hero);
+      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
+    };
+    expect(exp(8)).toBeGreaterThan(exp(1));
+    expect(exp(8)).toBeLessThan(0.35);
+  });
+});
+
+describe("опыт по разнице уровней: перерощенная зона не качает", () => {
+  it("моб зоны держит уровень волны, а кольцо — потолок глубины", () => {
+    expect(mobLevel(0, 1)).toBe(1);
+    expect(mobLevel(0, 19)).toBe(19);
+    expect(mobLevel(0, 900)).toBe(1 + FARM_LOOP_END - 1); // за верхним краем кольца уровня уже нет
+    expect(mobLevel(8, 19)).toBeGreaterThanOrEqual(60); // последняя зона кормит до потолка
+  });
+
+  it("доля опыта: своя зона — целая, чужая — остаток не ниже пола", () => {
+    expect(xpLevelCut(10, mobLevel(0, 10))).toBe(1);
+    expect(xpLevelCut(60, mobLevel(8, 15))).toBe(1);
+    const stale = xpLevelCut(30, mobLevel(0, 19));
+    expect(stale).toBeLessThan(0.15);
+    expect(stale).toBeGreaterThanOrEqual(XP_LEVEL_FLOOR);
+  });
+
+  it("убийство того же моба переросшей зоной даёт меньше опыта", () => {
+    const gained = (lvl: number) => {
+      let s = newGame();
+      s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+      s = { ...s, hero: { ...s.hero, level: lvl, xp: 0 }, zones: ZONES.length };
+      s = reducer(s, { type: "SET_ZONE", zone: ZONES.length - 1 });
+      s = {
+        ...s,
+        battle: { ...s.battle, wave: 3, paused: false, respawnT: 0, enemy: { ...spawnEnemy(ZONES.length - 1, 3), hp: 1 } },
+      };
+      const before = s.totals.kills;
+      for (let i = 0; i < 6 && s.totals.kills === before; i++) s = reducer(s, { type: "TICK", dt: 0.5 });
+      expect(s.totals.kills).toBe(before + 1);
+      return s.hero.xp;
+    };
+    const fresh = gained(5); // ровесник волны — полный опыт
+    const stale = gained(58); // та же волна, герой перерос её на 55 уровней
+    expect(fresh).toBeGreaterThan(0);
+    expect(stale).toBeGreaterThanOrEqual(1); // пол: убийство всё ещё что-то стоит
+    expect(stale).toBeLessThan(fresh);
+  });
+});
+
 describe("потолок уровня: опыт не уходит в космос", () => {
   const rand = (seed: number) => () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -1396,6 +1720,11 @@ describe("потолок уровня: опыт не уходит в космо�
       let s = newGame();
       s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
       s.hero = { ...s.hero, level: MAX_HERO_LEVEL };
+      // Ферма — в последней зоне: там опыт с моба крупный, и округление мелких
+      // порций не размывает разницу между прогонами (в первом же «Спрелом»
+      // 0.15 от 3 xp превращается в 0 или 1 на глаз ролла).
+      s = { ...s, zones: ZONES.length };
+      s = reducer(s, { type: "SET_ZONE", zone: ZONES.length - 1 });
       s.zoneClears = Object.fromEntries(ZONES.map((_, i) => [i, clears]));
       for (let i = 0; i < 4000; i++) s = reducer(s, { type: "TICK", dt: 0.1 } as any);
       return { xp: s.pathXp, kills: s.totals.kills, lvl: s.hero.level, spare: s.hero.xp };
@@ -1417,8 +1746,8 @@ describe("потолок уровня: опыт не уходит в космо�
     const farmed = pathXpAfter(ZONE_FULL_CLEARS);
     expect(farmed.kills).toBe(fresh.kills);
     // Округление на мелких порциях опыта съедает часть множителя, поэтому граница
-    // шире самих 15%: важно, что зачищенная зона перестаёт быть источником прокачки.
+    // чуть шире самих 15%: важно, что зачищенная зона перестаёт быть источником прокачки.
     expect(farmed.xp).toBeGreaterThan(0);
-    expect(farmed.xp).toBeLessThan(fresh.xp * (ZONE_REPLAY_XP + 0.2));
+    expect(farmed.xp).toBeLessThan(fresh.xp * (ZONE_REPLAY_XP + 0.1));
   });
 });

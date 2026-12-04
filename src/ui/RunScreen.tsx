@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, RESOURCE_ICON } from "../game/data";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, RESOURCE_ICON } from "../game/data";
 import { fmt, runStats } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
@@ -288,7 +288,7 @@ function StartScreen() {
           {hasBlood ? (
             <>
               <div className="mb-2">
-                <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}</div>
+                <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}/{PORTAL_MAX_DEPTH}</div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {Array.from({ length: Math.min(s.portalDepth, 8) }, (_, index) => index + 1).map(level => (
                     <button key={level} onClick={() => setSelectedDepth(level)}

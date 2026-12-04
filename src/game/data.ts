@@ -71,7 +71,7 @@ export interface PassiveDef {
 }
 export const PASSIVES: PassiveDef[] = [
     { id: "power", name: "Мощь", icon: "sword", max: 10, stat: "dmgPct", desc: rank => `+${rank * 2}% к урону` },
-  { id: "focus", name: "Фокус", icon: "target", max: 10, stat: "crit", desc: rank => `+${rank * 12}% к шансу крита` },
+  { id: "focus", name: "Фокус", icon: "target", max: 10, stat: "crit", desc: rank => `крит +${rank * 3}% от базы` },
   { id: "vitality", name: "Живучесть", icon: "heart", max: 10, stat: "hpPct", desc: rank => `+${rank * 2}% к максимальному HP` },
   { id: "skin", name: "Каменная кожа", icon: "shield", max: 10, stat: "armor", desc: rank => `+${rank * 1.5}% к броне` },
   { id: "greed", name: "Жадность", icon: "coin", max: 10, stat: "goldPct", desc: rank => `+${rank * 2}% к золоту` },
@@ -82,7 +82,7 @@ export const PASSIVES: PassiveDef[] = [
   { id: "spell_focus", name: "Фокус заклинаний", icon: "spark", max: 10, stat: "cooldownPct", classId: "mage", desc: rank => `-${rank * 1.2}% к перезарядке скиллов` },
   { id: "mana_surge", name: "Всплеск маны", icon: "mana", max: 10, stat: "xpPct", classId: "mage", desc: rank => `+${rank * 2}% к опыту от заклинаний` },
   { id: "arcane_barrier", name: "Арканный барьер", icon: "shield", max: 10, stat: "hpPct", classId: "mage", desc: rank => `+${rank * 2}% к максимальному HP` },
-  { id: "marksmanship", name: "Меткая стрельба", icon: "target", max: 10, stat: "crit", classId: "archer", desc: rank => `+${rank * 10}% к шансу крита` },
+  { id: "marksmanship", name: "Меткая стрельба", icon: "target", max: 10, stat: "crit", classId: "archer", desc: rank => `крит +${rank * 2.5}% от базы` },
   { id: "rapid_fire", name: "Шквал стрел", icon: "arrows", max: 10, stat: "as", classId: "archer", desc: rank => `+${rank * 2}% к скорости атаки` },
   { id: "venomcraft", name: "Ядовитые наконечники", icon: "venom", max: 10, stat: "dotPct", classId: "archer", desc: rank => `+${rank * 0.04} к силе яда` },
   { id: "hunter", name: "Охотничий инстинкт", icon: "paw", max: 10, stat: "goldPct", classId: "archer", desc: rank => `+${rank * 2}% к золоту и добыче` },
@@ -179,9 +179,9 @@ export const SOCKET_DRILL_RECIPE: CraftRecipe = {
 export const ABYSS_SET: Partial<Record<BaseSlot, { name: string; stats: Partial<Record<StatKey, number>> }>> = {
   weapon: { name: "Коготь Пожирателя", stats: { dmg: 26, dmgPct: 18, crit: 6, critDmg: 16 } },
   helm: { name: "Венец Пустоты", stats: { hp: 150, armor: 32, xpPct: 10, hpPct: 6 } },
-  amulet: { name: "Око Бездны", stats: { crit: 60, critDmg: 45, dmgPct: 14, luck: 6 } },
+  amulet: { name: "Око Бездны", stats: { crit: 14, critDmg: 45, dmgPct: 14, luck: 6 } },
   armor: { name: "Панцирь Отродья", stats: { armor: 44, hp: 200, regen: 2, hpPct: 6 } },
-  gloves: { name: "Когтистые перчатки Бездны", stats: { as: 16, crit: 45, dmgPct: 12, critDmg: 14 } },
+  gloves: { name: "Когтистые перчатки Бездны", stats: { as: 16, crit: 10, dmgPct: 12, critDmg: 14 } },
   boots: { name: "Поступь Тьмы", stats: { armor: 28, goldPct: 20, hp: 100, xpPct: 8 } },
   ring: { name: "Печатка Отродья", stats: { critDmg: 45, luck: 14, dmgPct: 14, goldPct: 12 } },
 };
@@ -280,7 +280,11 @@ const scaledStatValue = (key: StatKey, ilvl: number, rarity: Rarity, slot?: Base
   if (!pctKeys.includes(key)) return base;
   const ilvlFactor = ilvl / (ilvl + 60);
   const v = base * (0.55 + 0.45 * ilvlFactor);
-  if (key === "crit" && slot === "weapon") return v * weaponCritRarity(rarity);
+  // Крит — процентная шкала на любом слоте: на оружии это база, на остальных
+  // «% увеличено» к этой базе. Полный множитель редкости (×4.4 у легенды)
+  // превращал одну аффиксу в +46% и обнулял смысл базы, поэтому крит получает
+  // то же сглаживание, что и база оружия.
+  if (key === "crit") return v * weaponCritRarity(rarity);
   if (rarity <= 1 && ["crit", "goldPct", "xpPct", "luck", "as", "regen", "dmgPct"].includes(key)) return v * 1.5;
   return v;
 };
@@ -368,9 +372,9 @@ export interface AscendancyDef {
 }
 export const ASCENDANCIES: AscendancyDef[] = [
   { id: "pyro", classId: "mage", name: "Пиромант", icon: "flame", color: "#ff6b3d",
-    desc: "Чистое пламя. Урон и криты пылают, враги горят.", mods: { dmgPct: 10, crit: 30 }, dotPct: 0.35 },
+    desc: "Чистое пламя. Урон и криты пылают, враги горят.", mods: { dmgPct: 10, crit: 12 }, dotPct: 0.35 },
   { id: "cryo", classId: "mage", name: "Ледяной архимаг", icon: "snow", color: "#4cc3ff",
-    desc: "Стужа и точность. Криты чаще и больнее, навыки быстрее.", mods: { crit: 45, critDmg: 25 }, cooldownPct: 20 },
+    desc: "Стужа и точность. Криты чаще и больнее, навыки быстрее.", mods: { crit: 18, critDmg: 25 }, cooldownPct: 20 },
   { id: "steel", classId: "archer", name: "Стальной стрелок", icon: "arrows", color: "#4ade80",
     desc: "Скорость и пробивание. Автокаст навыков наносит больше урона.", mods: { as: 10, dmgPct: 4 }, extraSkillDamagePct: 30 },
   { id: "venom", classId: "archer", name: "Отравитель", icon: "venom", color: "#c084fc",
@@ -386,11 +390,11 @@ export interface AtlasNodeDef {
 export const ATLAS_NODES: AtlasNodeDef[] = [
   // — Ветка УРОНА —
   { id: "d1", branch: "dmg", name: "Клинок", icon: "sword", max: 5, mods: { dmgPct: 2 }, desc: "+2% урона за ранг" },
-  { id: "d2", branch: "dmg", name: "Глаз охотника", icon: "target", max: 5, mods: { crit: 9 }, desc: "+9% к шансу крита за ранг" },
+  { id: "d2", branch: "dmg", name: "Глаз охотника", icon: "target", max: 5, mods: { crit: 2.5 }, desc: "крит +2.5% от базы за ранг" },
   { id: "d3", branch: "dmg", name: "Смертоносность", icon: "skull", max: 5, mods: { critDmg: 10 }, desc: "+10% крит. урона за ранг" },
-  { id: "d4", branch: "dmg", name: "Жажда боя", icon: "bolt", max: 5, mods: { dmgPct: 1.4, crit: 5 }, desc: "+1.4% урона и +5% к шансу крита за ранг" },
+  { id: "d4", branch: "dmg", name: "Жажда боя", icon: "bolt", max: 5, mods: { dmgPct: 1.4, crit: 2.5 }, desc: "+1.4% урона и крит +2.5% от базы за ранг" },
   { id: "d5", branch: "dmg", name: "Закалённая сталь", icon: "gear", max: 4, mods: { dmgPct: 2.5 }, desc: "+2.5% урона за ранг" },
-  { id: "d6", branch: "dmg", name: "Точный расчёт", icon: "bow", max: 4, mods: { crit: 11, critDmg: 8 }, desc: "+11% к шансу крита и +8% крит. урона за ранг" },
+  { id: "d6", branch: "dmg", name: "Точный расчёт", icon: "bow", max: 4, mods: { crit: 10, critDmg: 8 }, desc: "крит +10% от базы и +8% крит. урона за ранг" },
   // — Ветка ВЫЖИВАНИЯ —
   { id: "l1", branch: "life", name: "Крепкая плоть", icon: "heart", max: 5, mods: { hpPct: 2 }, desc: "+2% макс. HP за ранг" },
   { id: "l2", branch: "life", name: "Крепкая броня", icon: "shield", max: 5, mods: { armor: 3 }, desc: "+3 брони за ранг" },
@@ -412,8 +416,19 @@ export const ATLAS_BRANCHES: { id: "dmg" | "life" | "loot"; name: string; icon: 
   { id: "loot", name: "Фарм", icon: "coin", color: "#f0b429" },
 ];
 
-export const PATH_LEVEL_CAP = 40;
-export const pathXpNeed = (lvl: number) => Math.round(120 * Math.pow(lvl, 1.85));
+/**
+ * Потолок уровней Пути и очков Атласа за уровни героя. Вместе HERO_ATLAS_CAP +
+ * PATH_LEVEL_CAP = 84 — ровно столько рангов есть в дереве, то есть «полностью
+ * прокачанный Атлас» это и есть финиш месячного забега, а не первый день.
+ */
+export const PATH_LEVEL_CAP = 60;
+export const HERO_ATLAS_CAP = 24;
+// 620, а не 120: Путь — это вторая половина месяца. С прежней базой 60-й ранг
+// Пути стоил 10.9М опыта, что при доходе фермы ~3М в сутки означало «Атлас
+// закрыт на 15-е сутки» — раньше, чем игрок успевал дойти до потолка уровня и
+// пересобрать билд (замер симулятора: путь 60 и атлас 84 к 15-м суткам, дальше
+// играть было не во что). 620 даёт ~26М: финиш Атласа на 25-е сутки.
+export const pathXpNeed = (lvl: number) => Math.round(620 * Math.pow(lvl, 1.85));
 export const ATLAS_SWITCH_COST = 60; // кристаллы за смену восхождения
 
 
@@ -430,7 +445,7 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "helm", "amulet", "armor", "ring"], bias: ["dmgPct", "crit", "xpPct", "critDmg"],
     bonuses: [
       { need: 2, mods: { dmgPct: 6 } },
-      { need: 3, mods: { crit: 25, xpPct: 5 } },
+      { need: 3, mods: { crit: 6, xpPct: 5 } },
       { need: 5, mods: { dmgPct: 10, critDmg: 30 } },
     ],
   },
@@ -439,7 +454,7 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "gloves", "boots", "helm", "ring"], bias: ["as", "crit", "dmgPct", "critDmg"],
     bonuses: [
       { need: 2, mods: { as: 6 } },
-      { need: 3, mods: { crit: 32, dmgPct: 4 } },
+      { need: 3, mods: { crit: 8, dmgPct: 4 } },
       { need: 5, mods: { as: 8, critDmg: 26 } },
     ],
   },
@@ -448,7 +463,7 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "helm", "armor", "amulet", "boots"], bias: ["critDmg", "crit", "dmgPct", "armor"],
     bonuses: [
       { need: 2, mods: { critDmg: 22 } },
-      { need: 3, mods: { crit: 32, dmgPct: 5 } },
+      { need: 3, mods: { crit: 8, dmgPct: 5 } },
       { need: 5, mods: { critDmg: 40, dmgPct: 8 } },
     ],
   },
@@ -484,7 +499,7 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "amulet", "ring", "helm", "armor", "boots"], bias: ["xpPct", "dmgPct", "crit", "critDmg"],
     bonuses: [
       { need: 2, mods: { xpPct: 9 } },
-      { need: 4, mods: { dmgPct: 8, crit: 32 } },
+      { need: 4, mods: { dmgPct: 8, crit: 8 } },
       { need: 6, mods: { xpPct: 14, dmgPct: 11, critDmg: 32 } },
     ],
   },
@@ -493,7 +508,7 @@ export const SETS: SetDef[] = [
     pieces: ["helm", "armor", "weapon", "gloves", "ring"], bias: ["crit", "armor", "hp", "hpPct"],
     bonuses: [
       { need: 2, mods: { armor: 20 } },
-      { need: 3, mods: { crit: 40, hpPct: 6 } },
+      { need: 3, mods: { crit: 10, hpPct: 6 } },
       { need: 5, mods: { critDmg: 34, armor: 26, hpPct: 8 } },
     ],
   },
@@ -511,7 +526,7 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "gloves", "boots", "ring"], bias: ["dmg", "as", "critDmg", "crit"],
     bonuses: [
       { need: 2, mods: { dmgPct: 6 } },
-      { need: 3, mods: { as: 6, crit: 25 } },
+      { need: 3, mods: { as: 6, crit: 6 } },
       { need: 4, mods: { dmgPct: 10, critDmg: 32 } },
     ],
   },
@@ -541,7 +556,10 @@ export const PARTY_TIME = 60; // сек на убийство босса
 // при полной стоимости Алтаря ~10.8к. После лимита награды режутся, забег остаётся
 // доступным — наказывать за игру нельзя, обесценивать прогресс — можно.
 export const EXP_DAILY_FULL = 15;
-export const EXP_DAILY_SOFT = 0.15;
+// После лимита забег всё ещё можно проходить, но осколки почти перестают капать:
+// при 0.15 симулятор выдал 64к осколков за неделю (720 забегов в сутки), и Алтарь
+// выгорал ко вторму дню.
+export const EXP_DAILY_SOFT = 0.05;
 export const MATE_NAMES = [
   "Борода из Бряцании", "Тихоня Лю", "Сэр Швабра", "Матушка Гроза",
   "Хмырь", "Дон Кихот 2.0", "Ведьмочка Чуча", "Капитан Очевидность",
@@ -613,7 +631,7 @@ export const JOURNAL: JournalDef[] = [
   { id: "j12", book: 1, title: "Головы в ряд", desc: "Победи 3 боссов", metric: "bosses", target: 3,
     mods: { hpPct: 10 }, flavor: "Три трофея. Гильдия требует четвёртый, но мы-то знаем цену." },
   { id: "j13", book: 1, title: "Меткость", desc: "100 критических ударов", metric: "crits", target: 100,
-    mods: { crit: 20 }, flavor: "Попадать в слабое место — тоже талант. Mostly." },
+    mods: { crit: 5 }, flavor: "Попадать в слабое место — тоже талант. Mostly." },
   { id: "j14", book: 1, title: "Инвентарь коллекционера", desc: "Подними 25 предметов", metric: "items", target: 25,
     mods: { luck: 10 }, flavor: "Половина этого хлама продастся, остальное заведёт себе дом." },
   { id: "j15", book: 1, title: "Дойти до конца леса", desc: "Зачисти 1 зону до конца", metric: "clears", target: 1,
@@ -637,14 +655,14 @@ export const JOURNAL: JournalDef[] = [
   { id: "j32", book: 3, title: "Первый победный поход", desc: "Закончи 5 экспедиций", metric: "runWins", target: 5,
     mods: { dmgPct: 15, luck: 10 }, flavor: "Вынести все двадцать волн и не потерять зелья — искусство." },
   { id: "j33", book: 3, title: "Каменная работа", desc: "Вставь 6 рун", metric: "runes", target: 6,
-    mods: { crit: 25 }, flavor: "Гнёзда свёрлены, руны подогнаны, пальцы в мозолях." },
+    mods: { crit: 6 }, flavor: "Гнёзда свёрлены, руны подогнаны, пальцы в мозолях." },
   { id: "j34", book: 3, title: "Ветка в крови", desc: "30 рангов узлов Атласа", metric: "atlas", target: 30,
-    mods: { crit: 30, critDmg: 20 }, flavor: "Атлас не карта. Это обещание." },
+    mods: { crit: 8, critDmg: 20 }, flavor: "Атлас не карта. Это обещание." },
   { id: "j35", book: 3, title: "Триумвират", desc: "Победи 3 пати-подземелья", metric: "partyWins", target: 3,
     mods: { goldPct: 20, xpPct: 20 }, flavor: "Втроем и умирать веселее." },
 
   // — Книга IV: портал и престиж, третья неделя —
-  { id: "j41", book: 4, title: "Капля за каплей", desc: "Накопи 10 крови демона", metric: "blood", target: 10,
+  { id: "j41", book: 4, title: "Капля за каплей", desc: "Добудь 10 крови демона", metric: "blood", target: 10,
     mods: { dmgPct: 18 }, flavor: "Кровь демона пахнет серой и дорогим лутом." },
   { id: "j42", book: 4, title: "Портал открыт", desc: "Пройди 2 глубины Портала", metric: "portal", target: 2,
     mods: { hpPct: 20, armor: 25 }, flavor: "За порталом никто не вежлив." },
@@ -657,13 +675,13 @@ export const JOURNAL: JournalDef[] = [
 
   // — Книга V: эндгейм, четвёртая неделя и дальше —
   { id: "j51", book: 5, title: "Последний этап", desc: "Пройди 7 этапов Экспедиции", metric: "tier", target: 7,
-    mods: { dmgPct: 25, crit: 40 }, flavor: "Выше только потолок." },
+    mods: { dmgPct: 25, crit: 10 }, flavor: "Выше только потолок." },
   { id: "j52", book: 5, title: "Дно", desc: "Пройди 6 глубин Портала", metric: "portal", target: 6,
     mods: { hpPct: 25, critDmg: 35 }, flavor: "На этой глубине свет не нужен: там всё равно ничего нет." },
   { id: "j53", book: 5, title: "Камень Бога", desc: "Пробуди и прокачай Камень Бога до 10", metric: "godstone", target: 10,
     mods: { dmgPct: 20, luck: 25 }, flavor: "Камень спорит с богами и понемногу выигрывает." },
   { id: "j54", book: 5, title: "Бестиарий закрыт", desc: "Отметь 15 уникальных монстров", metric: "bestiary", target: 15,
-    mods: { crit: 30, xpPct: 25 }, flavor: "Теперь про них можно писать книги. Мы уже пишем." },
+    mods: { crit: 8, xpPct: 25 }, flavor: "Теперь про них можно писать книги. Мы уже пишем." },
   { id: "j55", book: 5, title: "Трон", desc: "Зачисти Трон Пустоты", metric: "clears", target: 12,
     mods: { dmgPct: 30, hpPct: 30, as: 20 }, flavor: "Трон был занят. Теперь свободен. Недолго." },
 ];
@@ -672,8 +690,75 @@ export const JOURNAL: JournalDef[] = [
 export const ZONE_FULL_CLEARS = 3;
 export const ZONE_REPLAY_XP = 0.15;
 
+/**
+ * Сколько раз нужно убить зонного босса, чтобы открылась следующая зона.
+ * Без этого кампания проходится за двадцать минут (замер): «открыть всё» было
+ * дешевле, чем что-либо качать, а престиж становился кнопкой.
+ */
+export const ZONE_UNLOCK_CLEARS = 2;
+
+/**
+ * Ферма за забитым боссом — кольцо, а не лестница: счётчик волн возвращается на
+ * FARM_LOOP_START, доходя до FARM_LOOP_END (в Бездне кольцо длиннее). Награда с
+ * моба считается по полосе из десяти волн, поэтому числа выше 20 ничего не
+ * давали, зато сложность продолжала расти: замер — волна 13 170 к 30-м суткам.
+ */
+export const FARM_LOOP_START = 11;
+export const FARM_LOOP_END = 20;
+export const FARM_LOOP_END_ABYSS = 40;
+
+/**
+ * Стартовый уровень мобов зоны; волна добавляет свой номер −1. Девять зон на
+ * 60-м потолке героя — это шаг в шесть уровней, а кольцо фермы (до 19-й волны,
+ * в Бездне до 40-й) даёт внутри зоны ещё столько же запаса.
+ */
+export const ZONE_MOB_LEVEL = [1, 7, 13, 19, 25, 31, 37, 43, 49];
+
+/**
+ * Опыт с моба режется по разнице уровней — как в PoE: зона, которую герой
+ * перерос, перестаёт качать. Без этого автобой даёт ~38 000 убийств в сутки на
+ * любой глубине, и доход опыта оказывался почти плоским: 1.3-2.8М в день с
+ * первого же суток (замер: 60-й уровень на 7-й день, Алтарь 40/53, Атлас 52).
+ * Это ограничитель самой механики, а не очередной множитель: качает продвижение
+ * по кампании (зона = 1 зачётный проход в сутки), а не часы простоя в кольце.
+ */
+export const XP_LEVEL_GAP = 2;
+/** За каждый лишний уровень героя над мобом: −10% опыта. */
+export const XP_LEVEL_CUT = 0.1;
+/** Пол: перерощенная зона всё ещё даёт лут, золото и осколки. */
+export const XP_LEVEL_FLOOR = 0.08;
+
 /** Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). */
 export const MAX_HERO_LEVEL = 60;
+
+/**
+ * Шанс найти каплю Крови Демона на повторном убийстве зонного босса и суточный
+ * потолок такой находки. Трофей с босса теперь разовый за всю жизнь аккаунта, и
+ * без повторной капли Портал становился лестницей в один пролёт (замер: 9 капель
+ * за неделю). 3 в сутки — это темп «одна попытка в день», а не афк-конвейер.
+ */
+export const FARM_BLOOD_CHANCE = 0.03;
+export const BLOOD_DAILY_CAP = 3;
+
+/**
+ * Пояс зелий: с врага зелье падает, пока в поясе есть место. Без потолка автобой
+ * 38 000 убийств в сутки накапливает 5 000 зелий в день (замер: 37 000 к 22-м
+ * суткам), и любая цена боя в кольце фермы оплачивается из кармана — ни смертей,
+ * ни выбора билда под снабжение не остаётся.
+ */
+export const POTION_CAP = 40;
+/** Осколки со второй и последующих зачисток зоны — суточный потолок. */
+export const FARM_SHARD_DAILY_CAP = 600;
+
+/**
+ * Дно Портала. Лестница обязана кончаться: цена боя в забеге растёт только до
+ * ~19-й глубины (spawnEnemy: pull упирается в 0.3), а награда и уровень твари —
+ * бесконечно, и престиж платит эссенцией за каждую пройденную глубину раз в
+ * сутки. Без потолка за 8 суток активный игрок доходил до 59-й (замер), то есть
+ * «Дно» в Летописи на 6 глубинах выглядело насмешкой, а лестница переставала
+ * быть лестницей. 20 — верхняя ступень, до которой цена боя ещё растёт.
+ */
+export const PORTAL_MAX_DEPTH = 20;
 
 /**
  * Подпись мода Летописи. Крит и крит.урон здесь — «% увеличено» от базы оружия,
@@ -849,11 +934,12 @@ export const EXPEDITION_TIERS: ExpeditionTierDef[] = [
 export const expeditionDef = (tier: number): ExpeditionTierDef =>
   EXPEDITION_TIERS[Math.min(Math.max(1, tier), EXPEDITION_MAX_TIER) - 1] ?? EXPEDITION_TIERS[0];
 
-// Сила монстров и щедрость наград этапа.
-// Шаг тира умеренный: базовая кривая волны уже растёт, а тир 1 обязан
-// проходиться героем, который только что открыл экспедиции.
+// Сила монстров и щедрость награды этапа.
+// Здоровье — главный тормоз этапа (×1.35 с тиром), урон растёт мягко (×1.12):
+// тир обязан чувствоваться как «долго и толсто», а не как «умираю до первого
+// удара». Прежние ×1.25 урона на VIII тире давали ×5.7 урона при том же hero HP.
 export const expeditionHpMult = (tier: number) => Math.pow(1.35, Math.max(0, tier - 1));
-export const expeditionDmgMult = (tier: number) => Math.pow(1.25, Math.max(0, tier - 1));
+export const expeditionDmgMult = (tier: number) => Math.pow(1.12, Math.max(0, tier - 1));
 export const expeditionGoldMult = (tier: number) => 1 + 0.4 * Math.max(0, tier - 1);
 export const expeditionXpMult = (tier: number) => 1 + 0.25 * Math.max(0, tier - 1);
 export const expeditionShardMult = (tier: number) => 1 + 0.35 * Math.max(0, tier - 1);
@@ -886,7 +972,7 @@ export interface RelicDef {
 export const RELICS: RelicDef[] = [
   { id: "fang", name: "Клык ярости", icon: "fang", max: 3, dmgPct: 8, desc: r => `+${r * 8}% к урону` },
   { id: "feather", name: "Перо сокола", icon: "feather", max: 3, as: 8, desc: r => `+${r * 8}% к скорости атаки` },
-  { id: "eye", name: "Глаз снайпера", icon: "target", max: 3, crit: 25, desc: r => `шанс крита +${r * 25}%` },
+  { id: "eye", name: "Глаз снайпера", icon: "target", max: 3, crit: 6, desc: r => `крит +${r * 6}% от базы` },
   { id: "heart2", name: "Бычье сердце", icon: "heart", max: 3, hpPct: 8, desc: r => `+${r * 8}% к макс. HP` },
   { id: "clover2", name: "Клевер гоблина", icon: "clover", max: 3, luck: 10, desc: r => `+${r * 10} к удаче` },
   { id: "magnet", name: "Монетный магнит", icon: "coin", max: 3, goldPct: 10, desc: r => `+${r * 10}% к золоту` },
@@ -905,16 +991,18 @@ export interface MetaDef {
   desc: (rank: number) => string;
   dmgPct?: number; hpPct?: number; goldPct?: number; luck?: number; xpPct?: number; headstart?: number;
 }
-// Цена ранга Алтаря растёт быстрее линейной. Алтарь — единственный сток осколков
-// в игре (престиж его не сбрасывает), поэтому он должен пережить несколько недель
-// а не выгорать за вечер: прежняя шкала (6410) закрывалась за сутки.
-const metaCost = (base: number) => (r: number) => Math.round(base * (r + 1) * (1 + 0.18 * r));
+// Цена ранга Алтаря растёт быстрее линейной. Алтарь — главный сток осколков
+// (престиж его не сбрасывает), поэтому он должен пережить несколько недель, а не
+// выгорать за вечер: прежняя шкала (6410) закрывалась за сутки, версия с max 10
+// закрывалась на 14-е сутки, и к 30-м суткам лежало 16 000 неиспользованных
+// осколков (замер симулятора). Теперь вся полка стоит ~36к — это месяц сбора.
+const metaCost = (base: number) => (r: number) => Math.round(base * (r + 1) * (1 + 0.24 * r));
 export const META: MetaDef[] = [
-  { id: "temper", name: "Закалка", icon: "sword", max: 10, cost: metaCost(25), dmgPct: 3, desc: r => `+${r * 3}% к урону` },
-  { id: "hide", name: "Шкура носорога", icon: "shield", max: 10, cost: metaCost(25), hpPct: 2, desc: r => `+${r * 2}% к HP` },
-  { id: "hunch", name: "Предчувствие", icon: "clover", max: 10, cost: metaCost(20), luck: 2, desc: r => `+${r * 2} к удаче` },
-  { id: "greed", name: "Алчность", icon: "coin", max: 10, cost: metaCost(20), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
-  { id: "savant", name: "Мудрец", icon: "book", max: 10, cost: metaCost(20), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
+  { id: "temper", name: "Закалка", icon: "sword", max: 14, cost: metaCost(25), dmgPct: 3, desc: r => `+${r * 3}% к урону` },
+  { id: "hide", name: "Шкура носорога", icon: "shield", max: 14, cost: metaCost(25), hpPct: 2, desc: r => `+${r * 2}% к HP` },
+  { id: "hunch", name: "Предчувствие", icon: "clover", max: 14, cost: metaCost(20), luck: 2, desc: r => `+${r * 2} к удаче` },
+  { id: "greed", name: "Алчность", icon: "coin", max: 14, cost: metaCost(20), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
+  { id: "savant", name: "Мудрец", icon: "book", max: 14, cost: metaCost(20), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
   { id: "headstart", name: "Фора", icon: "spark", max: 3, cost: metaCost(60), headstart: 1, desc: r => `+${r} случайный дар в начале забега` },
 ];
 
@@ -966,15 +1054,20 @@ export const VIP_LEVELS: VipDef[] = [
 ];
 
 /* ================= ЗАТОЧКА СЛОТОВ ================= */
-// Бонус заточки: +10% ко всем статам предмета в слоте за каждый уровень.
+// Бонус заточки: +% к БАЗЕ предмета (урон/HP/броня) за каждый уровень. Процентные
+// аффиксы и крит не множатся — см. sharpenMult в logic.ts.
 // Привязана к слоту: сменил шмотку — бонус остался.
-export const SLOT_UP_BONUS = 10; // % за уровень
-export const SLOT_UP_MAX = 25;
-export const slotUpCost = (lvl: number, ilvl: number) =>
-  Math.round((80 + ilvl * 22) * Math.pow(1.6, lvl));
+export const SLOT_UP_BONUS = 5; // % за уровень
+// Лестница из 25 ступеней выкупалась за пять дней дешёвыми камнями, и дальше
+// шкала не росла: «заточка 200» на 5-е сутки и 17 500 неиспользованных камней
+// к 30-м суткам (замер симулятора). Ступеней больше, каждая дороже предыдущей.
+export const SLOT_UP_MAX = 30;
 
-// Заточка: фикс. золото + 1 камень заточки. Шанс зависит от качества камня и падает с уровнем заточки.
+// Заточка: золото + камни, обе цены растут с уровнем. Шанс зависит от качества
+// камня и падает с уровнем заточки.
 export const SHARPEN_COST_GOLD = 500;
+export const sharpenGoldCost = (lvl: number) => Math.round(SHARPEN_COST_GOLD * (1 + lvl * 0.9));
+export const sharpenStones = (lvl: number) => 1 + Math.floor(lvl / 3);
 // Камни заточки: чем выше качество, тем выше базовый шанс.
 export const SHARPEN_STONES = [
   { key: "stone_common", name: "Простой камень", chance: 30, color: "#9aa5b1" },
@@ -1110,8 +1203,16 @@ export const PRESTIGE_CONFIG = {
   essencePerPortal: 5, // за пройденную глубину Портала
   essencePerClear: 1, // за каждые две полные зачистки зон
   baseBonusPct: 3, // базовый бонус к урону/HP за престиж
+  // Сколько сбросов вообще учитывается в базовом бонусе. Без потолка «+3% за
+  // престиж» превращает фарм сбросов в экспоненту (замер: 5961 сброс за неделю
+  // = +180 000% урона). Дальше ценны только ветки и таланты, они ограничены сами.
+  bonusCap: 15,
   talentPointsPerPrestige: 3, // очков талантов за престиж
 };
+
+/** Вечный % к урону и HP за число сбросов — с потолком bonusCap. */
+export const prestigeBaseBonusPct = (count: number) =>
+  Math.min(PRESTIGE_CONFIG.bonusCap, Math.max(0, count)) * PRESTIGE_CONFIG.baseBonusPct;
 
 export const PRESTIGE_BONUSES = [
     { id: "dmgPct", name: "Сила Бездны", icon: "sword", desc: "+2% урона", costBase: 1, costMult: 1.5, baseCost: 1, maxLevel: 10, valuePerLevel: 2, description: "+2% урона" },
@@ -1138,7 +1239,7 @@ export const BESTIARY_STUDY_GOLD = 750;
 export const BESTIARY_BONUSES = [
   { threshold: 5, bonus: { dmgPct: 1 }, desc: "+1% урона за 5 уникальных монстров" },
   { threshold: 10, bonus: { hpPct: 2 }, desc: "+2% HP за 10 уникальных монстров" },
-  { threshold: 15, bonus: { crit: 18 }, desc: "+18% к шансу крита за 15 уникальных монстров" },
+  { threshold: 15, bonus: { crit: 5 }, desc: "крит +5% от базы за 15 уникальных монстров" },
     { threshold: 20, bonus: { goldPct: 3 }, desc: "+3% золота за 20 уникальных монстров" },
   { threshold: 25, bonus: { xpPct: 3 }, desc: "+3% опыта за 25 уникальных монстров" },
 ];
@@ -1306,7 +1407,7 @@ export const PETS: PetDef[] = [
   { id: "imp", name: "Бесёнок", icon: "imp", rarity: 2 as Rarity, passiveBonus: { dmgPct: 1.5 }, free: true, bonusDescription: "+1.5% к урону (макс ⭐5)", levelUpCost: 20, unlockLevel: 10, svg: PET_SVGS.imp },
   { id: "wisp", name: "Огонёк", icon: "wisp", rarity: 3 as Rarity, passiveBonus: { xpPct: 3 }, autoLoot: true, free: false, bonusDescription: "+3% к опыту, автолут (макс ⭐5)", levelUpCost: 30, unlockLevel: 20, svg: PET_SVGS.wisp },
   { id: "golem", name: "Каменный голем", icon: "golem", rarity: 3 as Rarity, passiveBonus: { hpPct: 4, armor: 5 }, free: false, bonusDescription: "+4% HP, +5 брони (макс ⭐5)", levelUpCost: 40, unlockLevel: 25, svg: PET_SVGS.golem },
-  { id: "raven", name: "Ворон", icon: "raven", rarity: 4 as Rarity, passiveBonus: { crit: 15, critDmg: 12 }, free: false, bonusDescription: "+15% к шансу крита, +12% крит. урона (макс ⭐5)", levelUpCost: 60, unlockLevel: 35, svg: PET_SVGS.raven },
+  { id: "raven", name: "Ворон", icon: "raven", rarity: 4 as Rarity, passiveBonus: { crit: 4, critDmg: 12 }, free: false, bonusDescription: "крит +4% от базы, +12% крит. урона (макс ⭐5)", levelUpCost: 60, unlockLevel: 35, svg: PET_SVGS.raven },
   { id: "dragon_whelp", name: "Детёныш дракона", icon: "dragon", rarity: 5 as Rarity, passiveBonus: { dmgPct: 3, hpPct: 3 }, lifesteal: 1, free: false, bonusDescription: "+3% урона, +3% HP, душегуб (макс ⭐5)", levelUpCost: 100, unlockLevel: 50, svg: PET_SVGS.dragon_whelp },
 ];
 
@@ -1338,7 +1439,7 @@ export interface RuneDef {
 export const RUNES: RuneDef[] = [
   { id: "rune_fire", name: "Руна Огня", icon: "flame", color: "#ff6b3d", stats: { dmgPct: 4 }, description: "+4% к урону (тир ×1.25)" },
   { id: "rune_ice", name: "Руна Льда", icon: "snow", color: "#4cc3ff", stats: { armor: 8, regen: 0.6 }, description: "+8 брони, +0.6 регенерации (тир ×1.25)" },
-  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8", stats: { crit: 15, critDmg: 20 }, description: "+15% к шансу крита, +20% крит. урона (тир ×1.25)" },
+  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8", stats: { crit: 4, critDmg: 20 }, description: "крит +4% от базы, +20% крит. урона (тир ×1.25)" },
   { id: "rune_life", name: "Руна Жизни", icon: "heart", color: "#4ade80", stats: { hpPct: 5, regen: 0.8 }, description: "+5% HP, +0.8 регенерации (тир ×1.25)" },
   { id: "rune_gold", name: "Руна Богатства", icon: "coin", color: "#f0b429", stats: { goldPct: 6 }, description: "+6% к золоту (тир ×1.25)" },
   { id: "rune_xp", name: "Руна Знаний", icon: "book", color: "#38bdf8", stats: { xpPct: 6 }, description: "+6% к опыту (тир ×1.25)" },
@@ -1432,7 +1533,7 @@ export const BESTIARY_ENTRIES = [
   { id: "goblin", name: "Гоблин", icon: "goblin", killsNeeded: [10, 50, 100, 500], bonus: { goldPct: 2 } },
   { id: "orc", name: "Орк", icon: "orc", killsNeeded: [10, 50, 100, 500], bonus: { hpPct: 2 } },
   { id: "skeleton", name: "Скелет", icon: "skeleton", killsNeeded: [10, 50, 100, 500], bonus: { armor: 5 } },
-  { id: "demon", name: "Демон", icon: "demon", killsNeeded: [10, 50, 100, 500], bonus: { crit: 8 } },
+  { id: "demon", name: "Демон", icon: "demon", killsNeeded: [10, 50, 100, 500], bonus: { crit: 2 } },
   { id: "dragon", name: "Дракон", icon: "dragon", killsNeeded: [5, 25, 50, 250], bonus: { dmgPct: 3 } },
   { id: "angel", name: "Ангел", icon: "angel", killsNeeded: [5, 25, 50, 250], bonus: { regen: 1 } },
   { id: "void_walker", name: "Идущий в Пустоте", icon: "void", killsNeeded: [3, 10, 25, 100], bonus: { xpPct: 5 } },

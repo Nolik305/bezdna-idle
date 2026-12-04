@@ -33,6 +33,12 @@ export interface Enemy {
   boss: boolean;
   gold: number;
   xp: number;
+  /**
+   * Уровень моба: по нему режется опыт, если герой зону уже перерос (см.
+   * XP_LEVEL_GAP). У мобов забегов, дуэлей и пати уровня нет — там награда
+   * считается от глубины, а не от разницы в уровнях.
+   */
+  lvl?: number;
 }
 
 export interface Fx {
@@ -111,6 +117,9 @@ export interface TotalsS {
   partyWins: number; // победы в пати-подземельях
   setPieces: number; // добыто сетовых вещей
   runWins: number; // успешно законченные походы (Экспедиция/Портал)
+  // Добыто крови за всё время. Кошелёк (s.blood) для метрики не годится: Портал
+  // её расходует, и счётчик откатывался назад вместо роста.
+  blood: number;
 }
 
 export interface DailyS {
@@ -122,6 +131,17 @@ export interface DailyS {
   claimed: string[];
   tickets: number; // билеты пати-подземелий (восполняются ежедневно)
   expRuns: number; // завершённые экспедиции за день (после лимита награды мягче)
+  /** Дата последнего сброса: престиж — решение не чаще одного раза в сутки. */
+  prestigeDate?: string;
+  /** Кровь Демона, найденная на повторных зачистках зон сегодня (BLOOD_DAILY_CAP). */
+  bloodFarm?: number;
+  /** Осколки со второй и последующих зачисток зон сегодня (FARM_SHARD_DAILY_CAP). */
+  shardFarm?: number;
+  /**
+   * Зоны, чей проход уже засчитан сегодня. Зачётный проход один в сутки: иначе
+   * автобой (≈3 800 убийств босса в день) открывал всю кампанию за первый день.
+   */
+  clears?: number[];
 }
 
 export interface ActivityS {
@@ -213,6 +233,8 @@ export interface PartyS {
   bossHp: number;
   bossMaxHp: number;
   bossDmg: number;
+  /** Уровень хозяйина подземелья: по нему считается реальная польза брони (mitigationAt). */
+  bossLvl: number;
   t: number; // оставшееся время
   atkT: number;
   heroHp: number;
@@ -464,6 +486,9 @@ export interface GameState {
   prestige: PrestigeS; // система престижа
   journal: JournalS; // Летопись: главы заданий, дающие вечные моды
   zoneClears: Record<number, number>; // сколько полных зачисток зоны сделано (после лимита XP режется)
+  // Зоны, трофей с босса которых уже выдан за всю жизнь аккаунта. Престиж сбрасывает
+  // bossDone, поэтому без этого списка «разовая» награда капала бы каждый цикл.
+  trophies: number[];
   bestiary: BestiaryS; // коллекция/бестиарий
   guildBoss: GuildBossS | null; // гильдейский босс
   battlePass: BattlePassS; // боевой пропуск
@@ -494,6 +519,10 @@ export interface Stats {
   dotPct: number;
   cooldownPct: number;
   extraSkillDamagePct: number;
+  /** Сырые пулы до свёртки: базовый крит против «% увеличено/больше». Нужны
+   *  симулятору и отладке — по итоговому crit не понять, где именно экономика
+   *  ушла в насыщение. */
+  pools: { critBase: number; critInc: number; critMore: number; asPct: number; asShown: number; regenRaw: number };
 }
 
 export type Action =

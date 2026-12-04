@@ -1,7 +1,7 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
 import { fmt, prestigeInfo } from "../game/logic";
-import { PRESTIGE_BONUSES, PRESTIGE_CONFIG, PRESTIGE_TALENTS, ZONES } from "../game/data";
+import { PRESTIGE_BONUSES, PRESTIGE_CONFIG, PRESTIGE_TALENTS, ZONES, prestigeBaseBonusPct } from "../game/data";
 
 export function PrestigeScreen() {
   const { s, d } = useGame();
@@ -55,13 +55,15 @@ export function PrestigeScreen() {
               Сброс (+{info.essenceGain})
             </button>
             <div className="text-[9px] text-dim leading-tight text-right">
-              Сбросит бой, зоны, пассивки и атлас;<br />половину очков вернём
+              Сбросит бой, зоны, пассивки и атлас;<br />очки навыков вернутся полностью
             </div>
           </div>
         ) : (
           <div className="text-[10px] text-dim leading-tight">
-            Нужно открыть все зоны:<br />
-            {Math.min(s.zones, ZONES.length)}/{ZONES.length}
+            {info.usedToday
+              ? <>Сброс уже использован сегодня.<br />Новый будет доступен завтра</>
+              : <>Нужно открыть все зоны:<br />
+                 {Math.min(s.zones, ZONES.length)}/{ZONES.length}</>}
           </div>
         )}
       </div>
@@ -69,9 +71,14 @@ export function PrestigeScreen() {
       {/* Total Bonus */}
       <div className="panel p-3">
         <div className="text-[10px] text-dim uppercase tracking-wider mb-2">Что даёт престиж</div>
-        <div className="text-lg font-bold text-gold">+{prestige.count * PRESTIGE_CONFIG.baseBonusPct}% к урону и HP</div>
+        <div className="text-lg font-bold text-gold">+{prestigeBaseBonusPct(prestige.count)}% к урону и HP</div>
         <div className="text-[9px] text-dim mt-1">
           Престижей пройдено: {prestige.count} · Очков талантов свободно: {pointsLeft} из {pointsTotal}
+        </div>
+        <div className="text-[9px] text-dim mt-1">
+          Базовый бонус растёт до {PRESTIGE_CONFIG.bonusCap} сбросов (+
+          {PRESTIGE_CONFIG.bonusCap * PRESTIGE_CONFIG.baseBonusPct}%), дальше ценны только ветки и таланты.
+          Сброс можно делать раз в сутки.
         </div>
       </div>
 

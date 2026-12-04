@@ -1,10 +1,11 @@
 import { it, expect } from "vitest";
 import {
-  newGame, reducer, getStats, itemPower, prestigeInfo, emptyWeekly,
-  SLOTS, atlasPointsSpent,
+  newGame, reducer, getStats, itemPower, prestigeInfo, emptyWeekly, getMetric,
+  SLOTS, atlasPointsSpent, pathXpInto,
 } from "../src/game/logic";
 import {
-  PASSIVES, ATLAS_NODES, META, SKILLS, QUESTS, DAILIES, WEEKLIES, ACHS, ZONES, RUN_WAVES,
+  PASSIVES, ATLAS_NODES, META, SKILLS, QUESTS, DAILIES, WEEKLIES, ACHS, ZONES, RUN_WAVES, JOURNAL,
+  EXPEDITION_RUNE_RECIPES, CRAFT_RECIPES, SHARPEN_STONES, DUNGEONS,
 } from "../src/game/data";
 import type { Action, GameState } from "../src/game/types";
 
@@ -23,6 +24,8 @@ const CLASS = (process.env.SIM_CLASS || "archer") as "mage" | "archer";
 const POLICY = (process.env.SIM_POLICY || "active") as "active" | "idle";
 const SEED = Number(process.env.SIM_SEED || 7);
 const HOURS_LOG = process.env.SIM_HOURS === "1";
+/** Индекс зоны, на которой симулятор останавливается и фармит кольцо; -1 = ходит вперёд. */
+const HOLD_ZONE = process.env.SIM_HOLD_ZONE === undefined ? -1 : Number(process.env.SIM_HOLD_ZONE);
 const DT = 0.5;
 
 // Детерминированный Math.random: иначе прогоны несравнимы между собой.
@@ -52,6 +55,12 @@ function debug(s: GameState) {
   return { lvl: s.hero.level, zone: s.battle.zone, wave: s.battle.wave, run: s.run.active ? s.run.wave : 0 };
 }
 
+/** Слот предмета: поля slot в сейве нет, редьюсер берёт base (кольцо — первый свободный). */
+function slotOf(it: { base: string }, equip: Partial<Record<string, unknown>>): string | null {
+  if (it.base === "ring") return !equip.ring1 ? "ring1" : !equip.ring2 ? "ring2" : "ring1";
+  return (SLOTS as string[]).includes(it.base) ? it.base : null;
+}
+
 function report(s: GameState, day: number, hours: number) {
   const st = getStats(s);
   const altar = META.reduce((n, m) => n + (s.meta[m.id] || 0), 0);
@@ -64,9 +73,32 @@ function report(s: GameState, day: number, hours: number) {
     bosses: s.totals.bosses, deaths: s.totals.deaths,
     shards: Math.floor(s.shards), blood: s.blood, gems: s.hero.gems, gold: Math.floor(s.hero.gold) / 1000,
     altar: `${altar}/${altarMax}`, atlas: `${atlasPointsSpent(s.atlas)}`,
+    journal: s.journal?.claimed?.length ?? 0, pathLvl: pathXpInto(s.pathXp || 0).lvl,
+    pathXp: Math.floor(s.pathXp || 0), kills: s.totals.kills,
     tier: s.expeditionDepth, portal: s.portalDepth, prestige: s.prestige.count,
     dps: Math.round(st.dps), hp: Math.round(st.maxHp), crit: Math.round(st.crit * 10) / 10,
+    // Пулы до свёртки: по итоговому «crit 95» не понять, насыщение ли это базы
+    // или аддитивная корзина, уехавшая в ×10. Правки статов делаются по этим числам.
+    critPool: `${Math.round(st.pools.critBase)}+${Math.round(st.pools.critInc)}%+${Math.round(st.pools.critMore)}%`,
+    asPct: Math.round(st.pools.asPct),
     as: Math.round(st.as * 100) / 100, passives: pass,
+    // Лечение фермы: именно оно, а не урон, решает, где кончается кольцо Бездны.
+    regen: Math.round(st.regen * 10) / 10, regenRaw: Math.round(st.pools.regenRaw * 10) / 10,
+    lifesteal: Math.round(st.lifesteal * 10) / 10,
+    pots: s.hero.potions,
+    // Снижение урона бронёй и число выпитых зелий: цена боя в кольце фермы
+    // считается до брони, поэтому без этих двух колонок не понять, платит игрок
+    // за глубину или просто не замечает её.
+    mit: Math.round(st.mit * 100) / 100, potUse: s.totals.potions,
+    // Заточка и руны в гнёздах: эти метрики Летописи росли только когда политика
+    // реально заходит в Мастерскую, иначе «летопись 22» выглядит как тупик игры.
+    slots: Object.values(s.slotLevel || {}).reduce((a: number, n) => a + (n || 0), 0),
+    eq: SLOTS.filter((sl) => s.equip[sl]).length,
+    stones: SHARPEN_STONES.reduce((n, d) => n + (s.resources[d.key] || 0), 0),
+    runeInv: s.runes?.inventory?.reduce((n, r) => n + (r.count || 0), 0) ?? 0,
+    sockets: SLOTS.reduce((n, sl) => n + (s.equip[sl]?.sockets ?? 0), 0),
+    gearRunes: Object.values(s.runes?.gear || {}).reduce(
+      (n: number, g) => n + ((g?.runes || []).filter((r) => !!r.runeId).length), 0),
   };
 }
 
@@ -94,7 +126,9 @@ function applyPolicy(s: GameState, t: number): GameState {
       let best = cur ? itemPower(cur, s.slotLevel[slot]) : 0;
       let bestUid = -1;
       for (const it of s.inv) {
-        if (it.slot !== slot) continue;
+        // У предмета нет поля slot: редьюсер берёт слот из base (ring -> ring1/
+        // ring2). Сравнивали с несуществующим it.slot — и месяц не надевали ничего.
+        if (slotOf(it, s.equip) !== slot) continue;
         const p = itemPower(it, s.slotLevel[slot]);
         if (p > best * 1.02) { best = p; bestUid = it.uid; }
       }
@@ -120,6 +154,7 @@ function applyPolicy(s: GameState, t: number): GameState {
     for (const q of DAILIES) s = act(s, { type: "CLAIM_DAILY", id: q.id });
     for (const q of WEEKLIES) s = act(s, { type: "CLAIM_WEEKLY", id: q.id });
     for (const q of ACHS) s = act(s, { type: "CLAIM_ACH", id: q.id });
+    for (const q of JOURNAL) s = act(s, { type: "JOURNAL_CLAIM", id: q.id });
     s = act(s, { type: "CLAIM_ACTIVITY" });
     s = act(s, { type: "BESTIARY_CLAIM" });
   }
@@ -133,7 +168,47 @@ function applyPolicy(s: GameState, t: number): GameState {
 
   if (every(24)) for (const n of ATLAS_NODES) s = act(s, { type: "ATLAS_UP", id: n.id });
   if (every(40)) for (const m of META) s = act(s, { type: "BUY_META", id: m.id });
-  if (every(50)) s = act(s, { type: "UPGRADE_SLOT", slot: SLOTS[Math.floor(rnd() * SLOTS.length)] as any, stone: 4 });
+  // Камни заточки: политика просила «легендарный» камень, которого в сейве не
+  // бывало, поэтому заточка не росла никогда (замер: slotLevels 0/5 на 30-е сутки).
+  if (every(40)) {
+    for (const id of ["c_stone2", "c_stone1", "c_stone0"]) {
+      const def = CRAFT_RECIPES.find((r) => r.id === id);
+      if (def && def.mats.every((m) => (s.resources[m.type] || 0) >= m.amount * 4)) {
+        s = act(s, { type: "CRAFT", id });
+        break;
+      }
+    }
+  }
+  if (every(50)) {
+    let stone = -1;
+    for (let i = SHARPEN_STONES.length - 1; i >= 0; i--) {
+      if ((s.resources[SHARPEN_STONES[i].key] || 0) > 0) { stone = i; break; }
+    }
+    if (stone >= 0) s = act(s, { type: "UPGRADE_SLOT", slot: SLOTS[Math.floor(rnd() * SLOTS.length)] as any, stone });
+  }
+  // Руны в гнёздах: тот же крафт, что и ключ этапа, но вшитый в шмот. Политика их
+  // не вставляла → «Вставь 6 рун» не закрывалась ни разу за месяц.
+  if (every(30)) {
+    for (const slot of SLOTS) {
+      const it = s.equip[slot];
+      if (!it || !(it.sockets ?? 0)) continue;
+      for (let i = 0; i < (it.sockets ?? 0); i++) {
+        const cheapest = s.runes.inventory
+          .filter((r) => (r.count ?? 0) > 0)
+          .sort((a, b) => (a.tier ?? 1) - (b.tier ?? 1))[0];
+        if (!cheapest) break;
+        s = act(s, { type: "RUNE_INSERT", gearUid: it.uid, slotIndex: i, runeId: cheapest.runeId, tier: cheapest.tier ?? 1 });
+      }
+    }
+  }
+  // Пати-подземелья: билеты копятся сами, а политика их не тратила, и «Победи 3
+  // пати-подземелья» оставалась недостижимой записью Летописи.
+  if (every(90) && !s.party && s.daily.tickets > 0) {
+    const dun = [...DUNGEONS].reverse().find((d) => s.hero.level >= d.minLevel && s.totals.partyWins >= d.needWins);
+    if (dun) s = act(s, { type: "PARTY_START", tier: dun.tier });
+  }
+  if (every(6) && s.party && s.party.state !== "fight") s = act(s, { type: "PARTY_CLOSE" });
+
   if (every(70)) { s = act(s, { type: "BUY_GODSTONE" }); s = act(s, { type: "UP_GODSTONE" }); }
 
   if (every(60)) {
@@ -148,21 +223,42 @@ function applyPolicy(s: GameState, t: number): GameState {
 
   // забеги: экспедиция по расписанию, портал когда есть кровь
   if (!s.run.active) {
-    if (every(240)) s = act(s, { type: "START_RUN", kind: "exp", depth: s.expeditionDepth });
-    else if (every(1200) && s.blood >= 1) s = act(s, { type: "START_RUN", kind: "portal", depth: s.portalDepth });
+    // Ключ этапа Экспедиции — скрафченная руна. Без неё лестница стоит на первом
+    // открытом этапе, и в отчёте это выглядело как «тир 2 весь месяц» (замер),
+    // хотя непроходимость тут ни при чём: игрок просто не заходил в Мастерскую.
+    if (every(40)) {
+      for (const rc of EXPEDITION_RUNE_RECIPES) {
+        const tier = rc.result.kind === "rune" ? rc.result.value || 1 : 1;
+        if (tier > s.expeditionDepth + 1) continue;
+        if (rc.mats.every((m) => (s.resources[m.type] || 0) >= m.amount)) s = act(s, { type: "CRAFT", id: rc.id });
+      }
+    }
+    if (every(240)) {
+      // Окна чередуются: иначе Портал («дорогой» забег за Кровь Демона) в симуляции
+      // не запускается вовсе, и рост глубины не видно.
+      if (Math.floor(t / 120) % 2 === 1 && s.blood >= 1) s = act(s, { type: "START_RUN", kind: "portal", depth: s.portalDepth });
+      else s = act(s, { type: "START_RUN", kind: "exp", depth: s.expeditionDepth });
+    }
   } else if (every(2)) {
     for (const def of SKILLS.filter(k => k.classId === CLASS && s.hero.level >= k.unlockLevel)) {
       s = act(s, { type: "RUN_CAST", id: def.id });
     }
     if (s.run.hp < st.maxHp * 0.4 && s.hero.potions > 0) s = act(s, { type: "RUN_USE_POTION" });
-    if (s.run.wave >= RUN_WAVES) s = act(s, { type: "ABANDON_RUN" });
+    // Забег доигрывается до победы: ABANDON засчитывается как провал (×0.5 наград,
+    // этап не открывается), и симулятор никогда не показал бы рост тиоров.
+    if (s.run.wave >= RUN_WAVES + 3) s = act(s, { type: "ABANDON_RUN" });
   }
 
   // вызов отбитого босса и переход вперёд
   if (every(8) && s.battle.bossLocked) s = act(s, { type: "SUMMON_BOSS" });
   if (every(8)) {
     const z = s.battle.zone;
-    if (s.bossDone[z] && z + 1 < s.zones && z + 1 < ZONES.length) s = act(s, { type: "SET_ZONE", zone: z + 1 });
+    // SIM_HOLD_ZONE=4 — встать на ферме в Бездне и больше не ходить вперёд:
+    // иначе политика уходит из кольца на следующую зону через сутки и глубина
+    // пояса (волны 25-40) в замерах не участвует вовсе.
+    if (s.bossDone[z] && z + 1 < s.zones && z + 1 < ZONES.length && !(HOLD_ZONE >= 0 && z >= HOLD_ZONE)) {
+      s = act(s, { type: "SET_ZONE", zone: z + 1 });
+    }
   }
 
   if (every(200)) {
@@ -192,6 +288,12 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
   s = { ...s, modal: null };
 
   const rows: Record<string, unknown>[] = [];
+  // Исходы забегов по тирам: «тир 2» в суточном отчёте выглядит как сломанная
+  // механика, а на деле это непроходимый этап — без счётчика не различить.
+  const runAgg: Record<string, { starts: number; wins: number; bestWave: number }> = {};
+  let prevRun = false;
+  let prevWins = 0;
+  let curRun = "";
   const totalTicks = Math.round((DAYS * 86400) / DT);
   let lastReportDay = 0;
 
@@ -199,6 +301,21 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
     const t = i * DT;
     s = act(s, { type: "TICK", dt: DT });
     s = applyPolicy(s, t);
+
+    if (!prevRun && s.run.active) {
+      curRun = `${s.run.kind === "exp" ? "Э" : "П"}${s.run.depth}`;
+      (runAgg[curRun] ||= { starts: 0, wins: 0, bestWave: 0 }).starts += 1;
+    }
+    if (prevRun && !s.run.active) {
+      const a = runAgg[curRun];
+      if (a) {
+        if (s.totals.runWins > prevWins) a.wins += 1;
+        const reached = s.modal?.t === "runover" ? Number(s.modal.wave || 0) : 0;
+        if (reached > a.bestWave) a.bestWave = reached;
+      }
+    }
+    prevRun = s.run.active;
+    prevWins = s.totals.runWins;
 
     const day = Math.floor(t / 86400) + 1;
     if (HOURS_LOG && i % Math.round(3600 / DT) === 0) {
@@ -213,17 +330,28 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
         ` · забег ${s.run.active ? `${s.run.kind} в${s.run.wave} хп${Math.round(s.run.hp)}/${Math.round(s.run.maxHp)} враг ${Math.round(s.run.enemy?.hp ?? -1)}` : "нет"}`,
       );
     }
+    if (process.env.SIM_TRACE === "1" && t <= 3600 && i % 60 === 0) {
+      const r = report(s, day, t / 3600) as Record<string, string | number>;
+      console.log(
+        `[${Math.round(t)}s] ур ${r.lvl} · зона ${r.zone}/${r.zones} волна ${r.wave} · боссов ${r.bosses} · смертей ${r.deaths}` +
+        ` · престиж ${r.prestige} · dps ${r.dps} · hp ${r.hp} · осколков ${r.shards} · забег ${s.run.active ? `${s.run.kind} в${s.run.wave} хп${Math.round(s.run.hp)}` : "нет"}` +
+        ` · враг ${s.battle.enemy ? `${Math.round(s.battle.enemy.hp)}/${Math.round(s.battle.enemy.maxHp)} dmg${Math.round(s.battle.enemy.dmg)}` : "нет"}`,
+      );
+    }
     if (day !== lastReportDay) {
       lastReportDay = day;
       if (day > 1) s = freshDaily(s);
       rows.push(report(s, day - 1, (day - 1) * 24));
       if (day - 1 >= 1) {
         const r = rows[rows.length - 1] as Record<string, string | number>;
+        const prev = (rows[rows.length - 2] || r) as Record<string, string | number>;
         console.log(
           `день ${String(r.day).padStart(2)} · ур ${String(r.lvl).padStart(3)} · зона ${r.zone}/${r.zones} (волна ${r.wave}, рекорд ${r.best})` +
-          ` · боссов ${r.bosses} · смертей ${r.deaths} · осколки ${r.shards} · алтарь ${r.altar}` +
-          ` · атлас ${r.atlas} · тир ${r.tier} · портал ${r.portal} · престиж ${r.prestige}` +
-          ` · dps ${r.dps} · hp ${r.hp} · крит ${r.crit}% · as ${r.as} · пассивки ${r.passives}`,
+          ` · боссов +${r.bosses - prev.bosses} · смертей +${r.deaths - prev.deaths} · осколки ${r.shards} · алтарь ${r.altar}` +
+          ` · атлас ${r.atlas} · летопись ${r.journal} (путь ${r.pathLvl}, опыта +${((r.pathXp - prev.pathXp) / 1000).toFixed(0)}к, убийств +${r.kills - prev.kills}) · тир ${r.tier} · портал ${r.portal} · престиж ${r.prestige}` +
+          ` · реген ${r.regen}%/с (сыр ${r.regenRaw}) вамп ${r.lifesteal}% броня -${Math.round((r.mit as number) * 100)}% зелий ${r.pots} (выпито +${r.potUse - prev.potUse}/сут)` +
+          ` · заточка ${r.slots}/${r.stones}к (шмот ${r.eq}) · руны ${r.runeInv} в ${r.sockets} гнёздах` +
+          ` · dps ${r.dps} · hp ${r.hp} · крит ${r.crit}% [${r.critPool}] · as ${r.as} (+${r.asPct}%) · пассивки ${r.passives}`,
         );
       }
     }
@@ -234,4 +362,11 @@ it(`симуляция активного игрока: ${DAYS} дн., ${CLASS},
   expect(rows.length).toBeGreaterThan(0);
   const last = rows[rows.length - 1] as Record<string, string | number>;
   console.log("ИТОГ:", JSON.stringify(last));
+  console.log("ЗАБЕГИ:", JSON.stringify(runAgg));
+  // Какие записи Летописи не закрылись и почему: без этого «летопись 18» выглядит
+  // как недостижимый контент, хотя чаще всего одна метрика просто не растёт.
+  const stuck = JOURNAL
+    .filter((j) => !(s.journal?.claimed || []).includes(j.id))
+    .map((j) => `${j.id}:${j.metric} ${getMetric(s, j.metric)}/${j.target}`);
+  console.log("ЛЕТОПИСЬ ОТКРЫТА:", stuck.join(", ") || "нет");
 });

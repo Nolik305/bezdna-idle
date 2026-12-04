@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useGame } from "../game/useGame";
-import { ZONES, SKILLS } from "../game/data";
-import { fmt, xpNeed } from "../game/logic";
+import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES } from "../game/data";
+import { fmt, xpNeed, mobLevel, xpLevelCut } from "../game/logic";
 import { Icon } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
@@ -44,12 +44,6 @@ export function BattleScreen() {
         void heroRef.current.offsetWidth;
         heroRef.current.classList.add("hero-hurt");
       }
-      if (attacker && (f.kind === "dmg" || f.kind === "crit" || f.kind === "hurt")) {
-        const lungeClass = f.kind === "hurt" ? "anim-lunge-left" : "anim-lunge-right";
-        attacker.classList.remove("anim-lunge-left", "anim-lunge-right");
-        void attacker.offsetWidth;
-        attacker.classList.add(lungeClass);
-      }
     }
   }, [B.fx]);
 
@@ -64,7 +58,7 @@ export function BattleScreen() {
           <Icon n="route" className="w-5 h-5 text-arc shrink-0" />
           <div className="flex-1">
             <div className="font-display text-[12px] text-arc">Герой в экспедиции</div>
-            <div className="text-[10px] text-dim">Фарм на паузе. Волна {s.run.wave}/{20} — загляни во вкладку «Рогалик».</div>
+            <div className="text-[10px] text-dim">Фарм на паузе. Волна {s.run.wave}/{RUN_WAVES} — загляни во вкладку «Рогалик».</div>
           </div>
         </div>
       )}
@@ -100,6 +94,27 @@ export function BattleScreen() {
             </div>
           </div>
           <div className="text-[10px] text-dim/80 italic">{zone.flavor}</div>
+          {/* Что зона реально даёт: уровень твари режет опыт, кольцо фермы замыкается,
+              зелья держатся на поясе — без этого игрок считает фарм бесконечным. */}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-dim">
+            <span>
+              Моб ур. {mobLevel(B.zone, B.wave)}
+              {xpLevelCut(s.hero.level, mobLevel(B.zone, B.wave)) < 1 && (
+                <> · опыт ×{xpLevelCut(s.hero.level, mobLevel(B.zone, B.wave)).toFixed(2)}</>
+              )}
+            </span>
+            <span className="text-dim/60">·</span>
+            <span>
+              кольцо {FARM_LOOP_START}–{zone.endless ? FARM_LOOP_END_ABYSS : FARM_LOOP_END}
+            </span>
+            <span className="text-dim/60">·</span>
+            <span>пояс {s.hero.potions}/{POTION_CAP} зелий</span>
+            <span className="text-dim/60">·</span>
+            <span title="Зачётный проход зоны — один в сутки">
+              зачёт {Math.min(s.zoneClears?.[B.zone] || 0, ZONE_FULL_CLEARS)}/{ZONE_FULL_CLEARS}
+              {((s.zoneClears?.[B.zone] || 0) >= ZONE_FULL_CLEARS) && ` — зона на опыте ×${ZONE_REPLAY_XP}`}
+            </span>
+          </div>
         </div>
 
         <div className="relative h-52 flex items-end justify-center gap-2 px-5">

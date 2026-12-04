@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, slotUpCost, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP } from "../game/data";
+import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP } from "../game/data";
 import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta } from "../game/logic";
 import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar } from "./bits";
 import { itemSprite } from "../game/sprites";
@@ -87,12 +87,13 @@ function SharpenPanel() {
   const [picked, setPicked] = useState<Record<string, number>>({});
   return (
     <div className="panel p-3">
-      <SectionTitle icon="bolt" right={<span className="text-[9px] text-dim">+{SLOT_UP_BONUS}% к статам слота за ур.</span>}>
+      <SectionTitle icon="bolt" right={<span className="text-[9px] text-dim">+{SLOT_UP_BONUS}% к базе предмета за ур.</span>}>
         ЗАТОЧКА СЛОТОВ
       </SectionTitle>
       <p className="text-[10px] text-dim/80 mb-2 leading-snug">
         Бонус привязан к <b className="text-fog">слоту</b>, а не к шмотке: надели новый предмет — заточка осталась. Работает только когда слот занят.
-        Стоимость попытки: <b className="text-gold">{SHARPEN_COST_GOLD} золота</b> + <b className="text-fog">1 камень заточки</b>.
+        Точатся только база — урон, HP и броня предмета; крит и проценты заточка не множит.
+        Стоимость попытки растёт с уровнем: от <b className="text-gold">{SHARPEN_COST_GOLD} золота</b> и <b className="text-fog">1 камня</b>.
         Шанс зависит от <b className="text-fog">качества камня</b> и падает с уровнем заточки. Эпик и легендарный — дроп только в Бездне.
       </p>
       <div className="text-[10px] text-dim mb-2 flex flex-wrap gap-1">
@@ -111,7 +112,9 @@ function SharpenPanel() {
           const st = SHARPEN_STONES[pick];
           const have = s.resources[st.key] || 0;
           const chance = it ? sharpenChance(pick, lvl) : 0;
-          const afford = s.hero.gold >= SHARPEN_COST_GOLD && have >= 1 && !!it;
+          const needGold = sharpenGoldCost(lvl);
+          const needStones = sharpenStones(lvl);
+          const afford = s.hero.gold >= needGold && have >= needStones && !!it;
           return (
             <div key={slot} className="bg-abyss/60 border border-line/60 rounded-lg px-2.5 py-1.5">
               <div className="flex items-center gap-2">
@@ -131,7 +134,7 @@ function SharpenPanel() {
                   const c = sharpenChance(i, lvl);
                   const on = pick === i;
                   return (
-                    <button key={stone.key} disabled={!it || (s.resources[stone.key] || 0) < 1}
+                    <button key={stone.key} disabled={!it || (s.resources[stone.key] || 0) < needStones}
                       onClick={() => setPicked(p => ({ ...p, [slot]: i }))}
                       className={`px-1.5 py-0.5 rounded-md border text-[9px] transition-colors ${on ? "border-gold text-gold" : "border-line/50 text-dim"}`}
                       style={!on ? { color: stone.color, borderColor: "#ffffff22" } : undefined}>
@@ -145,8 +148,8 @@ function SharpenPanel() {
                 style={afford && !max ? { borderColor: "#f0b42955" } : undefined}>
                 {max ? "MAX"
                   : <span className="flex items-center justify-center gap-1">
-                      <Icon n="coin" className="w-3 h-3 text-gold" filled />{SHARPEN_COST_GOLD}
-                      <span className="text-[10px]">🪨</span>{have}
+                      <Icon n="coin" className="w-3 h-3 text-gold" filled />{needGold}
+                      <span className="text-[10px]">🪨</span>{have}/{needStones}
                       <span className="text-gold ml-1">Точить ({chance}%)</span>
                     </span>}
               </button>

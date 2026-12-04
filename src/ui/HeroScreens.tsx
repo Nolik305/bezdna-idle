@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, slotUpCost, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenChance, SHARPEN_STONES } from "../game/data";
-import { fmt, xpNeed, atlasPoints, atlasPointsSpent, SLOTS, equipDelta } from "../game/logic";
+import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, slotUpCost, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP } from "../game/data";
+import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta } from "../game/logic";
 import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar } from "./bits";
 import { itemSprite } from "../game/sprites";
 import { HeroArt } from "./art";
@@ -222,7 +222,13 @@ function GodstonePanel() {
 function AtlasPathPanel() {
   const { s, d } = useGame();
   const [branch, setBranch] = useState<"dmg" | "life" | "loot">("dmg");
-  const progress = { cur: s.hero.xp, need: xpNeed(s.hero.level) };
+  // На потолке уровня полоса меняет смысл: опыт больше не качает героя, а растит
+  // Путь — второй источник очков Атласа. Пустая полоса на 60-м уровне читалась
+  // как «прогрессии больше нет».
+  const pathLvl = pathXpInto(s.pathXp || 0);
+  const bar = s.hero.level >= MAX_HERO_LEVEL
+    ? { cur: pathLvl.cur, need: pathLvl.need, text: `Путь ${pathLvl.lvl}/${PATH_LEVEL_CAP}` }
+    : { cur: s.hero.xp, need: xpNeed(s.hero.level), text: `XP · ур. героя ${s.hero.level}/${MAX_HERO_LEVEL}` };
   const avail = atlasPoints(s);
   const spent = atlasPointsSpent(s.atlas || {});
   const selAsc = ASCENDANCIES.find(p => p.id === s.path);
@@ -233,7 +239,8 @@ function AtlasPathPanel() {
     <div className="panel p-3">
       <SectionTitle icon="map" right={<span className="text-[9px] text-dim tabular-nums">{spent}/{avail} очк.</span>}>АТЛАС</SectionTitle>
       <p className="text-[10px] text-dim/80 mb-2.5 leading-snug">
-        Восхождение задаёт стиль, ветки — твою сборку. Очки атласа: 1 за уровень героя. Всё взять нельзя — выбирай.
+        Восхождение задаёт стиль, ветки — твою сборку. Очки атласа: 1 за уровень героя плюс за уровень
+        Пути. Всё взять нельзя — выбирай.
       </p>
 
       {/* восхождение */}
@@ -270,8 +277,8 @@ function AtlasPathPanel() {
       </div>
 
       <div className="flex items-center gap-2 mb-2.5">
-        <Bar v={progress.cur} max={progress.need} color={branchDef.color} h="h-2" className="flex-1" />
-        <span className="text-[9px] text-dim tabular-nums">{fmt(progress.cur)}/{fmt(progress.need)} XP · ур. героя {s.hero.level}</span>
+        <Bar v={bar.cur} max={bar.need} color={branchDef.color} h="h-2" className="flex-1" />
+        <span className="text-[9px] text-dim tabular-nums">{fmt(bar.cur)}/{fmt(bar.need)} · {bar.text}</span>
       </div>
 
       <div className="text-[10px] text-dim mb-1" style={{ color: branchDef.color }}>ВЕТКА «{branchDef.name.toUpperCase()}»</div>

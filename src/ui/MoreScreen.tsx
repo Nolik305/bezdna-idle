@@ -23,8 +23,9 @@ const RunesScreen = lazy(() => import("./RunesScreen").then(m => ({ default: m.R
 const BaseScreen = lazy(() => import("./BaseScreen").then(m => ({ default: m.BaseScreen })));
 const SocialScreen = lazy(() => import("./SocialScreen").then(m => ({ default: m.SocialScreen })));
 const AtlasScreen = lazy(() => import("./AtlasScreen").then(m => ({ default: m.AtlasScreen })));
+const JournalScreen = lazy(() => import("./JournalScreen").then(m => ({ default: m.JournalScreen })));
 
-type Seg = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas";
+type Seg = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
 
 function QuestRow({ def, done, progress, onClaim }: { def: QuestDef; done: boolean; progress: number; onClaim: () => void }) {
   if (done) return null; // забранные — скрываем, чтобы не мешали
@@ -361,6 +362,7 @@ export function MoreScreen() {
     { id: "guild", n: "Гильдия", i: "users" },
     { id: "prestige", n: "Престиж", i: "crown" },
     { id: "atlas", n: "Атлас", i: "map" },
+    { id: "journal", n: "Летопись", i: "book" },
     { id: "afk", n: "Офлайн", i: "ghost" },
     { id: "bestiary", n: "Бестиарий", i: "skull" },
     { id: "guildboss", n: "Босс ГВ", i: "crossed" },
@@ -393,6 +395,7 @@ export function MoreScreen() {
       <Suspense fallback={<div className="panel p-8 text-center text-[11px] text-dim">Загрузка…</div>}>
         {seg === "prestige" && <PrestigeScreen />}
         {seg === "atlas" && <AtlasScreen />}
+      {seg === "journal" && <JournalScreen />}
         {seg === "afk" && <AFKRewardsScreen />}
         {seg === "bestiary" && <BestiaryScreen />}
         {seg === "guildboss" && <GuildBossScreen />}

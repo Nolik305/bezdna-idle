@@ -675,6 +675,27 @@ export const ZONE_REPLAY_XP = 0.15;
 /** Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). */
 export const MAX_HERO_LEVEL = 60;
 
+/**
+ * Подпись мода Летописи. Крит и крит.урон здесь — «% увеличено» от базы оружия,
+ * а не абсолютные проценты: иначе игрок читает «крит +20%» как «20% шанс» и
+ * не понимает, почему у него по-прежнему ~10%.
+ */
+export function journalModLabel(k: string, v: number): string {
+  switch (k) {
+    case "dmgPct": return `урон +${v}%`;
+    case "hpPct": return `здоровье +${v}%`;
+    case "crit": return `крит +${v}% от базы`;
+    case "critDmg": return `крит. урон +${v}%`;
+    case "as": return `скор. атаки +${v}%`;
+    case "goldPct": return `золото +${v}%`;
+    case "xpPct": return `опыт +${v}%`;
+    case "luck": return `удача +${v}`;
+    case "armor": return `броня +${v}`;
+    case "regen": return `реген +${v}/с`;
+    default: return `${k} +${v}`;
+  }
+}
+
 /* ================= ACHIEVEMENTS ================= */
 export const ACHS: QuestDef[] = [
   { id: "a1", title: "Зачистка", desc: "100 побед", metric: "kills", target: 100, reward: { gems: 5 }, flavor: "" },

@@ -1,6 +1,6 @@
 import { useGame } from "../game/useGame";
 import { ASCENDANCIES, ATLAS_BRANCHES, ATLAS_NODES, PATH_LEVEL_CAP } from "../game/data";
-import { atlasPoints, atlasPointsSpent, pathXpInto } from "../game/logic";
+import { atlasPoints, atlasPointsSpent, pathXpInto, SATURATION } from "../game/logic";
 import { Icon, SectionTitle } from "./bits";
 
 // Атлас и восхождение жили только в редьюсере: действия ATLAS_UP и CHOOSE_PATH
@@ -24,10 +24,15 @@ export function AtlasScreen() {
           </div>
           <div className="text-right text-[10px] text-dim leading-tight">
             Очки даёт уровень героя<br />
-            (1 за каждый после 1-го, потолок {PATH_LEVEL_CAP})
+            (1 за каждый после 1-го)<br />
+            и уровень Пути (до {PATH_LEVEL_CAP})
           </div>
         </div>
         <div className="mt-2 text-[10px] text-dim">
+          Крит складывается как «база × (1 + проценты)»: 10% с пушки и +100% из Атласа, Летописи
+          и веток дают 20%, а не 110%. Выше {SATURATION.crit.soft}% шанс растёт всё медленнее.
+        </div>
+        <div className="mt-1 text-[10px] text-dim">
           Восхождение: {pathLvl.lvl}/{PATH_LEVEL_CAP} уровень пути · опыта {pathLvl.cur}/{pathLvl.need}
         </div>
       </div>

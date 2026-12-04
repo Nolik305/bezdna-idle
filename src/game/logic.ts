@@ -6,7 +6,7 @@ import {
   ABYSS_SET, ABYSS_SET_BONUS, GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
-  JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP,
+  JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, journalModLabel,
   DUNGEONS, PARTY_TICKETS_DAILY, PARTY_TIME, MATE_NAMES,
   EXP_DAILY_FULL, EXP_DAILY_SOFT,
   LOGIN_REWARDS,
@@ -2111,7 +2111,7 @@ export function reducer(s: GameState, a: Action): GameState {
         blood: s.blood + (b.blood || 0),
         journal: { ...s.journal, claimed: [...(s.journal?.claimed || []), def.id] },
       };
-      const what = Object.entries(def.mods || {}).map(([k]) => STAT_LABEL[k as StatKey]).join(", ");
+      const what = Object.entries(def.mods || {}).map(([k, v]) => journalModLabel(k, v ?? 0)).join(", ");
       toast(st, `Летопись: «${def.title}» — ${what}`, "gem");
       return st;
     }

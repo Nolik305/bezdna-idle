@@ -359,7 +359,7 @@ export function MoreScreen() {
     { id: "event", n: "Ивент", i: "flame" },
     { id: "guild", n: "Гильдия", i: "users" },
     { id: "prestige", n: "Престиж", i: "crown" },
-    { id: "afk", n: "AFK", i: "moon" },
+    { id: "afk", n: "Офлайн", i: "ghost" },
     { id: "bestiary", n: "Бестиарий", i: "skull" },
     { id: "guildboss", n: "Босс ГВ", i: "crossed" },
     { id: "battlepass", n: "БП", i: "ticket" },

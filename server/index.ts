@@ -51,6 +51,10 @@ const DUEL_MIN_INTERVAL_MS = 10_000;
 const REWARDED_AD_REWARDS = {
   offline_bonus: { gold: 2000, xp: 500 },
 };
+// Держим вровень с INVITE_REWARD_GEMS в src/game/data.ts: клиенту верим только
+// в пределах этой суммы, остальное — полномочия сервера.
+const INVITE_REWARD_GEMS = 50;
+const INVITE_MAX_PER_DAY = 3;
 const LOGIN_REWARDS = [
   { gold: 500, gems: 5, potions: 2 },
   { gold: 1200, gems: 10, potions: 2 },
@@ -672,6 +676,36 @@ const server = http.createServer(async (req, res) => {
       } finally {
         client.release();
       }
+    }
+
+    /* ---- Реферальная награда: платит сервер, а не слово игрока ---- */
+    if (req.method === "POST" && req.url === "/api/social/invite") {
+      const body = await readBody(req);
+      const invitee = Number(body.invitee_vk_id);
+      if (!Number.isInteger(invitee) || invitee <= 0) return json(res, 400, { error: "invalid_invitee" });
+      if (invitee === id) return json(res, 400, { error: "self_invite" });
+      // Приглашённый должен быть новым игроком, иначе «пригласить» можно
+      // любого из списка друзей, который играет годами.
+      const target = await pool.query(
+        `SELECT vk_user_id FROM players
+          WHERE vk_user_id = $1 AND created_at > now() - interval '7 days'`,
+        [invitee],
+      );
+      if (!target.rowCount) return json(res, 404, { error: "invitee_not_new" });
+      const paid = await pool.query(
+        `SELECT COUNT(*)::int AS n FROM referrals WHERE inviter_vk_id = $1 AND created_at > now() - interval '1 day'`,
+        [id],
+      );
+      if ((paid.rows[0]?.n || 0) >= INVITE_MAX_PER_DAY) {
+        return json(res, 429, { error: "invite_daily_limit", limit: INVITE_MAX_PER_DAY });
+      }
+      const granted = await pool.query(
+        `INSERT INTO referrals (invitee_vk_id, inviter_vk_id, gems)
+          VALUES ($1, $2, $3) ON CONFLICT (invitee_vk_id) DO NOTHING RETURNING gems`,
+        [invitee, id, INVITE_REWARD_GEMS],
+      );
+      if (!granted.rowCount) return json(res, 409, { error: "already_referred" });
+      return json(res, 201, { ok: true, gems: INVITE_REWARD_GEMS, invitee_vk_id: invitee });
     }
 
     /* ---- Дуэли: сезоны и награды за ранг ---- */

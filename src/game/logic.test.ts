@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES } from "./data";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS } from "./data";
 import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo } from "./logic";
 
 describe("progression balance and class passives", () => {
@@ -165,14 +165,22 @@ describe("resources & crafting", () => {
   it("fills partially saved pet and social state", () => {
     const save = newGame() as any;
     save.pet = {};
-    save.social = {};
+    save.social = { referred: ["42"], giftsReceived: [{ from: "1", reward: { gems: 999 } }] };
 
     const migrated = migrateState(save);
 
     expect(migrated.pet.equipped).toBeNull();
     expect(migrated.pet.owned).toEqual([]);
-    expect(migrated.social.friends).toEqual([]);
-    expect(migrated.social.giftsReceived).toEqual([]);
+    expect(migrated.social.referred).toEqual(["42"]);
+    // Мёртвые поля старой соцпанели не переезжают в новый сейв.
+    expect((migrated.social as any).giftsReceived).toBeUndefined();
+  });
+
+  it("выбор AFK-наград больше не переезжает в сейв", () => {
+    const save = newGame() as any;
+    save.afkRewards = { available: true, claimed: false, options: [{ id: "g", type: "gold", amount: 1e9, multiplyAvailable: true }] };
+    const migrated = migrateState(save) as any;
+    expect(migrated.afkRewards).toBeUndefined();
   });
 
   it("fills partially saved bestiary state", () => {
@@ -849,5 +857,32 @@ describe("ручной каст: гладиаторские кнопки реа�
     const paused = reducer(withModal, { type: "RUN_CAST", id: "frost" });
     expect(paused).toBe(withModal);
     expect(paused.run.cds.frost ?? 0).toBe(0);
+  });
+});
+
+describe("инвайт: награду назначает сервер, клиент лишь ограничен потолком", () => {
+  const gemsOf = (st: ReturnType<typeof newGame>) => st.hero.gems;
+
+  it("щедрый payload обрезается до INVITE_REWARD_GEMS", () => {
+    const s = newGame();
+    const before = gemsOf(s);
+    const st = reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "1", gems: 1e9 });
+    expect(gemsOf(st) - before).toBe(INVITE_REWARD_GEMS);
+    expect(st.social.referred).toEqual(["1"]);
+  });
+
+  it("мусор в payload не печатает кристаллы", () => {
+    const s = newGame();
+    const before = gemsOf(s);
+    expect(gemsOf(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "1", gems: -50 }))).toBe(before);
+    expect(gemsOf(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "2", gems: NaN }))).toBe(before);
+  });
+
+  it("повторный инвайт того же ID не удваивает награду", () => {
+    let s = newGame();
+    s = reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "77", gems: INVITE_REWARD_GEMS });
+    const after = gemsOf(s);
+    expect(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "77", gems: INVITE_REWARD_GEMS })).toBe(s);
+    expect(gemsOf(reducer(s, { type: "SOCIAL_INVITE_FRIEND", friendId: "77", gems: INVITE_REWARD_GEMS }))).toBe(after);
   });
 });

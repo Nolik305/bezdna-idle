@@ -94,6 +94,8 @@ interface VkContextValue {
   getDuelOpponent: (mmr: number) => Promise<DuelOpponent | null>;
   reportDuelResult: (opponentId: number, win: boolean) => Promise<DuelResultReport | null>;
   share: (text: string) => Promise<void>;
+  loadFriends: () => Promise<number>;
+  claimInvite: (inviteeVkId: number) => Promise<{ ok: boolean; gems?: number; error?: string }>;
   isAdmin: boolean;
   fetchCustomItems: () => Promise<AdminContent[]>;
   fetchInbox: () => Promise<Item[]>;
@@ -809,7 +811,30 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  /**
+   * VK отдаёт друзей только через нативный диалог выбора по явному тапу игрока,
+   * поэтому не зовём их при старте: молчаливый запрос без жеста в клиенте висит.
+   */
+  const loadFriends = async (): Promise<number> => {
+    if (!inVk) return 0;
+    const result = await withTimeout(
+      bridge.send("VKWebAppGetFriends", { multi: true }).catch(() => null) as Promise<{ users?: VkFriend[] } | null>,
+      15000
+    ).catch(() => null);
+    const users = Array.isArray(result?.users) ? result.users : [];
+    setFriends(users);
+    return users.length;
+  };
+
+  /** Серверное подтверждение инвайта: награду начисляет только этот вызов. */
+  const claimInvite = async (inviteeVkId: number): Promise<{ ok: boolean; gems?: number; error?: string }> => {    const response = await guildReq("/api/social/invite", { method: "POST", body: JSON.stringify({ invitee_vk_id: inviteeVkId }) });
+    if (!response) return { ok: false, error: "network_error" };
+    const payload = await response.json().catch(() => null) as { ok?: boolean; gems?: number; error?: string } | null;
+    if (!response.ok) return { ok: false, error: payload?.error || "invite_failed" };
+    return { ok: true, gems: payload?.gems ?? 0 };
+  };
+
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

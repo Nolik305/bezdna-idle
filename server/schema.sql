@@ -126,3 +126,15 @@ CREATE TABLE IF NOT EXISTS chat_bans (
 CREATE INDEX IF NOT EXISTS chat_bans_user_idx ON chat_bans (vk_user_id);
 CREATE INDEX IF NOT EXISTS chat_bans_until_idx ON chat_bans (banned_until);
 ALTER TABLE chat_bans ALTER COLUMN banned_until DROP NOT NULL;
+
+-- Реферальная программа. Раньше награду за «инвайт» игрок объявлял сам:
+-- в prompt() вводился любой ID, и сейв получал +50 кристаллов без проверки.
+-- Теперь платит только сервер: приглашённый — реально новый игрок, его ещё
+-- никто не заявил, и у пригласившего есть запас выплат.
+CREATE TABLE IF NOT EXISTS referrals (
+  invitee_vk_id BIGINT PRIMARY KEY REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  inviter_vk_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  gems INTEGER NOT NULL DEFAULT 0 CHECK (gems >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS referrals_inviter_idx ON referrals (inviter_vk_id, created_at DESC);

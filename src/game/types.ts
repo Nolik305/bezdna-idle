@@ -417,36 +417,13 @@ export interface BaseS {
   lastCollectTime: number;
 }
 
-export interface FriendGift {
-  from: string;
-  timestamp: number;
-  claimed: boolean;
-  reward: { gold?: number; gems?: number };
-}
-
+/**
+ * Социал живёт на сервере и в VK: друзья тянутся из VK, награда за инвайт —
+ * из /api/social/invite. В сейве храним только подтверждённые приглашения,
+ * иначе панель обещала бы «подарки», которых ни одна система не выдаёт.
+ */
 export interface SocialS {
-  friends: string[]; // список друзей (VK IDs)
-  giftsReceived: FriendGift[];
-  giftsSent: string[]; // кому отправили сегодня
-  referred: string[]; // приглашённые друзья
-  friendLeaderboard: { name: string; power: number; zone: number }[];
-}
-
-export interface AFKRewardOption {
-  id: string;
-  type: "gold" | "xp" | "item" | "gems";
-  amount: number;
-  rarity?: Rarity;
-  itemId?: number;
-  multiplyAvailable: boolean; // можно удвоить рекламой
-}
-
-export interface AFKRewardsS {
-  available: boolean;
-  offlineTime: number; // секунд офлайн
-  options: AFKRewardOption[];
-  claimed: boolean;
-  multiplied: boolean; // было ли удвоение
+  referred: string[]; // vk_id приглашённых, за которых сервер заплатил
 }
 
 export interface GameState {
@@ -501,7 +478,6 @@ export interface GameState {
   runes: RunesS; // руны/самоцветы
   base: BaseS; // idle-ферма/база
   social: SocialS; // социальные функции
-  afkRewards: AFKRewardsS; // AFK-награды с выбором
 }
 
 export interface Stats {
@@ -602,7 +578,4 @@ export type Action =
   | { type: "BASE_COLLECT" }
   | { type: "BASE_UPGRADE_BUILDING"; buildingId: string }
   | { type: "BASE_ASSIGN_HERO"; buildingId: string; classId: ClassId | null }
-  | { type: "SOCIAL_SEND_GIFT"; friendId: string }
-  | { type: "SOCIAL_CLAIM_GIFT"; giftIndex: number }
-  | { type: "SOCIAL_INVITE_FRIEND"; friendId: string }
-  | { type: "AFK_REWARDS_CLAIM"; optionIndex: number; multiply: boolean };
+  | { type: "SOCIAL_INVITE_FRIEND"; friendId: string; gems: number };

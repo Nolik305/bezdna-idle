@@ -18,11 +18,12 @@ import {
   PRESTIGE_CONFIG, PRESTIGE_BONUSES, PRESTIGE_TALENTS,
   BESTIARY_BONUSES,
   BATTLE_PASS_CONFIG, BATTLE_PASS_CONFIG_UPDATED, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM,
-  PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, petStarCost,
+  PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, petStarCost, INVITE_REWARD_GEMS,
   RUNES, RUNE_SETS,
   BASE_BUILDINGS,
   TOURNAMENT_CONFIG, TOURNAMENT_REWARDS,
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
+  OFFLINE_MIN_SEC, OFFLINE_CAP_SEC,
 } from "./data";
 import type { Action, BaseSlot, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
@@ -1496,8 +1497,7 @@ export function newGame(): GameState {
     tournament: { active: false, tickets: 10, wins: 0, losses: 0, fightsLeft: 5, bestWins: 0, currency: 0, endDate: 0, seasonEndsAt: 0, canClaimReward: false, lastSeasonRank: 0, leaderboard: [] },
     runes: { gear: {}, inventory: [] },
     base: { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 },
-    social: { friends: [], giftsReceived: [], giftsSent: [], referred: [], friendLeaderboard: [] },
-    afkRewards: { available: false, offlineTime: 0, options: [], claimed: false, multiplied: false },
+    social: { referred: [] },
   };
 }
 
@@ -2177,11 +2177,17 @@ export function reducer(s: GameState, a: Action): GameState {
     }
 
     case "CLAIM_AD_OFFLINE": {
-      if (s.modal?.t !== "offline") return s;
-      const st = { ...s, hero: { ...s.hero }, totals: { ...s.totals } };
-      st.hero.gold += Math.max(0, Math.round(a.gold));
-      st.totals.goldEarned += Math.max(0, Math.round(a.gold));
-      gainXp(st, Math.max(0, Math.round(a.xp)), true);
+      const m = s.modal;
+      if (!m || m.t !== "offline") return s;
+      const st = { ...s, hero: { ...s.hero }, totals: { ...s.totals }, modal: null };
+      // Сумму назначает серверная выдача (/api/rewards/claim), но потолок — то,
+      // что принёс этот офлайн-окон: удвоение, а не печать золота. Модалка
+      // закрывается, иначе повторный диспатч доливает награду бесконечно.
+      const gold = Math.max(0, Math.min(Math.round(Number(a.gold)) || 0, m.gold));
+      const xp = Math.max(0, Math.min(Math.round(Number(a.xp)) || 0, m.xp));
+      st.hero.gold += gold;
+      st.totals.goldEarned += gold;
+      gainXp(st, xp, true);
       return st;
     }
 
@@ -2745,53 +2751,19 @@ export function reducer(s: GameState, a: Action): GameState {
       };
     }
     
-    case "SOCIAL_SEND_GIFT": {
-      const today = new Date().toDateString();
-      if (s.social.giftsSent.includes(today + ":" + a.friendId)) return s;
-      return {
-        ...s,
-        social: { ...s.social, giftsSent: [...s.social.giftsSent, today + ":" + a.friendId] },
-      };
-    }
-    
-    case "SOCIAL_CLAIM_GIFT": {
-      const gift = s.social.giftsReceived[a.giftIndex];
-      if (!gift || gift.claimed) return s;
-      return {
-        ...s,
-        social: {
-          ...s.social,
-          giftsReceived: s.social.giftsReceived.map((g, i) => i === a.giftIndex ? { ...g, claimed: true } : g),
-        },
-        hero: { ...s.hero, gold: s.hero.gold + (gift.reward.gold || 0), gems: s.hero.gems + (gift.reward.gems || 0) },
-      };
-    }
-    
     case "SOCIAL_INVITE_FRIEND": {
       if (s.social.referred.includes(a.friendId)) return s;
-      return {
+      // Сумму подтверждает сервер (POST /api/social/invite): приглашённый должен
+      // быть новым аккаунтом и не быть заявленным другим. Клиенту оставляем
+      // потолок в один награждаемый инвайт — больше он не напечатает.
+      const gems = Math.max(0, Math.min(Math.round(Number(a.gems)) || 0, INVITE_REWARD_GEMS));
+      const st: GameState = {
         ...s,
         social: { ...s.social, referred: [...s.social.referred, a.friendId] },
-        hero: { ...s.hero, gems: s.hero.gems + 50 },
+        hero: { ...s.hero, gems: s.hero.gems + gems },
       };
-    }
-    
-    case "AFK_REWARDS_CLAIM": {
-      if (!s.afkRewards.available || s.afkRewards.claimed) return s;
-      const option = s.afkRewards.options[a.optionIndex];
-      if (!option) return s;
-      let multiplier = 1;
-      if (a.multiply && option.multiplyAvailable) {
-        multiplier = 2;
-      }
-      let newState = { ...s, afkRewards: { ...s.afkRewards, claimed: true, multiplied: a.multiply } };
-      if (option.type === "gold") newState.hero = { ...newState.hero, gold: newState.hero.gold + option.amount * multiplier };
-      if (option.type === "xp") {
-        const xpGain = option.amount * multiplier;
-        gainXp(newState, xpGain, false);
-      }
-      if (option.type === "gems") newState.hero = { ...newState.hero, gems: newState.hero.gems + option.amount * multiplier };
-      return newState;
+      if (gems > 0) toast(st, `Инвайт подтверждён: +${gems} кристаллов`, "gem");
+      return st;
     }
     
     default: return s;
@@ -3267,16 +3239,12 @@ export function migrateState(input: GameState): GameState {
   if (!s.tournament) s.tournament = { active: false, tickets: 10, wins: 0, losses: 0, fightsLeft: 5, bestWins: 0, currency: 0, endDate: 0, seasonEndsAt: 0, canClaimReward: false, lastSeasonRank: 0, leaderboard: [] };
   if (!s.runes) s.runes = { gear: {}, inventory: [] };
   if (!s.base) s.base = { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 };
-  s.social = {
-    ...ref.social,
-    ...(s.social || {}),
-    friends: [...(s.social?.friends || [])],
-    giftsReceived: [...(s.social?.giftsReceived || [])],
-    giftsSent: [...(s.social?.giftsSent || [])],
-    referred: [...(s.social?.referred || [])],
-    friendLeaderboard: [...(s.social?.friendLeaderboard || [])],
-  };
-  if (!s.afkRewards) s.afkRewards = { available: false, offlineTime: 0, options: [], claimed: false, multiplied: false };
+  // Старые сейвы несли поля friends/gifts, которые никакая система не заполняла;
+  // чистим их вместо переноса, чтобы в облаке не размножались мёртвые ключи.
+  s.social = { referred: [...(s.social?.referred || [])] };
+  // Мёртвый выбор AFK-наград: ни одна система не заполняла options, а экран
+  // обещал «x2 за рекламу» и вложенную кнопку. Остался только реальный офлайн-окон.
+  delete (s as { afkRewards?: unknown }).afkRewards;
 
   return s;
 }
@@ -3293,15 +3261,18 @@ export function loadGame(vkUserId?: number): GameState {
   }
   migrateState(s);
   const elapsed = (Date.now() - (s.lastSeen || Date.now())) / 1000;
-  if (elapsed > 90 && s.battle.enemy && !s.battle.paused) {
+  if (elapsed > OFFLINE_MIN_SEC && s.battle.enemy && !s.battle.paused) {
     const stats = getStats(s);
-    const sec = Math.min(elapsed, 8 * 3600);
+    const sec = Math.min(elapsed, OFFLINE_CAP_SEC);
     const gold = Math.round(stats.offline * sec);
     const xp = Math.round((stats.dps / 18) * sec * (1 + stats.xpPct / 100));
     s.hero = { ...s.hero, gold: s.hero.gold + gold };
     s.totals = { ...s.totals, goldEarned: s.totals.goldEarned + gold };
     gainXp(s, xp, true);
     s.modal = { t: "offline", gold, xp, sec };
+    // Вкладку «AFK» читает игрок уже после модалки, поэтому окно запоминаем:
+    // иначе экран показывал бы «0ч 0м» и обещал награды, которых не существует.
+    s.meta = { ...s.meta, lastOfflineAt: Date.now(), lastOfflineSec: sec, lastOfflineGold: gold, lastOfflineXp: xp };
   }
   s.lastSeen = Date.now();
   return s;

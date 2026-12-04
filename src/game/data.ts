@@ -1171,6 +1171,10 @@ export const PETS: PetDef[] = [
 export const PET_LEVEL_GROWTH = 0.025;
 export const PET_LEVEL_CAP = 20;
 export const PET_STAR_CAP = 5;
+/** Награда за подтверждённый сервером инвайт. Дублирует INVITE_REWARD_GEMS на сервере. */
+export const INVITE_REWARD_GEMS = 50;
+/** Подтверждённых инвайтов в сутки. Дублирует INVITE_MAX_PER_DAY на сервере. */
+export const INVITE_MAX_PER_DAY = 3;
 export const petLevelMult = (_level: number) => 1; // legacy: заменено petPowerMult(level, stars)
 export const petPowerMult = (level: number, stars: number) =>
   Math.min(1.5, 1 + (Math.min(Math.max(1, level), PET_LEVEL_CAP) - 1) * PET_LEVEL_GROWTH) * (1 + Math.min(Math.max(0, stars), PET_STAR_CAP) * 0.25);
@@ -1234,24 +1238,11 @@ export const TOURNAMENT_REWARDS = [
   { position: 100, currency: 15 },
 ];
 
-/* ================= AFK REWARDS ================= */
-export const AFK_REWARDS_CONFIG = {
-  maxOfflineHours: 12,
-  baseRewardPerHour: { gold: 500, xp: 100 },
-  rareChanceBase: 0.05,
-  rareChanceMax: 0.25,
-  choicesCount: 3,
-};
-
-export const AFK_REWARD_POOL = [
-  { type: "gold", weight: 40, min: 500, max: 2000 },
-  { type: "xp", weight: 30, min: 100, max: 500 },
-  { type: "gems", weight: 10, min: 1, max: 5 },
-  { type: "item", weight: 15, rarityMin: 1, rarityMax: 3 },
-  { type: "essence", weight: 5, min: 1, max: 3 },
-];
-
-export const AFK_REWARD_OPTIONS = AFK_REWARD_POOL;
+/* ================= ОФЛАЙН-ДОХОД ================= */
+// Единственный работающий AFK-механизм: накопление по offline-рейту при заходе.
+// Предел и порог — отсюда же, чтобы вкладка «AFK» не врала про другие цифры.
+export const OFFLINE_MIN_SEC = 90;
+export const OFFLINE_CAP_SEC = 8 * 3600;
 
 /* ================= GUILD BOSS ================= */
 export const GUILD_BOSS_CONFIG = {

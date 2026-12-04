@@ -71,7 +71,7 @@ export interface PassiveDef {
 }
 export const PASSIVES: PassiveDef[] = [
     { id: "power", name: "Мощь", icon: "sword", max: 10, stat: "dmgPct", desc: rank => `+${rank * 2}% к урону` },
-  { id: "focus", name: "Фокус", icon: "target", max: 10, stat: "crit", desc: rank => `+${rank}% к криту` },
+  { id: "focus", name: "Фокус", icon: "target", max: 10, stat: "crit", desc: rank => `+${rank * 12}% к шансу крита` },
   { id: "vitality", name: "Живучесть", icon: "heart", max: 10, stat: "hpPct", desc: rank => `+${rank * 2}% к максимальному HP` },
   { id: "skin", name: "Каменная кожа", icon: "shield", max: 10, stat: "armor", desc: rank => `+${rank * 1.5}% к броне` },
   { id: "greed", name: "Жадность", icon: "coin", max: 10, stat: "goldPct", desc: rank => `+${rank * 2}% к золоту` },
@@ -82,7 +82,7 @@ export const PASSIVES: PassiveDef[] = [
   { id: "spell_focus", name: "Фокус заклинаний", icon: "spark", max: 10, stat: "cooldownPct", classId: "mage", desc: rank => `-${rank * 1.2}% к перезарядке скиллов` },
   { id: "mana_surge", name: "Всплеск маны", icon: "mana", max: 10, stat: "xpPct", classId: "mage", desc: rank => `+${rank * 2}% к опыту от заклинаний` },
   { id: "arcane_barrier", name: "Арканный барьер", icon: "shield", max: 10, stat: "hpPct", classId: "mage", desc: rank => `+${rank * 2}% к максимальному HP` },
-  { id: "marksmanship", name: "Меткая стрельба", icon: "target", max: 10, stat: "crit", classId: "archer", desc: rank => `+${rank * 1.2}% к криту` },
+  { id: "marksmanship", name: "Меткая стрельба", icon: "target", max: 10, stat: "crit", classId: "archer", desc: rank => `+${rank * 10}% к шансу крита` },
   { id: "rapid_fire", name: "Шквал стрел", icon: "arrows", max: 10, stat: "as", classId: "archer", desc: rank => `+${rank * 2}% к скорости атаки` },
   { id: "venomcraft", name: "Ядовитые наконечники", icon: "venom", max: 10, stat: "dotPct", classId: "archer", desc: rank => `+${rank * 0.04} к силе яда` },
   { id: "hunter", name: "Охотничий инстинкт", icon: "paw", max: 10, stat: "goldPct", classId: "archer", desc: rank => `+${rank * 2}% к золоту и добыче` },
@@ -177,13 +177,13 @@ export const SOCKET_DRILL_RECIPE: CraftRecipe = {
 
 /* ================= СЕТ БЕЗДНЫ (Портал) ================= */
 export const ABYSS_SET: Partial<Record<BaseSlot, { name: string; stats: Partial<Record<StatKey, number>> }>> = {
-  weapon: { name: "Коготь Пожирателя", stats: { dmg: 26, dmgPct: 18, crit: 8, critDmg: 16 } },
+  weapon: { name: "Коготь Пожирателя", stats: { dmg: 26, dmgPct: 18, crit: 6, critDmg: 16 } },
   helm: { name: "Венец Пустоты", stats: { hp: 150, armor: 32, xpPct: 10, hpPct: 6 } },
-  amulet: { name: "Око Бездны", stats: { crit: 12, critDmg: 36, dmgPct: 14, luck: 6 } },
+  amulet: { name: "Око Бездны", stats: { crit: 60, critDmg: 45, dmgPct: 14, luck: 6 } },
   armor: { name: "Панцирь Отродья", stats: { armor: 44, hp: 200, regen: 2, hpPct: 6 } },
-  gloves: { name: "Когтистые перчатки Бездны", stats: { as: 16, crit: 8, dmgPct: 12, critDmg: 14 } },
+  gloves: { name: "Когтистые перчатки Бездны", stats: { as: 16, crit: 45, dmgPct: 12, critDmg: 14 } },
   boots: { name: "Поступь Тьмы", stats: { armor: 28, goldPct: 20, hp: 100, xpPct: 8 } },
-  ring: { name: "Печатка Отродья", stats: { critDmg: 32, luck: 14, dmgPct: 14, goldPct: 12 } },
+  ring: { name: "Печатка Отродья", stats: { critDmg: 45, luck: 14, dmgPct: 14, goldPct: 12 } },
 };
 export const ABYSS_SET_BONUS = 3; // % урона и HP за каждую надетую вещь сета
 
@@ -238,21 +238,6 @@ const SIGNATURE: Record<BaseSlot, StatKey> = {
   gloves: "crit", boots: "armor", ring: "dmgPct",
 };
 
-const STAT_BASE: Record<StatKey, (ilvl: number) => number> = {
-  dmg: il => 2 + il * 0.85,
-  dmgPct: il => 3 + il * 0.12,
-  hp: il => 9 + il * 2.1,
-  hpPct: () => 2,
-  armor: il => 1.5 + il * 0.45,
-  crit: () => 2,
-  critDmg: () => 7,
-  as: () => 3,
-  goldPct: () => 4,
-  xpPct: () => 4,
-  luck: () => 2.5,
-  regen: () => 0.35,
-};
-
 export const STAT_LABEL: Record<StatKey, string> = {
   dmg: "Урон", dmgPct: "Урон %", hp: "Здоровье", hpPct: "Здоровье %", armor: "Броня",
   crit: "Крит %", critDmg: "Крит. урон %", as: "Скор. атаки %",
@@ -270,6 +255,18 @@ export function rollRarity(min: number, luck: number): Rarity {
 }
 
 /**
+ * Сила редкости для базового крита оружия. Остальные аффиксы получают полное
+ * rarityMult, а базовый шанс крита — только 30% сверх единицы: иначе легендарная
+ * пушка сама выдаёт 30%, и ветки «% увеличено» (атлас, сеты, питомцы) тонут
+ * в заранее достигнутом потолке. Вызывается там, где результат уже умножают
+ * на rarityMult, поэтому делим.
+ */
+const weaponCritRarity = (rarity: Rarity): number => {
+  const m = rarityMult(rarity);
+  return (1 + (m - 1) * 0.3) / m;
+};
+
+/**
  * Шкала генерации: база × rarityMult × roll, но % статы растут с ilvl медленно
  * (иначе фиол с высоким ilvl обгонял сет/бездну). Формула:
  *   flat-статы: base(ilvl) полностью (dmg/hp/armor)
@@ -277,12 +274,13 @@ export function rollRarity(min: number, luck: number): Rarity {
  * + кап «синих» %(crit/gold/xp/luck/as/regen/dmgPct): только 1-2 ранг ×1.5,
  *   чтобы белый мусор с 4 строками не забивал фиол/легенду.
  */
-const scaledStatValue = (key: StatKey, ilvl: number, rarity: number): number => {
+const scaledStatValue = (key: StatKey, ilvl: number, rarity: Rarity, slot?: BaseSlot): number => {
   const base = statValue(key, ilvl);
   const pctKeys: StatKey[] = ["crit", "dmgPct", "goldPct", "xpPct", "luck", "as", "regen"];
   if (!pctKeys.includes(key)) return base;
   const ilvlFactor = ilvl / (ilvl + 60);
   const v = base * (0.55 + 0.45 * ilvlFactor);
+  if (key === "crit" && slot === "weapon") return v * weaponCritRarity(rarity);
   if (rarity <= 1 && ["crit", "goldPct", "xpPct", "luck", "as", "regen", "dmgPct"].includes(key)) return v * 1.5;
   return v;
 };
@@ -299,7 +297,7 @@ export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck:
     const si = pool.indexOf(sig);
     if (si >= 0) {
       pool.splice(si, 1);
-      let v = scaledStatValue(sig, ilvl, rarity) * rarityMult(rarity) * statRoll();
+      let v = scaledStatValue(sig, ilvl, rarity, base) * rarityMult(rarity) * statRoll();
       if (sig === "dmg" && base === "weapon") v *= classId === "mage" ? 1.25 : 0.9;
       stats[sig] = sig === "dmg" || sig === "hp" ? Math.round(v) : Math.round(v * 10) / 10;
     }
@@ -307,7 +305,7 @@ export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck:
   while (Object.keys(stats).length < nStats && pool.length) {
     const idx = Math.floor(Math.random() * pool.length);
     const key = pool.splice(idx, 1)[0];
-    let v = scaledStatValue(key, ilvl, rarity) * rarityMult(rarity) * statRoll();
+    let v = scaledStatValue(key, ilvl, rarity, base) * rarityMult(rarity) * statRoll();
     if (key === "dmg" && base === "weapon") v *= classId === "mage" ? 1.25 : 0.9;
     stats[key] = key === "dmg" || key === "hp" ? Math.round(v) : Math.round(v * 10) / 10;
   }
@@ -370,13 +368,13 @@ export interface AscendancyDef {
 }
 export const ASCENDANCIES: AscendancyDef[] = [
   { id: "pyro", classId: "mage", name: "Пиромант", icon: "flame", color: "#ff6b3d",
-    desc: "Чистое пламя. Урон и криты пылают, враги горят.", mods: { dmgPct: 10, crit: 4 }, dotPct: 0.35 },
+    desc: "Чистое пламя. Урон и криты пылают, враги горят.", mods: { dmgPct: 10, crit: 30 }, dotPct: 0.35 },
   { id: "cryo", classId: "mage", name: "Ледяной архимаг", icon: "snow", color: "#4cc3ff",
-    desc: "Стужа и точность. Криты чаще и больнее, навыки быстрее.", mods: { crit: 8, critDmg: 12 }, cooldownPct: 20 },
+    desc: "Стужа и точность. Криты чаще и больнее, навыки быстрее.", mods: { crit: 45, critDmg: 25 }, cooldownPct: 20 },
   { id: "steel", classId: "archer", name: "Стальной стрелок", icon: "arrows", color: "#4ade80",
     desc: "Скорость и пробивание. Автокаст навыков наносит больше урона.", mods: { as: 10, dmgPct: 4 }, extraSkillDamagePct: 30 },
   { id: "venom", classId: "archer", name: "Отравитель", icon: "venom", color: "#c084fc",
-    desc: "Яд, уклонение и вампиризм. Каждый удар кормит тебя.", mods: { critDmg: 14, luck: 6 }, lifesteal: 4, dodge: 10, dotPct: 0.5 },
+    desc: "Яд, уклонение и вампиризм. Каждый удар кормит тебя.", mods: { critDmg: 30, luck: 6 }, lifesteal: 4, dodge: 10, dotPct: 0.5 },
 ];
 
 export interface AtlasNodeDef {
@@ -388,11 +386,11 @@ export interface AtlasNodeDef {
 export const ATLAS_NODES: AtlasNodeDef[] = [
   // — Ветка УРОНА —
   { id: "d1", branch: "dmg", name: "Клинок", icon: "sword", max: 5, mods: { dmgPct: 2 }, desc: "+2% урона за ранг" },
-  { id: "d2", branch: "dmg", name: "Глаз охотника", icon: "target", max: 5, mods: { crit: 1.2 }, desc: "+1.2% крита за ранг" },
-  { id: "d3", branch: "dmg", name: "Смертоносность", icon: "skull", max: 5, mods: { critDmg: 4 }, desc: "+4% крит. урона за ранг" },
-  { id: "d4", branch: "dmg", name: "Жажда боя", icon: "bolt", max: 5, mods: { dmgPct: 1.4, crit: 0.6 }, desc: "+1.4% урона и +0.6% крита за ранг" },
+  { id: "d2", branch: "dmg", name: "Глаз охотника", icon: "target", max: 5, mods: { crit: 9 }, desc: "+9% к шансу крита за ранг" },
+  { id: "d3", branch: "dmg", name: "Смертоносность", icon: "skull", max: 5, mods: { critDmg: 10 }, desc: "+10% крит. урона за ранг" },
+  { id: "d4", branch: "dmg", name: "Жажда боя", icon: "bolt", max: 5, mods: { dmgPct: 1.4, crit: 5 }, desc: "+1.4% урона и +5% к шансу крита за ранг" },
   { id: "d5", branch: "dmg", name: "Закалённая сталь", icon: "gear", max: 4, mods: { dmgPct: 2.5 }, desc: "+2.5% урона за ранг" },
-  { id: "d6", branch: "dmg", name: "Точный расчёт", icon: "bow", max: 4, mods: { crit: 1.5, critDmg: 3 }, desc: "+1.5% крита и +3% крит. урона за ранг" },
+  { id: "d6", branch: "dmg", name: "Точный расчёт", icon: "bow", max: 4, mods: { crit: 11, critDmg: 8 }, desc: "+11% к шансу крита и +8% крит. урона за ранг" },
   // — Ветка ВЫЖИВАНИЯ —
   { id: "l1", branch: "life", name: "Крепкая плоть", icon: "heart", max: 5, mods: { hpPct: 2 }, desc: "+2% макс. HP за ранг" },
   { id: "l2", branch: "life", name: "Крепкая броня", icon: "shield", max: 5, mods: { armor: 3 }, desc: "+3 брони за ранг" },
@@ -432,8 +430,8 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "helm", "amulet", "armor", "ring"], bias: ["dmgPct", "crit", "xpPct", "critDmg"],
     bonuses: [
       { need: 2, mods: { dmgPct: 6 } },
-      { need: 3, mods: { crit: 3, xpPct: 5 } },
-      { need: 5, mods: { dmgPct: 10, critDmg: 14 } },
+      { need: 3, mods: { crit: 25, xpPct: 5 } },
+      { need: 5, mods: { dmgPct: 10, critDmg: 30 } },
     ],
   },
   {
@@ -441,17 +439,17 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "gloves", "boots", "helm", "ring"], bias: ["as", "crit", "dmgPct", "critDmg"],
     bonuses: [
       { need: 2, mods: { as: 6 } },
-      { need: 3, mods: { crit: 4, dmgPct: 4 } },
-      { need: 5, mods: { as: 8, critDmg: 12 } },
+      { need: 3, mods: { crit: 32, dmgPct: 4 } },
+      { need: 5, mods: { as: 8, critDmg: 26 } },
     ],
   },
   {
     id: "grave", name: "Хранитель Могил", path: "curse", tier: 2, color: "#c084fc", icon: "skull",
     pieces: ["weapon", "helm", "armor", "amulet", "boots"], bias: ["critDmg", "crit", "dmgPct", "armor"],
     bonuses: [
-      { need: 2, mods: { critDmg: 12 } },
-      { need: 3, mods: { crit: 4, dmgPct: 5 } },
-      { need: 5, mods: { critDmg: 18, dmgPct: 8 } },
+      { need: 2, mods: { critDmg: 22 } },
+      { need: 3, mods: { crit: 32, dmgPct: 5 } },
+      { need: 5, mods: { critDmg: 40, dmgPct: 8 } },
     ],
   },
   {
@@ -486,8 +484,8 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "amulet", "ring", "helm", "armor", "boots"], bias: ["xpPct", "dmgPct", "crit", "critDmg"],
     bonuses: [
       { need: 2, mods: { xpPct: 9 } },
-      { need: 4, mods: { dmgPct: 8, crit: 4 } },
-      { need: 6, mods: { xpPct: 14, dmgPct: 11, critDmg: 15 } },
+      { need: 4, mods: { dmgPct: 8, crit: 32 } },
+      { need: 6, mods: { xpPct: 14, dmgPct: 11, critDmg: 32 } },
     ],
   },
   {
@@ -495,8 +493,8 @@ export const SETS: SetDef[] = [
     pieces: ["helm", "armor", "weapon", "gloves", "ring"], bias: ["crit", "armor", "hp", "hpPct"],
     bonuses: [
       { need: 2, mods: { armor: 20 } },
-      { need: 3, mods: { crit: 5, hpPct: 6 } },
-      { need: 5, mods: { critDmg: 16, armor: 26, hpPct: 8 } },
+      { need: 3, mods: { crit: 40, hpPct: 6 } },
+      { need: 5, mods: { critDmg: 34, armor: 26, hpPct: 8 } },
     ],
   },
   {
@@ -513,8 +511,8 @@ export const SETS: SetDef[] = [
     pieces: ["weapon", "gloves", "boots", "ring"], bias: ["dmg", "as", "critDmg", "crit"],
     bonuses: [
       { need: 2, mods: { dmgPct: 6 } },
-      { need: 3, mods: { as: 6, crit: 3 } },
-      { need: 4, mods: { dmgPct: 10, critDmg: 15 } },
+      { need: 3, mods: { as: 6, crit: 25 } },
+      { need: 4, mods: { dmgPct: 10, critDmg: 32 } },
     ],
   },
 ];
@@ -775,14 +773,14 @@ export interface RelicDef {
 export const RELICS: RelicDef[] = [
   { id: "fang", name: "Клык ярости", icon: "fang", max: 3, dmgPct: 8, desc: r => `+${r * 8}% к урону` },
   { id: "feather", name: "Перо сокола", icon: "feather", max: 3, as: 8, desc: r => `+${r * 8}% к скорости атаки` },
-  { id: "eye", name: "Глаз снайпера", icon: "target", max: 3, crit: 8, desc: r => `+${r * 8}% к шансу крита` },
+  { id: "eye", name: "Глаз снайпера", icon: "target", max: 3, crit: 25, desc: r => `шанс крита +${r * 25}%` },
   { id: "heart2", name: "Бычье сердце", icon: "heart", max: 3, hpPct: 8, desc: r => `+${r * 8}% к макс. HP` },
   { id: "clover2", name: "Клевер гоблина", icon: "clover", max: 3, luck: 10, desc: r => `+${r * 10} к удаче` },
   { id: "magnet", name: "Монетный магнит", icon: "coin", max: 3, goldPct: 10, desc: r => `+${r * 10}% к золоту` },
   { id: "crystal", name: "Кристалл мудрости", icon: "star", max: 3, xpPct: 10, desc: r => `+${r * 10}% к опыту` },
   { id: "blood", name: "Кровавый клык", icon: "venom", max: 3, lifesteal: 5, desc: r => `Вампиризм +${r * 5}%` },
   { id: "thorn", name: "Шипастая броня", icon: "thorn", max: 3, thorns: 30, desc: r => `Отражает удар на +${r * 30}% вашего урона` },
-  { id: "focus", name: "Смертельный фокус", icon: "bolt", max: 3, critDmg: 20, desc: r => `+${r * 20}% к силе крита` },
+  { id: "focus", name: "Смертельный фокус", icon: "bolt", max: 3, critDmg: 30, desc: r => `сила крита +${r * 30}%` },
   { id: "gambit", name: "Азарт бездны", icon: "spark", max: 2, skillLvl: 1, desc: r => `Уровень всех боевых скиллов +${r}` },
   { id: "idol", name: "Жадный идол", icon: "crown", max: 2, bossGold: 1, desc: r => `Золото с боссов ×${1 + r}` },
   { id: "cursed", name: "Проклятая сила", icon: "skull", max: 1, cursed: true, dmgPct: 20, hpPct: -10, desc: () => `+20% урона, но −10% макс. HP. Оно того стоит?` },
@@ -1001,8 +999,8 @@ export const PRESTIGE_BONUSES = [
   { id: "hpPct", name: "Плоть Бездны", icon: "heart", desc: "+2% HP", costBase: 1, costMult: 1.5, baseCost: 1, maxLevel: 10, valuePerLevel: 2, description: "+2% HP" },
   { id: "goldPct", name: "Жадность Бездны", icon: "coin", desc: "+1% золота", costBase: 2, costMult: 1.6, baseCost: 2, maxLevel: 10, valuePerLevel: 1, description: "+1% золота" },
   { id: "xpPct", name: "Мудрость Бездны", icon: "book", desc: "+1% опыта", costBase: 2, costMult: 1.6, baseCost: 2, maxLevel: 10, valuePerLevel: 1, description: "+1% опыта" },
-  { id: "crit", name: "Точность Бездны", icon: "target", desc: "+1% крита", costBase: 3, costMult: 1.7, baseCost: 3, maxLevel: 10, valuePerLevel: 1, description: "+1% крита" },
-  { id: "critDmg", name: "Ярость Бездны", icon: "skull", desc: "+1.5% крит. урона", costBase: 3, costMult: 1.7, baseCost: 3, maxLevel: 10, valuePerLevel: 1.5, description: "+1.5% крит. урона" },
+  { id: "crit", name: "Точность Бездны", icon: "target", desc: "+8% к шансу крита", costBase: 3, costMult: 1.7, baseCost: 3, maxLevel: 10, valuePerLevel: 8, description: "+8% к шансу крита" },
+  { id: "critDmg", name: "Ярость Бездны", icon: "skull", desc: "+8% крит. урона", costBase: 3, costMult: 1.7, baseCost: 3, maxLevel: 10, valuePerLevel: 8, description: "+8% крит. урона" },
 ];
 
 export const PRESTIGE_TALENTS = [
@@ -1021,7 +1019,7 @@ export const BESTIARY_STUDY_GOLD = 750;
 export const BESTIARY_BONUSES = [
   { threshold: 5, bonus: { dmgPct: 1 }, desc: "+1% урона за 5 уникальных монстров" },
   { threshold: 10, bonus: { hpPct: 2 }, desc: "+2% HP за 10 уникальных монстров" },
-  { threshold: 15, bonus: { crit: 2 }, desc: "+2% крита за 15 уникальных монстров" },
+  { threshold: 15, bonus: { crit: 18 }, desc: "+18% к шансу крита за 15 уникальных монстров" },
     { threshold: 20, bonus: { goldPct: 3 }, desc: "+3% золота за 20 уникальных монстров" },
   { threshold: 25, bonus: { xpPct: 3 }, desc: "+3% опыта за 25 уникальных монстров" },
 ];
@@ -1189,7 +1187,7 @@ export const PETS: PetDef[] = [
   { id: "imp", name: "Бесёнок", icon: "imp", rarity: 2 as Rarity, passiveBonus: { dmgPct: 1.5 }, free: true, bonusDescription: "+1.5% к урону (макс ⭐5)", levelUpCost: 20, unlockLevel: 10, svg: PET_SVGS.imp },
   { id: "wisp", name: "Огонёк", icon: "wisp", rarity: 3 as Rarity, passiveBonus: { xpPct: 3 }, autoLoot: true, free: false, bonusDescription: "+3% к опыту, автолут (макс ⭐5)", levelUpCost: 30, unlockLevel: 20, svg: PET_SVGS.wisp },
   { id: "golem", name: "Каменный голем", icon: "golem", rarity: 3 as Rarity, passiveBonus: { hpPct: 4, armor: 5 }, free: false, bonusDescription: "+4% HP, +5 брони (макс ⭐5)", levelUpCost: 40, unlockLevel: 25, svg: PET_SVGS.golem },
-  { id: "raven", name: "Ворон", icon: "raven", rarity: 4 as Rarity, passiveBonus: { crit: 2, critDmg: 5 }, free: false, bonusDescription: "+2% крита, +5% крит. урона (макс ⭐5)", levelUpCost: 60, unlockLevel: 35, svg: PET_SVGS.raven },
+  { id: "raven", name: "Ворон", icon: "raven", rarity: 4 as Rarity, passiveBonus: { crit: 15, critDmg: 12 }, free: false, bonusDescription: "+15% к шансу крита, +12% крит. урона (макс ⭐5)", levelUpCost: 60, unlockLevel: 35, svg: PET_SVGS.raven },
   { id: "dragon_whelp", name: "Детёныш дракона", icon: "dragon", rarity: 5 as Rarity, passiveBonus: { dmgPct: 3, hpPct: 3 }, lifesteal: 1, free: false, bonusDescription: "+3% урона, +3% HP, душегуб (макс ⭐5)", levelUpCost: 100, unlockLevel: 50, svg: PET_SVGS.dragon_whelp },
 ];
 
@@ -1221,7 +1219,7 @@ export interface RuneDef {
 export const RUNES: RuneDef[] = [
   { id: "rune_fire", name: "Руна Огня", icon: "flame", color: "#ff6b3d", stats: { dmgPct: 4 }, description: "+4% к урону (тир ×1.25)" },
   { id: "rune_ice", name: "Руна Льда", icon: "snow", color: "#4cc3ff", stats: { armor: 8, regen: 0.6 }, description: "+8 брони, +0.6 регенерации (тир ×1.25)" },
-  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8", stats: { crit: 2, critDmg: 8 }, description: "+2% крита, +8% крит. урона (тир ×1.25)" },
+  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8", stats: { crit: 15, critDmg: 20 }, description: "+15% к шансу крита, +20% крит. урона (тир ×1.25)" },
   { id: "rune_life", name: "Руна Жизни", icon: "heart", color: "#4ade80", stats: { hpPct: 5, regen: 0.8 }, description: "+5% HP, +0.8 регенерации (тир ×1.25)" },
   { id: "rune_gold", name: "Руна Богатства", icon: "coin", color: "#f0b429", stats: { goldPct: 6 }, description: "+6% к золоту (тир ×1.25)" },
   { id: "rune_xp", name: "Руна Знаний", icon: "book", color: "#38bdf8", stats: { xpPct: 6 }, description: "+6% к опыту (тир ×1.25)" },
@@ -1315,7 +1313,7 @@ export const BESTIARY_ENTRIES = [
   { id: "goblin", name: "Гоблин", icon: "goblin", killsNeeded: [10, 50, 100, 500], bonus: { goldPct: 2 } },
   { id: "orc", name: "Орк", icon: "orc", killsNeeded: [10, 50, 100, 500], bonus: { hpPct: 2 } },
   { id: "skeleton", name: "Скелет", icon: "skeleton", killsNeeded: [10, 50, 100, 500], bonus: { armor: 5 } },
-  { id: "demon", name: "Демон", icon: "demon", killsNeeded: [10, 50, 100, 500], bonus: { crit: 1 } },
+  { id: "demon", name: "Демон", icon: "demon", killsNeeded: [10, 50, 100, 500], bonus: { crit: 8 } },
   { id: "dragon", name: "Дракон", icon: "dragon", killsNeeded: [5, 25, 50, 250], bonus: { dmgPct: 3 } },
   { id: "angel", name: "Ангел", icon: "angel", killsNeeded: [5, 25, 50, 250], bonus: { regen: 1 } },
   { id: "void_walker", name: "Идущий в Пустоте", icon: "void", killsNeeded: [3, 10, 25, 100], bonus: { xpPct: 5 } },

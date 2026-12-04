@@ -91,10 +91,36 @@ export const fmtTime = (sec: number) => {
   return h > 0 ? `${h} ч ${m} мин` : `${m} мин`;
 };
 
+/**
+ * Насыщение вероятностных статов. Жёсткий clamp (было `min(85, crit)`) ломает
+ * планирование: игрок вкачивает очки в ветку, а она упирается в потолок и
+ * перестаёт что-либо давать на середине пути. Здесь до `soft` стата растёт
+ * линейно, выше — каждое удвоение вложений добавляет половину оставшегося
+ * до `hard` шага. Потолок недостижим, но каждый вложенный процент ощутим.
+ */
+function saturate(v: number, soft: number, hard: number, half: number): number {
+  if (!(v > soft)) return Math.max(0, v);
+  return soft + (hard - soft) * (1 - Math.pow(0.5, (v - soft) / half));
+}
+
+/** Мягкая зона / потолок / «полураспад» в очках сверх мягкой зоны. */
+export const SATURATION = {
+  crit: { soft: 45, hard: 95, half: 40 },
+  critDmg: { soft: 320, hard: 900, half: 220 },
+  dodge: { soft: 10, hard: 55, half: 14 },
+  lifesteal: { soft: 5, hard: 22, half: 8 },
+  cooldown: { soft: 30, hard: 70, half: 28 },
+};
+
 /* =============== derived stats =============== */
 export function getStats(s: GameState): Stats {
   const c = CLASSES[s.hero.classId].base;
-  let flatDmg = 0, dmgPct = 0, flatHp = 0, hpPct = 0, crit = c.crit, critDmg = 150,
+  let flatDmg = 0, dmgPct = 0, flatHp = 0, hpPct = 0,
+    // Крит устроен по слоям: базовый шанс задаёт оружие (и класс), всё остальное
+    // — проценты к этой базе. Раньше все 13 источников сыпали процентные пункты
+    // в одну корзину, и ветка атласа превращала 10% в 85% за вечер.
+    critBase = c.crit, critInc = 0, critMore = 0,
+    critDmgBase = 150, critDmgInc = 0,
     asPct = 0, goldPct = 0, xpPct = 0, luck = 0, armor = 0, regen = 0, offlinePct = 0,
     lifesteal = 0, dodge = 0, dotPct = 0, cooldownPct = 0, extraSkillDamagePct = 0;
 
@@ -110,8 +136,10 @@ export function getStats(s: GameState): Stats {
         case "dmgPct": dmgPct += val; break;
         case "hp": flatHp += val; break;
         case "armor": armor += val; break;
-        case "crit": crit += val; break;
-        case "critDmg": critDmg += val; break;
+        // Только оружие и перчатки задают базовый крит и базовый крит-урон;
+        // на остальных слотах эта же аффикса читается как «% увеличено».
+        case "crit": if (slot === "weapon") critBase += val; else critInc += val; break;
+        case "critDmg": if (slot === "weapon" || slot === "gloves") critDmgBase += val; else critDmgInc += val; break;
         case "as": asPct += val; break;
         case "goldPct": goldPct += val; break;
         case "xpPct": xpPct += val; break;
@@ -125,15 +153,15 @@ export function getStats(s: GameState): Stats {
   // золото/опыт ≤3% за ранг, скорость атаки ≤2.5%, иначе экспонента урона/фарма
   // ломает весь остальной баланс (боссы, забеги, крафт).
   dmgPct += 2 * P("power") + 2 * P("arcane_power");
-crit += 1 * P("focus") + 1.2 * P("marksmanship");
-hpPct += 2 * P("vitality") + 2 * P("arcane_barrier");
-armor += 1.5 * P("skin");
-goldPct += 2 * P("greed") + 2 * P("hunter");
-xpPct += 2 * P("wisdom") + 2 * P("mana_surge");
-luck += 1.5 * P("fortune"); offlinePct += 2 * P("treasury");
-asPct += 2 * P("rapid_fire");
-dotPct += 0.04 * P("venomcraft");
-cooldownPct += 1.2 * P("spell_focus");
+  critInc += 12 * P("focus") + 10 * P("marksmanship");
+  hpPct += 2 * P("vitality") + 2 * P("arcane_barrier");
+  armor += 1.5 * P("skin");
+  goldPct += 2 * P("greed") + 2 * P("hunter");
+  xpPct += 2 * P("wisdom") + 2 * P("mana_surge");
+  luck += 1.5 * P("fortune"); offlinePct += 2 * P("treasury");
+  asPct += 2 * P("rapid_fire");
+  dotPct += 0.04 * P("venomcraft");
+  cooldownPct += 1.2 * P("spell_focus");
 
   // VIP-привилегии (кумулятивные)
   if (s.vip > 0) {
@@ -157,8 +185,8 @@ cooldownPct += 1.2 * P("spell_focus");
     const L = s.godstone;
     const dim = 1 / (1 + 0.15 * (L - 1)); // +15% затухания за уровень
     dmgPct += 6 * L * dim; hpPct += 6 * L * dim; goldPct += 4 * L * dim; xpPct += 4 * L * dim;
-    crit += 1.2 * L * dim; asPct += 1.5 * L * dim; luck += 2 * L * dim; armor += 3 * L * dim;
-    critDmg += 3 * L * dim; regen += 0.3 * L * dim; offlinePct += 2 * L * dim;
+    critInc += 10 * L * dim; asPct += 1.5 * L * dim; luck += 2 * L * dim; armor += 3 * L * dim;
+    critDmgInc += 8 * L * dim; regen += 0.3 * L * dim; offlinePct += 2 * L * dim;
   }
 
   // Сеты Атласа: бонусы за количество надетых вещей одного сета
@@ -173,8 +201,8 @@ cooldownPct += 1.2 * P("spell_focus");
         switch (k) {
           case "dmgPct": dmgPct += val; break;
           case "hpPct": hpPct += val; break;
-          case "crit": crit += val; break;
-          case "critDmg": critDmg += val; break;
+          case "crit": critInc += val; break;
+          case "critDmg": critDmgInc += val; break;
           case "as": asPct += val; break;
           case "goldPct": goldPct += val; break;
           case "xpPct": xpPct += val; break;
@@ -200,8 +228,8 @@ cooldownPct += 1.2 * P("spell_focus");
         switch (k) {
           case "dmgPct": dmgPct += val; break;
           case "hpPct": hpPct += val; break;
-          case "crit": crit += val; break;
-          case "critDmg": critDmg += val; break;
+          case "crit": critMore += val; break;
+          case "critDmg": critDmgInc += val; break;
           case "as": asPct += val; break;
           case "goldPct": goldPct += val; break;
           case "xpPct": xpPct += val; break;
@@ -221,8 +249,8 @@ cooldownPct += 1.2 * P("spell_focus");
       switch (k) {
         case "dmgPct": dmgPct += val; break;
         case "hpPct": hpPct += val; break;
-        case "crit": crit += val; break;
-        case "critDmg": critDmg += val; break;
+        case "crit": critInc += val; break;
+        case "critDmg": critDmgInc += val; break;
         case "as": asPct += val; break;
         case "goldPct": goldPct += val; break;
         case "xpPct": xpPct += val; break;
@@ -253,8 +281,8 @@ cooldownPct += 1.2 * P("spell_focus");
       case "hpPct": hpPct += bonusDef.valuePerLevel * rank; break;
       case "goldPct": goldPct += bonusDef.valuePerLevel * rank; break;
       case "xpPct": xpPct += bonusDef.valuePerLevel * rank; break;
-      case "crit": crit += bonusDef.valuePerLevel * rank; break;
-      case "critDmg": critDmg += bonusDef.valuePerLevel * rank; break;
+      case "crit": critInc += bonusDef.valuePerLevel * rank; break;
+      case "critDmg": critDmgInc += bonusDef.valuePerLevel * rank; break;
     }
   }
   // Таланты престижа: «Удача избранного» и «Охотник на боссов» реально работают.
@@ -273,7 +301,7 @@ cooldownPct += 1.2 * P("spell_focus");
       case "hpPct": hpPct += value; break;
       case "goldPct": goldPct += value; break;
       case "xpPct": xpPct += value; break;
-      case "crit": crit += value; break;
+      case "crit": critInc += value; break;
       case "armor": armor += value; break;
     }
   }
@@ -292,8 +320,8 @@ cooldownPct += 1.2 * P("spell_focus");
           case "hpPct": hpPct += value; break;
           case "goldPct": goldPct += value; break;
           case "xpPct": xpPct += value; break;
-          case "crit": crit += value; break;
-          case "critDmg": critDmg += value; break;
+          case "crit": critInc += value; break;
+          case "critDmg": critDmgInc += value; break;
           case "armor": armor += value; break;
           case "regen": regen += value; break;
         }
@@ -335,8 +363,8 @@ cooldownPct += 1.2 * P("spell_focus");
                 case "hp": flatHp += val; break;
                 case "hpPct": hpPct += val; break;
                 case "armor": armor += val; break;
-                case "crit": crit += val; break;
-                case "critDmg": critDmg += val; break;
+                case "crit": critInc += val; break;
+                case "critDmg": critDmgInc += val; break;
                 case "as": asPct += val; break;
                 case "goldPct": goldPct += val; break;
                 case "xpPct": xpPct += val; break;
@@ -356,8 +384,8 @@ cooldownPct += 1.2 * P("spell_focus");
           switch (k) {
             case "dmgPct": dmgPct += val; break;
             case "hpPct": hpPct += val; break;
-            case "crit": crit += val; break;
-            case "critDmg": critDmg += val; break;
+            case "crit": critMore += val; break;
+            case "critDmg": critDmgInc += val; break;
             case "as": asPct += val; break;
             case "goldPct": goldPct += val; break;
             case "xpPct": xpPct += val; break;
@@ -383,13 +411,23 @@ cooldownPct += 1.2 * P("spell_focus");
   const as = c.as * (1 + asPct / 100);
   const maxHp = Math.round((c.hp + s.hero.level * 22 + flatHp) * (1 + hpPct / 100));
   const mit = armor / (armor + 110);
+  // Крит считается как в PoE: база оружия и класса, поверх — аддитивный пул
+  // «% увеличено», и только редкие источники умножают его «% больше».
+  const crit = saturate(critBase * (1 + critInc / 100) * (1 + critMore / 100),
+    SATURATION.crit.soft, SATURATION.crit.hard, SATURATION.crit.half);
+  const critDmg = saturate(critDmgBase * (1 + critDmgInc / 100),
+    SATURATION.critDmg.soft, SATURATION.critDmg.hard, SATURATION.critDmg.half);
   const dps = dmg * as * (1 + (crit / 100) * (critDmg / 100 - 1));
   const offline = (dps / 10) * (1 + goldPct / 100) * (1 + offlinePct / 100);
 
   return {
-    dmg, dps, as, crit: Math.min(85, crit), critDmg, maxHp, armor, mit, goldPct, xpPct, dmgPct,
-    luck: luck + luckBuff, regen, offline, lifesteal, dodge, dotPct,
-    cooldownPct: Math.min(60, cooldownPct), extraSkillDamagePct,
+    dmg, dps, as, crit, critDmg, maxHp, armor, mit, goldPct, xpPct, dmgPct,
+    luck: luck + luckBuff, regen, offline,
+    lifesteal: saturate(lifesteal, SATURATION.lifesteal.soft, SATURATION.lifesteal.hard, SATURATION.lifesteal.half),
+    dodge: saturate(dodge, SATURATION.dodge.soft, SATURATION.dodge.hard, SATURATION.dodge.half),
+    dotPct,
+    cooldownPct: saturate(cooldownPct, SATURATION.cooldown.soft, SATURATION.cooldown.hard, SATURATION.cooldown.half),
+    extraSkillDamagePct,
   };
 }
 
@@ -506,6 +544,9 @@ export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: n
     const key = pool.splice(idx, 1)[0];
     let v = statValue(key, ilvl) * 3.4 * statRoll();
     if (key === "dmg" && base === "weapon") v *= classId === "mage" ? 1.25 : 0.9;
+    // Сетовая пушка не должна выдавать половину потолка крита одна: на оружии
+    // крит — это база, а не «% увеличено», поэтому множитель срезан.
+    if (key === "crit" && base === "weapon") v = statValue(key, ilvl) * 1.5 * statRoll();
     stats[key] = key === "dmg" || key === "hp" ? Math.round(v) : Math.round(v * 10) / 10;
   }
   const name = `${def.name}: ${SET_PIECE_NAMES[base]}`;
@@ -513,23 +554,6 @@ export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: n
   const sockets = rollSockets(4);
   return { uid, base, name, rarity: 4, ilvl, stats, sell, set: def.id, ...(sockets > 0 ? { sockets } : {}) };
 }
-
-const baseStat = (k: StatKey, ilvl: number): number => {
-  switch (k) {
-    case "dmg": return 2 + ilvl * 0.85;
-    case "dmgPct": return 3 + ilvl * 0.12;
-    case "hp": return 9 + ilvl * 2.1;
-    case "hpPct": return 2;
-    case "armor": return 1.5 + ilvl * 0.45;
-    case "crit": return 2;
-    case "critDmg": return 7;
-    case "as": return 3;
-    case "goldPct": return 4;
-    case "xpPct": return 4;
-    case "luck": return 2.5;
-    case "regen": return 0.35;
-  }
-};
 
 /* =============== enemies =============== */
 export function spawnEnemy(zone: number, wave: number, bossLocked = false): Enemy {
@@ -764,9 +788,9 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
 }
 
 /** предмет Сета Бездны (редкость «Бездна», кап: ilvl-шкала ×4.4 + рост от волны + до 3 гнёзд) */
-export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number): Item {
+export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number, forceBase?: BaseSlot): Item {
   const bases = Object.keys(ABYSS_SET) as BaseSlot[];
-  const base = bases[Math.floor(Math.random() * bases.length)];
+  const base = forceBase ?? bases[Math.floor(Math.random() * bases.length)];
   const def = ABYSS_SET[base]!;
   // Кап: фикс-база таблицы ABYSS_SET × (4.4/3.2) поверх легенды + рост от волны
   // (+6%/волна) + волновая «подушка» под высокий ilvl: ilvl-лут растёт статами
@@ -777,6 +801,9 @@ export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: 
   for (const [k, v] of Object.entries(def.stats)) {
     let val = (v ?? 0) * scale;
     if (k === "dmg") val *= classId === "mage" ? 1.2 : 0.95;
+    // Базовый шанс крита с пушки — это шанс, а не урон: волна не должна
+    // превращать его в 30% сами по себе, растёт только вместе с ilvl и медленно.
+    if (k === "crit" && base === "weapon") val = (v ?? 0) * (1 + ilvl / 200);
     stats[k as StatKey] = Math.round(val * 10) / 10;
   }
   const name = base === "weapon"
@@ -1010,13 +1037,15 @@ export function runStats(s: GameState): Stats & { lifesteal: number; thorns: num
     ...base,
     dmg: base.dmg * (1 + dmgPct / 100),
     as: base.as * (1 + as / 100),
-    crit: Math.min(90, base.crit + crit),
-    critDmg: base.critDmg + critDmg,
+    // Дары забега — это «% больше» поверх уже собранного стата: в походе крит и
+    // крит-урон должны чувствоваться, но не переписывать потолок билда.
+    crit: Math.min(SATURATION.crit.hard, base.crit * (1 + crit / 100)),
+    critDmg: Math.min(SATURATION.critDmg.hard, base.critDmg * (1 + critDmg / 100)),
     maxHp: Math.round(base.maxHp * (1 + hpPct / 100)),
     luck: base.luck + luck,
     goldPct: base.goldPct + goldPct,
     xpPct: base.xpPct + xpPct,
-    lifesteal: base.lifesteal + lifesteal, thorns, skillLvl, bossGoldMult,
+    lifesteal: Math.min(40, base.lifesteal + lifesteal), thorns, skillLvl, bossGoldMult,
   };
 }
 
@@ -1483,8 +1512,13 @@ function killEnemy(st: GameState, stats: Stats) {
   // Пулы дропа (настраиваются в админке): свой шанс на каждое убийство источника.
   const poolIt = rollPoolItem(st, st.battle.zone, st.battle.wave, e.boss, e.key);
   if (poolIt) giveItemDrop(st, poolIt);
-  // Обычный дроп.
-  const dropChance = (e.boss ? b.bossDropChance : b.dropBaseChance) + stats.luck / 100;
+  // Обычный дроп. Удача — множитель, а не прибавка в процентные пункты:
+  // иначе 40 удачи из Атласа превращали 34% в 74% и обесценивали весь остальной
+  // лут-пайплайн, а 100 удачи делали дроп гарантированным.
+  const luckMult = 1 + Math.min(400, stats.luck) / 100;
+  const dropChance = e.boss
+    ? Math.min(1, b.bossDropChance * luckMult)
+    : Math.min(0.85, b.dropBaseChance * luckMult);
   if (Math.random() < dropChance) dropItem(st, stats, e.boss);
   if (e.boss && Math.random() < b.bossExtraChance) dropItem(st, stats, true);
 
@@ -2515,8 +2549,9 @@ export function reducer(s: GameState, a: Action): GameState {
       
       const stats = getStats(s);
       const isCrit = Math.random() * 100 < stats.crit;
-      const critMult = isCrit ? stats.critDmg / 100 : 0;
-      const damage = Math.round(stats.dmg * (1 + stats.dmgPct / 100) * GUILD_BOSS_CONFIG_UPDATED.playerDamageMultiplier * (1 + critMult));
+      // stats.dmg уже включает dmgPct из getStats, а critDmg — это и есть
+      // множитель урона (150% = ×1.5): и здесь, и в обычном бою считаем одинаково.
+      const damage = Math.round(stats.dmg * GUILD_BOSS_CONFIG_UPDATED.playerDamageMultiplier * (isCrit ? stats.critDmg / 100 : 1));
       const newHp = Math.max(0, gb.hp - damage);
       const newPersonalDamage = gb.personalDamage + damage;
       const newGuildDamage = gb.guildDamage + damage;
@@ -3009,8 +3044,7 @@ function tick(s: GameState, dt: number): GameState {
         
         // Расчет крита
         const isCrit = Math.random() * 100 < gbStats.crit;
-        const critMult = isCrit ? gbStats.critDmg / 100 : 0;
-        const damage = Math.round(gbStats.dmg * (1 + gbStats.dmgPct / 100) * dmgMult * (1 + critMult));
+        const damage = Math.round(gbStats.dmg * dmgMult * (isCrit ? gbStats.critDmg / 100 : 1));
         
         updated.hp = Math.max(0, updated.hp - damage);
         updated.personalDamage += damage;

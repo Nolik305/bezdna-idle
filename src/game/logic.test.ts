@@ -426,12 +426,47 @@ describe("resources & crafting", () => {
   });
 
   it("abyss items scale with wave (endgame cap without runaway inflation)", () => {
-    const early = genAbyssItem(50, 1, "mage", 1);
-    const late = genAbyssItem(50, 2, "mage", 60);
+    // Слот фиксируем: без forceBase редкий бросок выбивал амулет против сапог,
+    // и тест падал на разбросе слотов, а не на масштабе волны.
+    const early = genAbyssItem(50, 1, "mage", 1, "weapon");
+    const late = genAbyssItem(50, 2, "mage", 60, "weapon");
     expect(itemPower({ ...late, rarity: 5 } as any)).toBeGreaterThan(itemPower({ ...early, rarity: 5 } as any));
     // Рост ≤ ×20 за 59 волн — иначе инфляция убивает смысл тиров.
     const ratio = itemPower({ ...late, rarity: 5 } as any) / Math.max(1, itemPower({ ...early, rarity: 5 } as any));
     expect(ratio).toBeLessThan(20);
+  });
+
+  it("базовый крит пушки не разгоняется волной", () => {
+    const w1 = genAbyssItem(50, 1, "mage", 1, "weapon");
+    const w60 = genAbyssItem(50, 2, "mage", 60, "weapon");
+    expect(w60.stats.crit!).toBeLessThan((w1.stats.crit ?? 0) * 1.5);
+  });
+
+  it("крит собирается слоями: база оружия и «% увеличено» отдельно", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "К" });
+    s = { ...s, modal: null };
+    const bare = getStats(s).crit;
+    // Ветка урона: d2 9% × 5 + d6 11% × 4 = +89% к шансу крита от базы
+    const layered = getStats({ ...s, atlas: { ...s.atlas, d2: 5, d6: 4 } }).crit;
+    expect(layered).toBeGreaterThan(bare);
+    expect(layered).toBeLessThan(bare * 2);
+  });
+
+  it("крит с оружия — база, крит с кольца — процент от этой базы", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "К" });
+    s = { ...s, modal: null };
+    const weapon = { uid: 1, base: "weapon", name: "Пушка", rarity: 4, ilvl: 60, stats: { dmg: 50, crit: 20 }, sell: 1 };
+    const ring = { uid: 2, base: "ring", name: "Кольцо", rarity: 4, ilvl: 60, stats: { crit: 100 }, sell: 1 };
+    s = { ...s, equip: { ...s.equip, weapon } as typeof s.equip };
+    const onlyWeapon = getStats(s).crit;
+    s = { ...s, equip: { ...s.equip, ring1: ring as any } };
+    const withRing = getStats(s).crit;
+    expect(onlyWeapon).toBeGreaterThan(20);
+    expect(withRing).toBeGreaterThan(onlyWeapon);
+    // база 9+20=29, ×2 от кольца = 58 в сыром виде — насыщение снимает часть
+    expect(withRing).toBeLessThan(58);
   });
 
   it("atlas set pieces have 4 stat lines and can roll sockets (top tier loot)", () => {

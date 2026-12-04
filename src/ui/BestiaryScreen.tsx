@@ -1,158 +1,177 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
+import { MonsterArt } from "./art";
 import { fmt } from "../game/logic";
-import { BESTIARY_BONUSES } from "../game/data";
+import { BESTIARY_BONUSES, BESTIARY_STUDY_GOLD, BESTIARY_STUDY_KILLS, MOBS, ZONES } from "../game/data";
+
+// Порядок показа — по зонам: игрок видит сначала тех, кого уже встречает.
+const MOB_ORDER = (() => {
+  const seen: string[] = [];
+  for (const z of ZONES) for (const k of [...z.mobs, z.boss]) if (MOBS[k] && !seen.includes(k)) seen.push(k);
+  for (const k of Object.keys(MOBS)) if (!seen.includes(k)) seen.push(k);
+  return seen;
+})();
+
+const BOSS_KEYS = new Set(ZONES.map(z => z.boss));
+const FIRST_ZONE: Record<string, number> = {};
+ZONES.forEach((z, i) => { for (const k of [...z.mobs, z.boss]) if (FIRST_ZONE[k] == null) FIRST_ZONE[k] = i; });
 
 export function BestiaryScreen() {
   const { s, d } = useGame();
-  const { bestiary } = s;
-
-  // Mock entries for now - will be populated by game logic
-  const mockEntries = [
-    { key: "bandit", name: "Бандит", icon: "user", category: "humanoid" },
-    { key: "wolf", name: "Волк", icon: "paw", category: "beast" },
-    { key: "skeleton", name: "Скелет", icon: "skull", category: "undead" },
-    { key: "demon", name: "Демон", icon: "flame", category: "demon" },
-    { key: "golem", name: "Голем", icon: "gear", category: "elemental" },
-  ];
-
-  const totalEntries = mockEntries.length;
-  const discoveredCount = Object.entries(bestiary.entries).filter(([_, e]) => e.discovered).length;
-  const completionPct = Math.floor((discoveredCount / Math.max(totalEntries, discoveredCount)) * 100);
-
-  // Group by category
-  const byCategory = mockEntries.reduce((acc, entry) => {
-    if (!acc[entry.category]) acc[entry.category] = [];
-    acc[entry.category].push(entry);
-    return acc;
-  }, {} as Record<string, any[]>);
+  const bestiary = s.bestiary || { entries: {}, collectionBonus: {} };
+  const entries = bestiary.entries || {};
+  const discovered = MOB_ORDER.filter(k => entries[k]?.discovered).length;
+  const total = MOB_ORDER.length;
+  const studied = MOB_ORDER.filter(k => (entries[k]?.kills || 0) >= BESTIARY_STUDY_KILLS).length;
+  const claimable = MOB_ORDER.filter(k => {
+    const e = entries[k];
+    return e && !e.claimed && e.kills >= BESTIARY_STUDY_KILLS;
+  });
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="panel p-4 text-center relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-red-500/10 to-transparent" />
         <div className="relative">
           <h2 className="text-xl font-display text-red-400 tracking-widest">БЕСТИАРИЙ</h2>
-          <p className="text-[10px] text-dim mt-1">Коллекция поверженных врагов</p>
+          <p className="text-[10px] text-dim mt-1">Открыто {discovered} из {total} · изучено {studied}</p>
         </div>
       </div>
 
-      {/* Progress */}
       <div className="panel p-3">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[10px] text-dim uppercase tracking-wider">Прогресс коллекции</span>
-          <span className="text-[10px] text-fog">{discoveredCount}/{totalEntries}</span>
+          <span className="text-[10px] text-dim uppercase tracking-wider">Коллекция</span>
+          <span className="text-[10px] text-fog">{discovered}/{total}</span>
         </div>
         <div className="relative h-2 rounded-full bg-black/50 overflow-hidden">
-          <div 
+          <div
             className="absolute inset-y-0 left-0 bg-gradient-to-r from-red-500 to-orange-500 transition-all duration-500"
-            style={{ width: completionPct + "%" }}
+            style={{ width: `${(discovered / total) * 100}%` }}
           />
         </div>
-        <div className="text-[9px] text-center text-dim mt-1">{completionPct}% завершено</div>
+        <p className="text-[8px] text-dim mt-2">
+          Вид открывается с первого убийства. {BESTIARY_STUDY_KILLS} убийств одного вида = «изучено» и {fmt(BESTIARY_STUDY_GOLD)} золота.
+        </p>
       </div>
 
-      {/* Categories */}
-      {Object.entries(byCategory).map(([category, entries]) => (
-        <div key={category} className="panel p-4">
-          <h3 className="text-sm font-display text-fog mb-3 capitalize flex items-center gap-2">
-            <Icon n="skull" className="w-4 h-4 text-red-400" />
-            {category === "humanoid" ? "Гуманоиды" :
-             category === "beast" ? "Звери" :
-             category === "undead" ? "Нежить" :
-             category === "demon" ? "Демоны" :
-             category === "elemental" ? "Элементали" : category}
-          </h3>
-          <div className="grid grid-cols-3 gap-2">
-            {entries.map(({ key, name, icon, minLevel }) => {
-              const entry = bestiary.entries[key];
-              const discovered = entry?.discovered || false;
-              const kills = entry?.kills || 0;
-              const maxKills = bestiary.maxKills[key] || 0;
-              const canClaim = entry?.canClaim && !entry.claimed;
-              
-              return (
-                <button
-                  key={key}
-                  disabled={!discovered && !canClaim}
-                  onClick={() => canClaim && d({ type: "BESTIARY_CLAIM", mobKey: key })}
-                  className={`aspect-square rounded-xl border-2 flex flex-col items-center justify-center gap-1 transition-all ${
-                    discovered
-                      ? canClaim
-                        ? "border-gold/50 bg-gold/10 animate-pulse"
-                        : "border-red-400/30 bg-red-400/5"
-                      : "border-white/5 bg-black/20 opacity-50"
-                  }`}
-                >
-                  {discovered ? (
-                    <>
-                      <Icon n={icon as any} className="w-6 h-6 text-red-300" />
-                      <span className="text-[8px] text-fog text-center leading-tight line-clamp-2">{name}</span>
-                      <span className="text-[7px] text-dim">{kills} уб.</span>
-                    </>
-                  ) : (
-                    <>
-                      <Icon n="question" className="w-6 h-6 text-dim" />
-                      <span className="text-[7px] text-dim text-center">???</span>
-                    </>
-                  )}
-                </button>
-              );
-            })}
+      {claimable.length > 0 && (
+        <div className="panel p-3 border border-gold/30">
+          <div className="text-[10px] text-gold mb-2 flex items-center gap-1.5">
+            <Icon n="check" className="w-3.5 h-3.5" />
+            Изучено и ждёт наград: {claimable.length}
           </div>
-        </div>
-      ))}
-
-      {/* Collection Bonuses */}
-      {bestiary.bonuses.length > 0 && (
-        <div className="panel p-4">
-          <h3 className="text-sm font-display text-fog mb-3 flex items-center gap-2">
-            <Icon n="crown" className="w-4 h-4 text-gold" />
-            Бонусы коллекции
-          </h3>
-          <div className="space-y-2">
-            {bestiary.bonuses.map((bonus, idx) => (
-              <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-gold/5 border border-gold/20">
-                <span className="text-[10px] text-fog">{bonus.description}</span>
-                <span className="text-[10px] text-gold font-bold">+{bonus.value}%</span>
-              </div>
+          <div className="flex flex-wrap gap-1.5">
+            {claimable.map(k => (
+              <button
+                key={k}
+                onClick={() => d({ type: "BESTIARY_CLAIM", mobKey: k })}
+                className="px-2 py-1 rounded-lg text-[9px] text-gold border border-gold/50 bg-gold/10 hover:bg-gold/20"
+              >
+                {MOBS[k].n} · +{fmt(BESTIARY_STUDY_GOLD)}
+              </button>
             ))}
           </div>
         </div>
       )}
 
-      {/* Milestones */}
       <div className="panel p-4">
-        <h3 className="text-sm font-display text-fog mb-3">Награды за коллекцию</h3>
-        <div className="space-y-2">
-          {[10, 25, 50, 75, 100].map(milestone => {
-            const claimed = bestiary.milestones.includes(milestone);
-            const reached = discoveredCount >= milestone;
+        <h3 className="text-sm font-display text-fog mb-3">Виды врагов</h3>
+        <div className="grid grid-cols-3 gap-2">
+          {MOB_ORDER.map(key => {
+            const e = entries[key];
+            const seen = Boolean(e?.discovered);
+            const kills = e?.kills || 0;
+            const isBoss = BOSS_KEYS.has(key);
+            const ready = seen && !e.claimed && kills >= BESTIARY_STUDY_KILLS;
+            const pct = Math.min(100, (kills / BESTIARY_STUDY_KILLS) * 100);
             return (
-              <div 
-                key={milestone} 
-                className={`flex items-center justify-between p-2 rounded-lg border ${
-                  claimed ? "border-gold/30 bg-gold/5" : 
-                  reached ? "border-purple-400/30 bg-purple-400/5" : 
-                  "border-white/5 bg-black/10 opacity-50"
+              <button
+                key={key}
+                onClick={() => ready && d({ type: "BESTIARY_CLAIM", mobKey: key })}
+                disabled={!ready}
+                className={`aspect-square rounded-xl border flex flex-col items-center justify-start p-1.5 gap-1 transition-all ${
+                  !seen ? "border-white/5 bg-black/30" :
+                  ready ? "border-gold/50 bg-gold/10 animate-pulse" :
+                  e?.claimed ? "border-gold/25 bg-gold/5" :
+                  "border-red-400/25 bg-red-400/5"
                 }`}
               >
-                <span className="text-[10px] text-fog">{milestone} существ</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-[9px] text-dim">
-                    {milestone === 10 ? "500 💰" :
-                     milestone === 25 ? "10 💎" :
-                     milestone === 50 ? "Легендарный предмет" :
-                     milestone === 75 ? "50 💎" : "Уникальная аура"}
-                  </span>
-                  {claimed && <Icon n="check" className="w-4 h-4 text-gold" />}
+                <div className="relative w-12 h-12 shrink-0">
+                  {seen ? (
+                    <MonsterArt k={key} boss={isBoss} zone={FIRST_ZONE[key] ?? 0} className="w-full h-full" />
+                  ) : (
+                    <div className="w-full h-full grid place-items-center text-dim">
+                      <Icon n="question" className="w-6 h-6" />
+                    </div>
+                  )}
                 </div>
-              </div>
+                <div className={`text-[8px] leading-tight text-center line-clamp-2 ${seen ? "text-fog" : "text-dim"}`}>
+                  {seen ? MOBS[key].n : "???"}
+                </div>
+                {seen && (
+                  <div className="w-full mt-auto">
+                    <div className="relative h-1 rounded-full bg-black/60 overflow-hidden">
+                      <div className="absolute inset-y-0 left-0 bg-gradient-to-r from-red-500 to-gold" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="text-[7px] text-dim mt-0.5 flex items-center justify-between">
+                      <span>{fmt(kills)} уб.</span>
+                      {e?.claimed ? <span className="text-gold">изучено</span> : <span>{Math.min(kills, BESTIARY_STUDY_KILLS)}/{BESTIARY_STUDY_KILLS}</span>}
+                    </div>
+                  </div>
+                )}
+              </button>
             );
           })}
         </div>
       </div>
+
+      <div className="panel p-4">
+        <h3 className="text-sm font-display text-fog mb-3">Бонусы коллекции</h3>
+        <div className="space-y-2">
+          {BESTIARY_BONUSES.map(b => {
+            const reached = discovered >= b.threshold;
+            return (
+              <div
+                key={b.threshold}
+                className={`flex items-center justify-between gap-2 p-2 rounded-lg border ${
+                  reached ? "border-gold/30 bg-gold/5" : "border-white/5 bg-black/10 opacity-60"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[10px] text-fog">{b.desc}</div>
+                  <div className="text-[8px] text-dim">нужно {b.threshold} уникальных видов · открыто {Math.min(discovered, b.threshold)}</div>
+                </div>
+                {reached
+                  ? <Icon n="check" className="w-4 h-4 text-gold shrink-0" />
+                  : <span className="shrink-0 text-[9px] text-dim tabular-nums">{discovered}/{b.threshold}</span>}
+              </div>
+            );
+          })}
+        </div>
+        {Object.keys(bestiary.collectionBonus || {}).length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mt-3">
+            {Object.entries(bestiary.collectionBonus).map(([stat, value]) => (
+              <span key={stat} className="px-2 py-1 rounded-lg text-[9px] text-gold border border-gold/30 bg-gold/5">
+                +{value}% {STAT_LABEL[stat] || stat}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="panel p-3 text-center">
+        <p className="text-[9px] text-dim">
+          💡 Бестиарий пополняется и в походе, и в экспедиции — фарш старых зон тоже идёт в зачёт
+        </p>
+      </div>
     </div>
   );
 }
+
+const STAT_LABEL: Record<string, string> = {
+  dmgPct: "урона",
+  hpPct: "HP",
+  crit: "крита",
+  goldPct: "золота",
+  xpPct: "опыта",
+};

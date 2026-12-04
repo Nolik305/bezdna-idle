@@ -16,7 +16,7 @@ import {
   type SetDef,
   // === НОВЫЕ ИМПОРТЫ ===
   PRESTIGE_CONFIG, PRESTIGE_BONUSES, PRESTIGE_TALENTS,
-  BESTIARY_BONUSES,
+  BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD,
   BATTLE_PASS_CONFIG, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM,
   BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed,
   PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, petStarCost, INVITE_REWARD_GEMS,
@@ -26,7 +26,7 @@ import {
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
   OFFLINE_MIN_SEC, OFFLINE_CAP_SEC,
 } from "./data";
-import type { Action, BaseSlot, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
+import type { Action, BaseSlot, BestiaryEntry, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
 import { autoIlvl, getBalance, getDropPools, statValue, statRoll } from "./balanceConfig";
 
@@ -1041,6 +1041,7 @@ function runKill(st: GameState) {
   const wasBoss = e.boss;
   if (wasBoss) st.run.bosses += 1;
   gainBattlePass(st, wasBoss ? BP_XP_PER_BOSS : BP_XP_PER_KILL);
+  noteBestiaryKill(st, e.key, e.name);
 
   // --- добыча забега ---
   const giveItem = (it: Item) => {
@@ -1364,6 +1365,28 @@ export function rollBattlePassSeason(st: GameState): void {
   st.battlePass = { season: bp.season + 1, level: 1, xp: 0, premium: false, seasonEnd: next, claimedFree: [], claimedPremium: [] };
 }
 
+// Убийство заводит или пополняет запись бестиария. Бонусы коллекции
+// пересчитываются только на новом виде: счётчик убийств растёт каждый тик,
+// и прогонять пороги на каждом трупе было бы расточительно.
+function noteBestiaryKill(st: GameState, key: string, name: string): void {
+  const prev = st.bestiary.entries[key];
+  const entry: BestiaryEntry = prev
+    ? { ...prev, kills: prev.kills + 1 }
+    : { key, name, kills: 1, firstSeen: Date.now(), discovered: true, claimed: false };
+  const entries = { ...st.bestiary.entries, [key]: entry };
+  if (prev?.discovered) { st.bestiary = { ...st.bestiary, entries }; return; }
+  const unique = Object.values(entries).filter(e => e.discovered).length;
+  const collectionBonus: Partial<Record<StatKey, number>> = {};
+  for (const b of BESTIARY_BONUSES) {
+    if (unique < b.threshold) continue;
+    for (const [stat, value] of Object.entries(b.bonus)) {
+      const k = stat as StatKey;
+      collectionBonus[k] = (collectionBonus[k] || 0) + value;
+    }
+  }
+  st.bestiary = { entries, collectionBonus };
+}
+
 function killEnemy(st: GameState, stats: Stats) {
   const e = st.battle.enemy;
   if (!e) return;
@@ -1374,6 +1397,7 @@ function killEnemy(st: GameState, stats: Stats) {
   st.weekly.kills += 1;
   gainSeasonal(st, "kills", 1);
   gainBattlePass(st, e.boss ? BP_XP_PER_BOSS : BP_XP_PER_KILL);
+  noteBestiaryKill(st, e.key, e.name);
   if (e.boss) { st.totals.bosses += 1; st.daily.bosses += 1; st.weekly.bosses += 1; gainSeasonal(st, "bosses", 1); }
 
   const gold = Math.round(e.gold * (1 + stats.goldPct / 100));
@@ -1548,7 +1572,7 @@ export function newGame(): GameState {
     shopBuys: {}, lastSeen: Date.now(), uidSeq: 1, fxSeq: 1, toastSeq: 1,
     // === НОВЫЕ СИСТЕМЫ ===
     prestige: { count: 0, essence: 0, bonuses: {}, talents: {} },
-    bestiary: { entries: {}, collectionBonus: {}, bonuses: [], maxKills: {}, milestones: [] },
+    bestiary: { entries: {}, collectionBonus: {} },
     guildBoss: null,
     battlePass: { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] },
     pet: { unlocked: false, equipped: null, petId: null, owned: [], pets: {}, canLevelUp: false, level: 1, xp: 0, levelUpCost: 20 },
@@ -2362,17 +2386,17 @@ export function reducer(s: GameState, a: Action): GameState {
     
     case "BESTIARY_CLAIM": {
       const entry = s.bestiary.entries[a.mobKey];
-      if (!entry || entry.claimed) return s;
+      // «Изучено» — это BESTIARY_STUDY_KILLS убийств конкретного вида, а не
+      // факт, что монстр вообще попался на глаза.
+      if (!entry || entry.claimed || entry.kills < BESTIARY_STUDY_KILLS) return s;
       return {
         ...s,
         bestiary: {
           ...s.bestiary,
-          entries: {
-            ...s.bestiary.entries,
-            [a.mobKey]: { ...entry, claimed: true },
-          },
+          entries: { ...s.bestiary.entries, [a.mobKey]: { ...entry, claimed: true } },
         },
-        hero: { ...s.hero, gold: s.hero.gold + 500 },
+        hero: { ...s.hero, gold: s.hero.gold + BESTIARY_STUDY_GOLD },
+        totals: { ...s.totals, goldEarned: s.totals.goldEarned + BESTIARY_STUDY_GOLD },
       };
     }
     
@@ -3287,15 +3311,31 @@ export function migrateState(input: GameState): GameState {
   // === МИГРАЦИЯ НОВЫХ СИСТЕМ ===
   if (!s.prestige) s.prestige = { count: 0, essence: 0, bonuses: {}, talents: {} };
   else { if (!s.prestige.essence) s.prestige.essence = 0; if (!s.prestige.bonuses) s.prestige.bonuses = {}; if (!s.prestige.talents) s.prestige.talents = {}; }
-  s.bestiary = {
-    ...ref.bestiary,
-    ...(s.bestiary || {}),
-    entries: { ...ref.bestiary.entries, ...(s.bestiary?.entries || {}) },
-    collectionBonus: { ...ref.bestiary.collectionBonus, ...(s.bestiary?.collectionBonus || {}) },
-    bonuses: [...(s.bestiary?.bonuses || [])],
-    maxKills: { ...ref.bestiary.maxKills, ...(s.bestiary?.maxKills || {}) },
-    milestones: [...(s.bestiary?.milestones || [])],
-  };
+  // Бестиарий: записи теперь рождаются от реальных убийств. Старые ключи
+  // (bonuses/maxKills/milestones) редьюсер никогда не заполнял, а экран выдавал
+  // их за награды — убираем и пересчитываем бонусы по фактическим видам.
+  const bEntries: GameState["bestiary"]["entries"] = {};
+  for (const [key, raw] of Object.entries(s.bestiary?.entries || {})) {
+    const src = raw as BestiaryEntry | undefined;
+    bEntries[key] = {
+      key,
+      name: src?.name || MOBS[key]?.n || key,
+      kills: Math.max(0, Math.round(Number(src?.kills) || 0)),
+      firstSeen: Number(src?.firstSeen) || Date.now(),
+      discovered: true,
+      claimed: Boolean(src?.claimed),
+    };
+  }
+  const uniqueSeen = Object.values(bEntries).filter(e => e.discovered).length;
+  const bBonus: Partial<Record<StatKey, number>> = {};
+  for (const b of BESTIARY_BONUSES) {
+    if (uniqueSeen < b.threshold) continue;
+    for (const [stat, value] of Object.entries(b.bonus)) {
+      const k = stat as StatKey;
+      bBonus[k] = (bBonus[k] || 0) + value;
+    }
+  }
+  s.bestiary = { entries: bEntries, collectionBonus: bBonus };
   if (!s.guildBoss) s.guildBoss = null;
   if (!s.battlePass) s.battlePass = { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] };
   else {

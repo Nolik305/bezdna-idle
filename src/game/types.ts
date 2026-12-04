@@ -289,16 +289,15 @@ export interface BestiaryEntry {
   kills: number;
   firstSeen: number;
   discovered: boolean;
-  canClaim: boolean;
-  claimed: boolean; // награда за первое обнаружение
+  claimed: boolean; // разовая награда за «изучено» выдана
 }
 
 export interface BestiaryS {
   entries: Record<string, BestiaryEntry>;
-  collectionBonus: Partial<Record<StatKey, number>>; // бонусы коллекции
-  bonuses: { description: string; value: number }[]; // бонусы от собранных
-  maxKills: Record<string, number>; // максимальные убийства по мобам
-  milestones: number[]; // достигнутые вехи
+  // Свёрнутые бонусы коллекции (BESTIARY_BONUSES по числу открытых видов) —
+  // их читает getStats. Поля bonuses/maxKills/milestones редьюсер никогда не
+  // заполнял, а экран выдавал за них выдуманные награды.
+  collectionBonus: Partial<Record<StatKey, number>>;
 }
 
 export interface GuildBossS {

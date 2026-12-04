@@ -992,6 +992,10 @@ export const PRESTIGE_TALENTS = [
 ];
 
 /* ================= БЕСТИАРИЙ ================= */
+// Запись рождается от реального убийства: first kill открывает страницу,
+// BESTIARY_STUDY_KILLS убийств — «изучено» и даёт разовую награду.
+export const BESTIARY_STUDY_KILLS = 25;
+export const BESTIARY_STUDY_GOLD = 750;
 export const BESTIARY_BONUSES = [
   { threshold: 5, bonus: { dmgPct: 1 }, desc: "+1% урона за 5 уникальных монстров" },
   { threshold: 10, bonus: { hpPct: 2 }, desc: "+2% HP за 10 уникальных монстров" },

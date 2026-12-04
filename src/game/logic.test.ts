@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX } from "./data";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD } from "./data";
 import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
 
 describe("progression balance and class passives", () => {
@@ -183,15 +183,27 @@ describe("resources & crafting", () => {
     expect(migrated.afkRewards).toBeUndefined();
   });
 
-  it("fills partially saved bestiary state", () => {
+  it("бестиарий мигрирует в новую форму без мёртвых ключей", () => {
     const save = newGame() as any;
-    save.bestiary = {};
+    save.bestiary = {
+      entries: { slime: { key: "slime", name: "Слизень-бухгалтер", kills: "12", firstSeen: 5, discovered: true, canClaim: true, claimed: false } },
+      collectionBonus: { dmgPct: 99 },
+      bonuses: [{ description: "выдуманная", value: 50 }],
+      maxKills: { slime: 12 },
+      milestones: [10],
+    };
 
     const migrated = migrateState(save);
 
-    expect(migrated.bestiary.entries).toEqual({});
-    expect(migrated.bestiary.maxKills).toEqual({});
-    expect(migrated.bestiary.milestones).toEqual([]);
+    expect(migrated.bestiary.entries.slime).toEqual({
+      key: "slime", name: "Слизень-бухгалтер", kills: 12, firstSeen: 5, discovered: true, claimed: false,
+    });
+    // Один открытый вид — ниже первого порога, значит бонусы считаются заново,
+    // а не переносятся из прорисованного сейва.
+    expect(migrated.bestiary.collectionBonus).toEqual({});
+    expect((migrated.bestiary as any).bonuses).toBeUndefined();
+    expect((migrated.bestiary as any).maxKills).toBeUndefined();
+    expect((migrated.bestiary as any).milestones).toBeUndefined();
   });
 
   it("crafts a potion when resources are enough", () => {
@@ -998,6 +1010,63 @@ describe("загрузка сейва: миграция применяется, 
     withStorage("{не джейсон", () => expect(loadGame().v).toBe(1));
     withStorage("[]", () => expect(loadGame().battle).toBeTruthy());
     withStorage("{\"v\":1}", () => expect(loadGame().hero.level).toBe(1));
+  });
+});
+
+describe("бестиарий: записи рождаются из реальных убийств", () => {
+  // Ферма с подменой спауна: редьюсер сам решает, кого убить, а нам нужен
+  // конкретный вид, чтобы проверить открытие, «изучено» и бонусы коллекции.
+  const farmKeys = (keys: string[], perKey: number) => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s.hero.level = 30;
+    s.modal = null;
+    for (const key of keys) {
+      const target = s.totals.kills + perKey;
+      for (let i = 0; i < 300 && s.totals.kills < target; i++) {
+        if (s.battle.enemy) s.battle.enemy = { ...s.battle.enemy, key, hp: 1, maxHp: 1 };
+        s = reducer(s, { type: "TICK", dt: 1 } as any);
+      }
+    }
+    return s;
+  };
+
+  it("убийство открывает вид и считает трупы", () => {
+    const s = farmKeys(["slime"], 3);
+    const entry = s.bestiary.entries.slime;
+    // За тик герой успевает свалить больше одного врага, поэтому «ровно 3»
+    // тут не проверить — важно, что счётчик идёт и вид открыт.
+    expect(entry).toMatchObject({ discovered: true, claimed: false });
+    expect(entry.kills).toBeGreaterThanOrEqual(3);
+    expect(s.bestiary.collectionBonus).toEqual({});
+  });
+
+  it("пять уникальных видов дают бонус урона", () => {
+    const s = farmKeys(["slime", "wolf", "bat", "rat", "skel"], 1);
+    expect(Object.keys(s.bestiary.entries)).toHaveLength(5);
+    expect(s.bestiary.collectionBonus.dmgPct).toBe(BESTIARY_BONUSES[0].bonus.dmgPct);
+  });
+
+  it("награда «изучено» требует BESTIARY_STUDY_KILLS и выдаётся один раз", () => {
+    const withKills = (kills: number) => {
+      const st = newGame();
+      st.bestiary = {
+        entries: { wolf: { key: "wolf", name: "Лютый волк", kills, firstSeen: Date.now(), discovered: true, claimed: false } },
+        collectionBonus: {},
+      };
+      return st;
+    };
+
+    let s = withKills(BESTIARY_STUDY_KILLS - 1);
+    expect(reducer(s, { type: "BESTIARY_CLAIM", mobKey: "wolf" })).toBe(s);
+
+    s = withKills(BESTIARY_STUDY_KILLS);
+    const goldBefore = s.hero.gold;
+    const claimed = reducer(s, { type: "BESTIARY_CLAIM", mobKey: "wolf" });
+    expect(claimed.hero.gold - goldBefore).toBe(BESTIARY_STUDY_GOLD);
+    expect(claimed.totals.goldEarned - s.totals.goldEarned).toBe(BESTIARY_STUDY_GOLD);
+    expect(claimed.bestiary.entries.wolf.claimed).toBe(true);
+    expect(reducer(claimed, { type: "BESTIARY_CLAIM", mobKey: "wolf" })).toBe(claimed);
   });
 });
 

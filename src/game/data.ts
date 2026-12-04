@@ -966,7 +966,9 @@ export function activeSeasonalEvent(now = Date.now()): SeasonalEventDef | null {
 
 /* ================= ПРЕСТИЖ ================= */
 export const PRESTIGE_CONFIG = {
-  minZone: 15, // минимальная зона для первого престижа
+  // Индекс последней зоны: престиж открывается, когда открыты все зоны.
+  // Производное от ZONES.length — добавление новой зоны не закрывает гейт навсегда.
+  minZone: ZONES.length - 1,
   essencePerZone: 2, // эссенции за зону при сбросе
   baseBonusPct: 3, // базовый бонус к урону/HP за престиж
   talentPointsPerPrestige: 3, // очков талантов за престиж

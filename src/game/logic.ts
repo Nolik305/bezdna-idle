@@ -254,6 +254,9 @@ cooldownPct += 1.2 * P("spell_focus");
   // Таланты престижа: «Удача избранного» и «Охотник на боссов» реально работают.
   const prestigeTalents = s.prestige?.talents || {};
   if (prestigeTalents.luck_prestige) luck += prestigeTalents.luck_prestige * 1;
+  // Базовая вечная награда за сброс: +baseBonusPct% к урону и HP за каждый престиж.
+  const prestigeBasePct = (s.prestige?.count || 0) * PRESTIGE_CONFIG.baseBonusPct;
+  if (prestigeBasePct > 0) { dmgPct += prestigeBasePct; hpPct += prestigeBasePct; }
   // Бонус по боссам применяется в точках урона по боссу (killEnemy/boss, runKill, дуэли не трогаем).
 
   // Бонусы бестиария
@@ -1525,6 +1528,22 @@ function startRunFrom(s: GameState, kind: "exp" | "portal", depth: number): Game
   return st;
 }
 
+/**
+ * Престиж: единый расчёт доступности и награды для редьюсера и экрана.
+ * Считается по самой дальней открытой зоне, а не по зоне, в которой игрок
+ * сейчас стоит, иначе сброс был бы недоступен тому, кто ушёл фармить назад.
+ */
+export function prestigeInfo(s: GameState) {
+  const topZone = Math.max(0, Math.min((s.zones || 1) - 1, ZONES.length - 1));
+  const ready = topZone >= PRESTIGE_CONFIG.minZone;
+  const essenceTalent = s.prestige?.talents?.essence_boost || 0;
+  const prestigeBase = (s.prestige?.count || 0) * PRESTIGE_CONFIG.baseBonusPct / 100;
+  const essenceGain = ready
+    ? Math.floor(topZone * PRESTIGE_CONFIG.essencePerZone * (1 + essenceTalent * 0.02) * (1 + prestigeBase))
+    : 0;
+  return { topZone, ready, essenceGain };
+}
+
 /* =============== reducer =============== */
 export function reducer(s: GameState, a: Action): GameState {
   switch (a.type) {
@@ -2216,25 +2235,23 @@ export function reducer(s: GameState, a: Action): GameState {
     
     // === НОВЫЕ ДЕЙСТВИЯ ===
     case "PRESTIGE_DO": {
-      if (s.battle.zone < PRESTIGE_CONFIG.minZone) return s;
-      // Талант «Собиратель сущности» и базовый бонус престижа ускоряют фарм эссенции.
-      const essenceTalent = s.prestige?.talents?.essence_boost || 0;
-      const prestigeBase = s.prestige.count * PRESTIGE_CONFIG.baseBonusPct / 100;
-      const essenceGain = Math.floor(s.battle.zone * PRESTIGE_CONFIG.essencePerZone * (1 + essenceTalent * 0.02) * (1 + prestigeBase));
-      const talentPoints = s.prestige.count * PRESTIGE_CONFIG.talentPointsPerPrestige;
+      const info = prestigeInfo(s);
+      if (!info.ready) return s;
       return {
         ...s,
         prestige: {
           count: s.prestige.count + 1,
-          essence: s.prestige.essence + essenceGain,
+          essence: s.prestige.essence + info.essenceGain,
           bonuses: s.prestige.bonuses,
           talents: s.prestige.talents,
         },
         // Сброс прогресса
         battle: { ...newGame().battle },
         hero: { ...newGame().hero, level: 1, xp: 0 },
-        zones: PRESTIGE_CONFIG.minZone - 1,
-        bossDone: new Array(PRESTIGE_CONFIG.minZone).fill(false),
+        // Одна зона до гейта: следующий престиж требует снова убить босса,
+        // а не нажимать кнопку подряд.
+        zones: PRESTIGE_CONFIG.minZone,
+        bossDone: ZONES.map(() => false),
         meta: { ...s.meta, prestigeCount: s.prestige.count + 1 },
       };
     }
@@ -2243,6 +2260,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const bonusDef = PRESTIGE_BONUSES.find(b => b.id === a.stat);
       if (!bonusDef) return s;
       const currentRank = s.prestige.bonuses[a.stat] || 0;
+      if (currentRank >= bonusDef.maxLevel) return s;
       const cost = Math.floor(bonusDef.costBase * Math.pow(bonusDef.costMult, currentRank));
       if (s.prestige.essence < cost) return s;
       return {

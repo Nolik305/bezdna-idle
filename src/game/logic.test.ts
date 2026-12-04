@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES } from "./data";
-import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES } from "./data";
+import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo } from "./logic";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -730,5 +730,53 @@ describe("runTick: один тик не должен докидывать ски
     const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
     expect(next.run.dotT).toBe(0);
     expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
+  });
+});
+
+describe("престиж: гейт достижим, ветки покупаются", () => {
+  const endgame = () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.zones = ZONES.length; // все зоны открыты — это и есть гейт престижа
+    return s;
+  };
+
+  it("открывается на последней зоне, а не на несуществующей 15-й", () => {
+    expect(PRESTIGE_CONFIG.minZone).toBeLessThan(ZONES.length);
+    expect(prestigeInfo(newGame()).ready).toBe(false);
+    expect(prestigeInfo(endgame()).ready).toBe(true);
+  });
+
+  it("сброс даёт эссенцию и требует снова добить босса перед следующим", () => {
+    const next = reducer(endgame(), { type: "PRESTIGE_DO" });
+    expect(next.prestige.count).toBe(1);
+    expect(next.prestige.essence).toBe(prestigeInfo(endgame()).essenceGain);
+    expect(next.prestige.essence).toBeGreaterThan(0);
+    expect(next.bossDone).toHaveLength(ZONES.length);
+    expect(next.zones).toBe(PRESTIGE_CONFIG.minZone);
+    expect(prestigeInfo(next).ready).toBe(false);
+  });
+
+  it("базовый бонус за сброс действительно попадает в статы", () => {
+    const s = newGame();
+    const once = { ...s, prestige: { ...s.prestige, count: 1 } };
+    expect(getStats(once).dmgPct - getStats(s).dmgPct).toBe(PRESTIGE_CONFIG.baseBonusPct);
+    expect(getStats(once).maxHp).toBeGreaterThan(getStats(s).maxHp);
+  });
+
+  it("дерево бонусов keyed по id и упирается в maxLevel", () => {
+    let s = reducer(endgame(), { type: "PRESTIGE_DO" });
+    s.prestige = { ...s.prestige, essence: 1e6 };
+    expect(reducer(s, { type: "PRESTIGE_BUY_BONUS", stat: "0" }).prestige.bonuses["0"]).toBeUndefined();
+    const max = PRESTIGE_BONUSES.find(b => b.id === "dmgPct")!.maxLevel;
+    for (let i = 0; i < max + 5; i++) s = reducer(s, { type: "PRESTIGE_BUY_BONUS", stat: "dmgPct" });
+    expect(s.prestige.bonuses.dmgPct).toBe(max);
+  });
+
+  it("таланты тратят очки талантов, а не эссенцию", () => {
+    let s = reducer(endgame(), { type: "PRESTIGE_DO" }); // 1 престиж = 3 очка
+    s.prestige = { ...s.prestige, essence: 0 };
+    for (let i = 0; i < 4; i++) s = reducer(s, { type: "PRESTIGE_BUY_TALENT", talentId: "essence_boost" });
+    expect(s.prestige.talents.essence_boost).toBe(2); // 1 + 2 очка, на третий ранг не хватает
   });
 });

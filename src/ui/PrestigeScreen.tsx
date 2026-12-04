@@ -1,7 +1,7 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
-import { fmt } from "../game/logic";
-import { PRESTIGE_BONUSES, PRESTIGE_CONFIG, PRESTIGE_TALENTS } from "../game/data";
+import { fmt, prestigeInfo } from "../game/logic";
+import { PRESTIGE_BONUSES, PRESTIGE_CONFIG, PRESTIGE_TALENTS, ZONES } from "../game/data";
 
 export function PrestigeScreen() {
   const { s, d } = useGame();
@@ -17,15 +17,12 @@ export function PrestigeScreen() {
       </div>
     );
   }
-  const totalBonus = Object.entries(prestige.bonuses).reduce((sum, [_, v]) => sum + v, 0);
-  // Формула совпадает с серверной (PRESTIGE_DO): эссенция за зону,
-  // с талантом «Собиратель сущности» и базовым бонусом престижа.
-  const essenceTalent = prestige.talents?.essence_boost || 0;
-  const prestigeBase = prestige.count * PRESTIGE_CONFIG.baseBonusPct / 100;
-  const essenceGain = s.battle.zone >= PRESTIGE_CONFIG.minZone
-        ? Math.floor(s.battle.zone * PRESTIGE_CONFIG.essencePerZone * (1 + essenceTalent * 0.02) * (1 + prestigeBase))
-    : 0;
-  const canPrestige = essenceGain > 0;
+  // Гейт и награда считаются в prestigeInfo (там же, где в редьюсере), чтобы
+  // экран и PRESTIGE_DO не разъезжались.
+  const info = prestigeInfo(s);
+  const pointsTotal = prestige.count * PRESTIGE_CONFIG.talentPointsPerPrestige;
+  const pointsSpent = Object.values(prestige.talents || {}).reduce((sum, v) => sum + v, 0);
+  const pointsLeft = Math.max(0, pointsTotal - pointsSpent);
 
   return (
     <div className="space-y-4">
@@ -49,21 +46,28 @@ export function PrestigeScreen() {
             <div className="text-2xl font-bold text-purple-300">{fmt(prestige.essence)}</div>
           </div>
         </div>
-        {canPrestige && (
+        {info.ready ? (
           <button
             onClick={() => d({ type: "PRESTIGE_DO" })}
             className="px-4 py-2 rounded-xl font-display text-sm text-ink bg-purple-500 border border-purple-400/50 shadow-[0_0_16px_#a855f744] hover:shadow-[0_0_24px_#a855f766] transition-all"
           >
-            Сброс (+{essenceGain})
+            Сброс (+{info.essenceGain})
           </button>
+        ) : (
+          <div className="text-[10px] text-dim leading-tight">
+            Нужно открыть все зоны:<br />
+            {Math.min(s.zones, ZONES.length)}/{ZONES.length}
+          </div>
         )}
       </div>
 
       {/* Total Bonus */}
       <div className="panel p-3">
-        <div className="text-[10px] text-dim uppercase tracking-wider mb-2">Общий бонус</div>
-        <div className="text-lg font-bold text-gold">+{totalBonus}% ко всем характеристикам</div>
-        <div className="text-[9px] text-dim mt-1">Престижей пройдено: {prestige.count}</div>
+        <div className="text-[10px] text-dim uppercase tracking-wider mb-2">Что даёт престиж</div>
+        <div className="text-lg font-bold text-gold">+{prestige.count * PRESTIGE_CONFIG.baseBonusPct}% к урону и HP</div>
+        <div className="text-[9px] text-dim mt-1">
+          Престижей пройдено: {prestige.count} · Очков талантов свободно: {pointsLeft} из {pointsTotal}
+        </div>
       </div>
 
       {/* Bonuses Tree */}
@@ -73,15 +77,17 @@ export function PrestigeScreen() {
           Дерево бонусов
         </h3>
         <div className="grid grid-cols-2 gap-2">
-          {Object.entries(PRESTIGE_BONUSES).map(([key, config]) => {
-            const current = prestige.bonuses[key] || 0;
-            const cost = Math.floor(config.baseCost * Math.pow(1.5, current));
+          {PRESTIGE_BONUSES.map((config) => {
+            // Ключ — id бонуса: PRESTIGE_BUY_BONUS ищет его через find по b.id.
+            const current = prestige.bonuses[config.id] || 0;
+            // Та же формула, что в редьюсере: costBase * costMult^ранг.
+            const cost = Math.floor(config.costBase * Math.pow(config.costMult, current));
             const canBuy = prestige.essence >= cost && current < config.maxLevel;
             return (
               <button
-                key={key}
+                key={config.id}
                 disabled={!canBuy}
-                onClick={() => d({ type: "PRESTIGE_BUY_BONUS", stat: key })}
+                onClick={() => d({ type: "PRESTIGE_BUY_BONUS", stat: config.id })}
                 className={`p-3 rounded-xl border text-left transition-all ${
                   canBuy
                     ? "border-purple-400/50 bg-purple-500/10 hover:bg-purple-500/20"
@@ -111,15 +117,20 @@ export function PrestigeScreen() {
         </h3>
         <div className="space-y-2">
           {PRESTIGE_TALENTS.map((talent) => {
-            const owned = talent.id in prestige.talents;
-            const canBuy = prestige.essence >= talent.cost && !owned && prestige.count >= talent.minPrestiges;
+            // Таланты покупаются за очки талантов (по 3 за престиж), а не за
+            // эссенцию, и прокачиваются до talent.max — как в PRESTIGE_BUY_TALENT.
+            const rank = prestige.talents?.[talent.id] || 0;
+            const cost = talent.costBase * (rank + 1);
+            const maxed = rank >= talent.max;
+            const locked = prestige.count < talent.minPrestiges;
+            const canBuy = !maxed && !locked && pointsLeft >= cost;
             return (
               <button
                 key={talent.id}
-                disabled={!canBuy && !owned}
+                disabled={!canBuy}
                 onClick={() => d({ type: "PRESTIGE_BUY_TALENT", talentId: talent.id })}
                 className={`w-full p-3 rounded-xl border text-left transition-all ${
-                  owned
+                  rank > 0
                     ? "border-gold/50 bg-gold/10"
                     : canBuy
                     ? "border-purple-400/50 bg-purple-500/10 hover:bg-purple-500/20"
@@ -128,18 +139,22 @@ export function PrestigeScreen() {
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${owned ? "bg-gold" : "bg-purple-400"}`} />
+                    <span className={`w-2 h-2 rounded-full ${rank > 0 ? "bg-gold" : "bg-purple-400"}`} />
                     <span className="text-[11px] font-semibold text-fog">{talent.name}</span>
                   </div>
-                  {!owned && (
-                    <div className="flex items-center gap-1 text-[10px] text-purple-300">
-                      <Icon n="spark" className="w-3 h-3" />
-                      {fmt(talent.cost)}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1 text-[10px] text-purple-300">
+                    {maxed ? (
+                      <span className="text-[9px] text-gold">МАКС {rank}/{talent.max}</span>
+                    ) : (
+                      <>
+                        <Icon n="crown" className="w-3 h-3" />
+                        {cost} · {rank}/{talent.max}
+                      </>
+                    )}
+                  </div>
                 </div>
                 <div className="text-[9px] text-dim mt-1 ml-4">{talent.description}</div>
-                {talent.minPrestiges > 0 && !owned && (
+                {locked && (
                   <div className="text-[8px] text-dim mt-1 ml-4">
                     Требуется престижей: {prestige.count}/{talent.minPrestiges}
                   </div>

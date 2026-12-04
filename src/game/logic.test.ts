@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY } from "./data";
 import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
+import type { GameState } from "./types";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -114,6 +115,25 @@ describe("resources & crafting", () => {
       expect(reducer(deepDead, { type: "TICK", dt: 4 } as any).battle.wave).toBe(120 - DEATH_WAVE_ROLLBACK);
     });
 
+    it("подсказывает неиспользованный рычаг после пяти смертей на одной стене", () => {
+      const state = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+      const pin = (s: GameState): GameState => ({
+        ...s,
+        hero: { ...s.hero, hp: 1 },
+        battle: { ...s.battle, enemy: { ...(s.battle.enemy ?? state.battle.enemy)!, hp: 1e9, maxHp: 1e9, dmg: 1000 } },
+      });
+      let s = pin({ ...state, battle: { ...state.battle, wave: 18 } });
+      for (let i = 0; i < 5; i++) {
+        s = reducer(s, { type: "TICK", dt: 2 } as any); // гибель
+        s = reducer(s, { type: "TICK", dt: 4 } as any); // автовоскрешение
+        s = pin(s);
+      }
+      expect(s.wall.deaths).toBe(5);
+      expect(s.toasts.some(t => t.text.includes("не поддаётся"))).toBe(true);
+      // Смена зоны — это осознанный шаг, счётчик боли обнуляется.
+      expect(reducer({ ...s, zones: 3 }, { type: "SET_ZONE", zone: 1 }).wall.deaths).toBe(0);
+    });
+
     it("softens expedition rewards after the daily cap instead of banning the run", () => {
       const base = newGame().shards;
       const opened = reducer(newGame(), { type: "START_RUN", kind: "exp", depth: 1 });
@@ -134,9 +154,13 @@ describe("resources & crafting", () => {
     const broken = newGame() as any;
     broken.daily.expRuns = null;
     delete broken.daily.tickets;
+    delete broken.wall; // сейвы до правки «стены» поля не имеют
     const migrated = migrateState(broken);
     expect(migrated.daily.expRuns).toBe(0);
     expect(migrated.daily.tickets).toBe(PARTY_TICKETS_DAILY);
+    expect(migrated.wall).toEqual({ deaths: 0, bestSeen: 0 });
+    // и после миграции тик не падает на пустом счётчике
+    expect(reducer(migrated, { type: "TICK", dt: 1 } as any).wall.deaths).toBeGreaterThanOrEqual(0);
   });
   it("starts with empty resources", () => {
     const state = newGame();
@@ -830,6 +854,27 @@ describe("престиж: гейт достижим, ветки покупают
     s.prestige = { ...s.prestige, essence: 0 };
     for (let i = 0; i < 4; i++) s = reducer(s, { type: "PRESTIGE_BUY_TALENT", talentId: "essence_boost" });
     expect(s.prestige.talents.essence_boost).toBe(2); // 1 + 2 очка, на третий ранг не хватает
+  });
+
+  it("сброс забирает пассивки, возвращает половину очков и не трогает Алтарь", () => {
+    const base = endgame();
+    let s: GameState = { ...base, hero: { ...base.hero, level: 12, skillPoints: 4 }, meta: { ...base.meta, temper: 3 } };
+    for (let i = 0; i < 2; i++) s = reducer(s, { type: "LEVEL_PASSIVE", id: "arcane_power" });
+    expect(s.passives.arcane_power).toBe(2);
+    expect(getStats(s).dmgPct).toBeGreaterThan(getStats(endgame()).dmgPct);
+    s = reducer(s, { type: "ATLAS_UP", id: "d1" });
+    expect(s.atlas.d1).toBe(1);
+    const next = reducer(s, { type: "PRESTIGE_DO" });
+    expect(next.passives).toEqual({});
+    // Очки атласа даёт уровень героя, а он падает в единицу — ранги обязан
+    // забирать и сброс, иначе они повиснут бесплатным наследием.
+    expect(next.atlas).toEqual({});
+    // 2 вложенных очка → половина (1) возвращается сверх стартового запаса
+    expect(next.hero.skillPoints).toBe(newGame().hero.skillPoints + 1);
+    // Ранги Алтаря — вечная прогрессия, и счётчик престижа больше не должен
+    // притворяться ключом в той же записи.
+    expect(next.meta.temper).toBe(3);
+    expect(next.meta.prestigeCount).toBeUndefined();
   });
 });
 

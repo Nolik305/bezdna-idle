@@ -1610,6 +1610,7 @@ export function newGame(): GameState {
     shards: 0,
     meta: {},
     bestWave: 0,
+    wall: { deaths: 0, bestSeen: 0 },
     blood: 0,
     godstone: null,
     duel: newDuel(),
@@ -1703,7 +1704,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "SET_ZONE": {
       if (a.zone >= s.zones || a.zone === s.battle.zone) return s;
-      const st = { ...s, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], statuses: [], log: [...s.battle.log] } };
+      const st = { ...s, wall: { deaths: 0, bestSeen: 0 }, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], statuses: [], log: [...s.battle.log] } };
       st.battle.zone = a.zone;
       st.battle.wave = 1;
       st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
@@ -2374,6 +2375,13 @@ export function reducer(s: GameState, a: Action): GameState {
     case "PRESTIGE_DO": {
       const info = prestigeInfo(s);
       if (!info.ready) return s;
+      // Пассивки живут вне hero и раньше переживали сброс: герой входил во второй
+      // цикл с полной силой первого, а prestige переставал быть выбором.
+      // Возвращаем половину вложенных очков — сброс должен чувствоваться потерей,
+      // но не обнулять часы качания. Скиллы не трогаем: они куплены за золото и
+      // упираются в unlockLevel, то есть на 1-м уровне просто недоступны.
+      const spentPassives = Object.values(s.passives).reduce((sum, r) => sum + r, 0);
+      const refund = Math.floor(spentPassives / 2);
       return {
         ...s,
         prestige: {
@@ -2384,12 +2392,15 @@ export function reducer(s: GameState, a: Action): GameState {
         },
         // Сброс прогресса
         battle: { ...newGame().battle },
-        hero: { ...newGame().hero, level: 1, xp: 0 },
+        hero: { ...newGame().hero, level: 1, xp: 0, skillPoints: newGame().hero.skillPoints + refund },
+        passives: {},
+        // Очки атласа даёт уровень героя, а он обнуляется — вложенные ранги
+        // иначе остались бы висеть бесплатным наследием первого цикла.
+        atlas: {},
         // Одна зона до гейта: следующий престиж требует снова убить босса,
         // а не нажимать кнопку подряд.
         zones: PRESTIGE_CONFIG.minZone,
         bossDone: ZONES.map(() => false),
-        meta: { ...s.meta, prestigeCount: s.prestige.count + 1 },
       };
     }
     
@@ -3046,6 +3057,33 @@ function tick(s: GameState, dt: number): GameState {
   return d2;
 }
 
+// «Стена» в idle-режиме раньше была тихой: замер 24ч давал ~130 воскрешений в
+// час на одной волне без единой подсказки игроку. Считаем смерти подряд на той
+// же волне и на пятый раз называем рычаг, который ещё не трогали.
+export const WALL_HINT_DEATHS = 5;
+export const WALL_PROGRESS_TOL = 3;
+
+function wallAdvice(st: GameState): string {
+  if (st.hero.skillPoints > 0) return `есть ${st.hero.skillPoints} свободных очков навыков — вложи их в пассивках`;
+  const atlasLeft = atlasPointsForHeroLevel(st.hero.level) - atlasPointsSpent(st.atlas || {});
+  if (atlasLeft > 0) return `не вложено ${atlasLeft} очков атласа — загляни в раздел «Атлас»`;
+  const rankOf = (id: string) => st.meta[id] || 0;
+  if (META.some(m => rankOf(m.id) < m.max && m.cost(rankOf(m.id)) <= st.shards)) {
+    return `${st.shards} осколков бездны лежат без дела — Алтарь ждёт`;
+  }
+  return "нужен шмот сильнее: Экспедиция даёт осколки для Алтаря, Портал — кровь";
+}
+
+function noteWall(st: GameState, wave: number) {
+  // Прогресс — это смерть заметно дальше, чем в прошлый раз. Допуск в 3 волны
+  // нужен из-за откатов: после гибели герой отступает на полосу назад и умирает
+  // уже на 15-й вместо 18-й, хотя зона двигается.
+  if (wave > st.wall.bestSeen + WALL_PROGRESS_TOL) st.wall = { deaths: 1, bestSeen: wave };
+  else st.wall = { deaths: st.wall.deaths + 1, bestSeen: Math.max(st.wall.bestSeen, wave) };
+  if (st.wall.deaths < WALL_HINT_DEATHS || st.wall.deaths % WALL_HINT_DEATHS !== 0) return;
+  toast(st, `Волна ${wave} не поддаётся: ${wallAdvice(st)}`, "warn");
+}
+
 function farmTick(s: GameState, dt: number): GameState {
   if (!s.battle.enemy && !s.battle.fx.length && !s.buffs.length) {
     // даже без боя нужны сбросы дня/недели
@@ -3101,6 +3139,7 @@ function farmTick(s: GameState, dt: number): GameState {
       B.wave = Math.max(1, B.wave - back);
       B.enemy = spawnEnemy(B.zone, B.wave, false);
       st.hero.hp = getStats(st).maxHp;
+      noteWall(st, oldWave);
       if (B.wave < oldWave) {
         pushLog(st, `Автовоскрешение! Откат на ${oldWave - B.wave} волн — фарм продолжается`);
       } else {
@@ -3336,6 +3375,10 @@ export function migrateState(input: GameState): GameState {
   s.shards = Math.max(0, int(s.shards, 0));
   s.blood = Math.max(0, int(s.blood, 0));
   s.bestWave = Math.max(0, int(s.bestWave, 0));
+  // Сейвы до этой правки поля не имеют — без defaults подсказка у стены читает
+  // deaths из undefined и падает на первом же воскрешении.
+  if (!s.wall || typeof s.wall !== "object") s.wall = { deaths: 0, bestSeen: 0 };
+  s.wall = { deaths: Math.max(0, int(s.wall.deaths, 0)), bestSeen: Math.max(0, int(s.wall.bestSeen, 0)) };
   s.portalDepth = Math.max(1, int(s.portalDepth, 1));
   s.expeditionDepth = Math.min(EXPEDITION_MAX_TIER, Math.max(1, int(s.expeditionDepth, 1)));
   s.pathXp = Math.max(0, int(s.pathXp, 0));

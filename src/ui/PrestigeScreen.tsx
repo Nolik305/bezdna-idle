@@ -47,12 +47,17 @@ export function PrestigeScreen() {
           </div>
         </div>
         {info.ready ? (
-          <button
-            onClick={() => d({ type: "PRESTIGE_DO" })}
-            className="px-4 py-2 rounded-xl font-display text-sm text-ink bg-purple-500 border border-purple-400/50 shadow-[0_0_16px_#a855f744] hover:shadow-[0_0_24px_#a855f766] transition-all"
-          >
-            Сброс (+{info.essenceGain})
-          </button>
+          <div className="flex flex-col items-end gap-1">
+            <button
+              onClick={() => d({ type: "PRESTIGE_DO" })}
+              className="px-4 py-2 rounded-xl font-display text-sm text-ink bg-purple-500 border border-purple-400/50 shadow-[0_0_16px_#a855f744] hover:shadow-[0_0_24px_#a855f766] transition-all"
+            >
+              Сброс (+{info.essenceGain})
+            </button>
+            <div className="text-[9px] text-dim leading-tight text-right">
+              Сбросит бой, зоны, пассивки и атлас;<br />половину очков вернём
+            </div>
+          </div>
         ) : (
           <div className="text-[10px] text-dim leading-tight">
             Нужно открыть все зоны:<br />

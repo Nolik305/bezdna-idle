@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY } from "./data";
-import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES } from "./data";
+import { newGame, reducer, getStats, migrateState, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr } from "./logic";
 
 describe("progression balance and class passives", () => {
   it("keeps late skill upgrades affordable", () => {
@@ -679,5 +679,56 @@ describe("item power comparison", () => {
     expect(equipDelta(s, weakerRing)).toBeLessThan(0);
     const topRing = baseItem({ dmgPct: 40 }, "ring") as any;
     expect(equipDelta(s, topRing)).toBeGreaterThan(0);
+  });
+});
+
+// Регресс на авто-каст внутри одного тика: runKill меняет волну, спавнит нового
+// врага, открывает модалку дара или завершает забег — все это прямо во время
+// цикла по SKILLS.
+describe("runTick: один тик не должен докидывать скилы в уже изменённый бой", () => {
+  const mageRun = (wave: number) => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10; // у мага открыты fireball (1), frost (3), meteor (6)
+    s.activity = { ...s.activity, lastClaimDate: todayStr() }; // тик не открывает модалку активности
+    s.modal = null;
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run.enemy = { ...spawnRunEnemy(wave, "exp", 1), hp: 1 };
+    return s;
+  };
+
+  it("не падает, когда скил добивает последнюю волну", () => {
+    const s = mageRun(RUN_WAVES);
+    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.active).toBe(false);
+    expect(next.totals.casts).toBe(s.totals.casts + 1);
+  });
+
+  it("не сливает остаток скилов в следующую волну", () => {
+    const next = reducer(mageRun(1), { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.wave).toBe(2);
+    expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
+    expect(next.totals.casts).toBe(1);
+  });
+
+  it("ставит каст на паузу, пока открыт выбор дара с босса", () => {
+    const next = reducer(mageRun(5), { type: "TICK", dt: 0.1 } as any);
+    expect(next.modal?.t).toBe("runpick");
+    expect(next.run.wave).toBe(6);
+    expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
+    expect(next.totals.casts).toBe(1);
+  });
+
+  it("снимает яд вместе с целью", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10;
+    s.activity = { ...s.activity, lastClaimDate: todayStr() };
+    s.modal = null;
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 5, dotDps: 1e6, cds: {} };
+    s.run.enemy = { ...spawnRunEnemy(1, "exp", 1), hp: 10 };
+    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.dotT).toBe(0);
+    expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
   });
 });

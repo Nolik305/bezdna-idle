@@ -1003,6 +1003,8 @@ function runKill(st: GameState) {
   st.totals.goldEarned += gold;
   st.run.goldEarned += gold;
   st.run.enemy = null;
+  // Яд привязан к убитой цели: без сброса он дотикает следующую волну.
+  st.run.dotT = 0;
   if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * rs.lifesteal / 100);
 
   const wasBoss = e.boss;
@@ -2789,7 +2791,9 @@ function runTick(s: GameState, dt: number): GameState {
   if (R.dotT > 0 && R.enemy) {
     R.dotT -= dt;
     R.enemy = { ...R.enemy, hp: R.enemy.hp - R.dotDps * dt };
-    if (R.enemy.hp <= 0) runKill(st);
+    // Смерть от яда — та же граница волны, что и убийство скилом: остаток тика
+    // не должен добивать уже следующую волну.
+    if (R.enemy.hp <= 0) { runKill(st); return st; }
   }
 
   R.heroT += rs.as * dt;
@@ -2812,7 +2816,12 @@ function runTick(s: GameState, dt: number): GameState {
       R.enemy = { ...R.enemy, hp: R.enemy.hp - dmg };
       if (def.slow) R.enemyT = Math.max(0, R.enemyT - 1);
       if (def.dotPct) { R.dotDps = rs.dmg * def.dotPct(lvl); R.dotT = 5; }
-      if (R.enemy.hp <= 0) runKill(st);
+      // Смерть цели — граница волны: runKill обнуляет heroT/enemyT, спавнит
+      // следующего врага или открывает модалку дара. На последней волне он
+      // оставляет R.enemy === null, и следующий каст этого же тика читал
+      // .hp у null (падение игрового цикла). Остаток скилов дожмёт в тике
+      // следующем — не позже 100 мс.
+      if (R.enemy.hp <= 0) { runKill(st); break; }
     }
   }
   return st;

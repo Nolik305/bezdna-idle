@@ -2278,7 +2278,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (rank >= node.max) return s;
       const spent = atlasPointsSpent(s.atlas || {});
       const avail = atlasPointsForHeroLevel(s.hero.level);
-      if (spent >= avail) { toast(s, "Нет очков атласа — качай путь (пати)", "warn"); return s; }
+      if (spent >= avail) { toast(s, "Нет очков атласа — они дают уровни героя", "warn"); return s; }
       const st = { ...s, atlas: { ...(s.atlas || {}), [a.id]: rank + 1 } };
       return st;
     }

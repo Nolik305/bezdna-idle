@@ -5,7 +5,8 @@ import {
   RELICS, META, RUN_WAVES, RUN_BOSS_EVERY, shardReward,
   ABYSS_SET, ABYSS_SET_BONUS, GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
-  ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed,
+  ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
+  JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP,
   DUNGEONS, PARTY_TICKETS_DAILY, PARTY_TIME, MATE_NAMES,
   EXP_DAILY_FULL, EXP_DAILY_SOFT,
   LOGIN_REWARDS,
@@ -398,6 +399,29 @@ export function getStats(s: GameState): Stats {
     }
   }
 
+  // Летопись: единственные моды, которые не зависят от удачи с лутом и
+  // переживают сброс. Все проценты здесь — «увеличено», то есть ложатся в
+  // аддитивный пул поверх базы оружия и класса.
+  for (const jid of s.journal?.claimed || []) {
+    const jdef = JOURNAL.find(x => x.id === jid);
+    if (!jdef?.mods) continue;
+    for (const [k, v] of Object.entries(jdef.mods)) {
+      const val = v ?? 0;
+      switch (k) {
+        case "dmgPct": dmgPct += val; break;
+        case "hpPct": hpPct += val; break;
+        case "crit": critInc += val; break;
+        case "critDmg": critDmgInc += val; break;
+        case "as": asPct += val; break;
+        case "goldPct": goldPct += val; break;
+        case "xpPct": xpPct += val; break;
+        case "luck": luck += val; break;
+        case "armor": armor += val; break;
+        case "regen": regen += val; break;
+      }
+    }
+  }
+
   let dmgBuff = 1, luckBuff = 0;
   for (const b of s.buffs) { if (b.dmgMult) dmgBuff *= b.dmgMult; if (b.luckAdd) luckBuff += b.luckAdd; }
   // бусты из магазина: свитки золота/опыта (+100% на 5 мин)
@@ -508,11 +532,16 @@ export const pathXpInto = (xp: number): { lvl: number; cur: number; need: number
   return { lvl, cur: xp, need };
 };
 
-/** Очки атласа: 1 за каждый уровень пути. */
-export const atlasPoints = (xp: number): number => pathLevel(xp);
-
-/** Очки Атласа выдаются за уровни героя, а не за пати-награды. */
+/** Очки Атласа за уровни героя: выдаются до PATH_LEVEL_CAP, а не до бесконечности. */
 export const atlasPointsForHeroLevel = (level: number): number => Math.min(PATH_LEVEL_CAP, Math.max(0, Math.floor(level) - 1));
+
+/**
+ * Очки Атласа: уровень героя (до 40) плюс уровни Пути — их даёт опыт сверх
+ * потолка 60-го уровня и награды пати-подземелий. После сброса уровень
+ * обнуляется, а Путь остаётся, так что ветки не приходится покупать заново.
+ */
+export const atlasPoints = (s: GameState): number =>
+  atlasPointsForHeroLevel(s.hero.level) + Math.min(PATH_LEVEL_CAP, pathXpInto(s.pathXp || 0).lvl);
 
 /** Сколько рангов уже вложено в узлы. */
 export const atlasPointsSpent = (atlas: Record<string, number>): number =>
@@ -1254,6 +1283,7 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
       toast(st, `Открыта зона: «${ZONES[newZones - 1].name}»`, "gem");
     }
   }
+  if (win) st.totals.runWins = (st.totals.runWins || 0) + 1;
   st.bestWave = Math.max(st.bestWave, reached);
   st.run = { ...st.run, active: false, enemy: null };
   st.modal = { t: "runover", wave: reached, shards, win };
@@ -1285,10 +1315,17 @@ function gainXp(st: GameState, xp: number, silent = false) {
   // Потолок проходов вместо голого while: сейв с неподъёмным опытом (или NaN в
   // множителе) иначе загоняет цикл в бесконечность и вешает вкладку навсегда.
   for (let guard = 0; guard < 1000 && st.hero.xp >= xpNeed(st.hero.level); guard++) {
+    if (st.hero.level >= MAX_HERO_LEVEL) break;
     st.hero.xp -= xpNeed(st.hero.level);
     st.hero.level += 1;
     st.hero.skillPoints += 1;
     leveled = true;
+  }
+  if (st.hero.level >= MAX_HERO_LEVEL && st.hero.xp > 0) {
+    // Уровень больше не растёт — и это не «опыт в никуда»: излишек идёт в Путь,
+    // то есть в вечные очки Атласа. Пока герой не дошёл до потолка, копить нельзя.
+    st.pathXp += st.hero.xp;
+    st.hero.xp = 0;
   }
   if (leveled) {
     st.hero.hp = getStats(st).maxHp;
@@ -1473,7 +1510,11 @@ function killEnemy(st: GameState, stats: Stats) {
   st.weekly.gold += gold;
   gainSeasonal(st, "gold", gold);
   pushFx(st, `+${fmt(gold)}`, "gold", 40 + Math.random() * 20, 55);
-  gainXp(st, Math.round(e.xp * (1 + stats.xpPct / 100)));
+  // После ZONE_FULL_CLEARS полных проходов зона становится фермой лута, а не
+  // источником опыта: иначе «стойка» на последней волне качает героя вечно
+  // (замер: 83-й уровень в первые сутки и бесконечный счётчик волны).
+  const replay = (st.zoneClears?.[st.battle.zone] || 0) >= ZONE_FULL_CLEARS ? ZONE_REPLAY_XP : 1;
+  gainXp(st, Math.round(e.xp * (1 + stats.xpPct / 100) * replay));
 
   const b = getBalance();
   if (Math.random() < b.potionChance) { st.hero.potions += 1; pushLog(st, "С врага шлёпнулось зелье"); }
@@ -1525,6 +1566,7 @@ function killEnemy(st: GameState, stats: Stats) {
   pushLog(st, KILL_PHRASES[Math.floor(Math.random() * KILL_PHRASES.length)].replace("{e}", e.name));
 
   if (e.boss) {
+    st.zoneClears = { ...st.zoneClears, [st.battle.zone]: (st.zoneClears?.[st.battle.zone] || 0) + 1 };
     st.battle.bossLocked = false; // босс повержен — блокировка снята
     if (!st.bossDone[st.battle.zone]) {
       // Разовый трофей за первого зонного босса. Без него Алтарь и Портал
@@ -1606,6 +1648,25 @@ export function getMetric(s: GameState, key: string): number {
     case "legendaries": return t.legendaries;
     case "potionsUsed": return t.potions;
     case "deaths": return t.deaths;
+    case "items": return t.items ?? 0;
+    case "partyWins": return t.partyWins ?? 0;
+    case "setPieces": return t.setPieces ?? 0;
+    case "runWins": return t.runWins ?? 0;
+    case "clears": return Object.values(s.zoneClears || {}).reduce((a: number, n) => a + (n || 0), 0);
+    case "tier": return Math.max(0, (s.expeditionDepth || 1) - 1);
+    case "portal": return Math.max(0, (s.portalDepth || 1) - 1);
+    case "altar": return META.reduce((n, m) => n + (s.meta?.[m.id] || 0), 0);
+    case "atlas": return atlasPointsSpent(s.atlas || {});
+    case "prestige": return s.prestige?.count ?? 0;
+    case "essence": return Math.floor(s.prestige?.essence ?? 0);
+    case "godstone": return s.godstone ?? -1;
+    case "duelWins": return s.duel?.wins ?? 0;
+    case "blood": return Math.floor(s.blood ?? 0);
+    case "shards": return Math.floor(s.shards ?? 0);
+    case "slotLevels": return Object.values(s.slotLevel || {}).reduce((a: number, n) => a + (n || 0), 0);
+    case "runes": return Object.values(s.runes?.gear || {}).reduce(
+      (n: number, g) => n + ((g?.runes || []).filter(r => !!r.runeId).length), 0);
+    case "bestiary": return Object.values(s.bestiary?.entries || {}).filter(x => x?.discovered).length;
     case "boss1": return s.bossDone[0] ? 1 : 0;
     case "boss2": return s.bossDone[1] ? 1 : 0;
     case "dkills": return s.daily.kills;
@@ -1630,7 +1691,9 @@ export function newGame(): GameState {
     inv: [], skills: {}, passives: {},
     battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, dotDps: 0, dotT: 0, skillT: 4, cds: {}, fx: [], statuses: [], log: [], paused: false, respawnT: 0, bossLocked: false, combo: 0 },
     zones: 1, bossDone: ZONES.map(() => false),
-    totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, events: 0, questsDone: 0, partyWins: 0, setPieces: 0 },
+    totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, events: 0, questsDone: 0, partyWins: 0, setPieces: 0, runWins: 0 },
+    journal: { claimed: [] },
+    zoneClears: {},
     achClaimed: [], questsClaimed: [], resources: {}, buffs: [], toasts: [],
     modal: { t: "class" },
     daily: { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 },
@@ -1699,10 +1762,20 @@ export function prestigeInfo(s: GameState) {
   const ready = topZone >= PRESTIGE_CONFIG.minZone;
   const essenceTalent = s.prestige?.talents?.essence_boost || 0;
   const prestigeBase = (s.prestige?.count || 0) * PRESTIGE_CONFIG.baseBonusPct / 100;
+  // Эссенция платится за все три лестницы (зоны, Экспедиция, Портал) и за
+  // зачистки: иначе «дойти до последней зоны» остаётся единственной осмысленной
+  // стратегией, а забеги выходят необязательной опцией.
+  const tier = Math.max(0, (s.expeditionDepth || 1) - 1);
+  const portal = Math.max(0, (s.portalDepth || 1) - 1);
+  const clears = Object.values(s.zoneClears || {}).reduce((sum: number, n) => sum + (n || 0), 0);
+  const raw = topZone * PRESTIGE_CONFIG.essencePerZone
+    + tier * PRESTIGE_CONFIG.essencePerTier
+    + portal * PRESTIGE_CONFIG.essencePerPortal
+    + Math.floor(clears / 2) * PRESTIGE_CONFIG.essencePerClear;
   const essenceGain = ready
-    ? Math.floor(topZone * PRESTIGE_CONFIG.essencePerZone * (1 + essenceTalent * 0.02) * (1 + prestigeBase))
+    ? Math.floor(raw * (1 + essenceTalent * 0.02) * (1 + prestigeBase))
     : 0;
-  return { topZone, ready, essenceGain };
+  return { topZone, ready, essenceGain, tier, portal, clears };
 }
 
 /* =============== reducer =============== */
@@ -2023,6 +2096,23 @@ export function reducer(s: GameState, a: Action): GameState {
       if (getMetric(s, def.metric) < def.target) return s;
       const st = { ...s, hero: { ...s.hero, gems: s.hero.gems + (def.reward.gems || 0) }, achClaimed: [...s.achClaimed, a.id] };
       toast(st, `Достижение: «${def.title}» +${def.reward.gems || 0} крист.`, "gem");
+      return st;
+    }
+
+    case "JOURNAL_CLAIM": {
+      const def = JOURNAL.find(q => q.id === a.id);
+      if (!def || (s.journal?.claimed || []).includes(def.id)) return s;
+      if (getMetric(s, def.metric) < def.target) return s;
+      const b = def.bonus || {};
+      const st = {
+        ...s,
+        hero: { ...s.hero, gems: s.hero.gems + (b.gems || 0), potions: s.hero.potions + (b.potions || 0) },
+        shards: s.shards + (b.shards || 0),
+        blood: s.blood + (b.blood || 0),
+        journal: { ...s.journal, claimed: [...(s.journal?.claimed || []), def.id] },
+      };
+      const what = Object.entries(def.mods || {}).map(([k]) => STAT_LABEL[k as StatKey]).join(", ");
+      toast(st, `Летопись: «${def.title}» — ${what}`, "gem");
       return st;
     }
 
@@ -2436,14 +2526,19 @@ export function reducer(s: GameState, a: Action): GameState {
           xp: 0,
           skillPoints: newGame().hero.skillPoints + refund,
         },
+        // Сброс откатывает карту мира и обе лестницы забегов. Без этого престиж
+        // был кнопкой: зоны оставались открытыми, «готово» горело сразу, а
+        // эссенция капала каждую минуту (замер: 525 сбросов за 26 дней).
+        // Теперь цикл = снова пройти зоны и поднять этапы — несколько дней игры.
+        zones: Math.max(1, Math.min(PRESTIGE_CONFIG.zonesAfterReset, s.zones)),
+        bossDone: newGame().bossDone,
+        zoneClears: {},
+        expeditionDepth: 1,
+        portalDepth: 1,
         passives: {},
         // Очки атласа даёт уровень героя, а он обнуляется — вложенные ранги
         // иначе остались бы висеть бесплатным наследием первого цикла.
         atlas: {},
-        // Одна зона до гейта: следующий престиж требует снова убить босса,
-        // а не нажимать кнопку подряд.
-        zones: PRESTIGE_CONFIG.minZone,
-        bossDone: ZONES.map(() => false),
       };
     }
     
@@ -3489,6 +3584,9 @@ export function migrateState(input: GameState): GameState {
   s.bestiary = { entries: bEntries, collectionBonus: bBonus };
   if (!s.guildBoss) s.guildBoss = null;
   if (!s.battlePass) s.battlePass = { season: 1, level: 1, xp: 0, premium: false, seasonEnd: 0, claimedFree: [], claimedPremium: [] };
+  if (!s.journal || !Array.isArray(s.journal.claimed)) s.journal = { claimed: [] };
+  if (!s.zoneClears || typeof s.zoneClears !== "object") s.zoneClears = {};
+  if (!Number.isFinite(s.totals.runWins)) s.totals.runWins = 0;
   else {
     s.battlePass = {
       season: s.battlePass.season || 1,

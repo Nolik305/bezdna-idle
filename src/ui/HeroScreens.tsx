@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
 import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, slotUpCost, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenChance, SHARPEN_STONES } from "../game/data";
-import { fmt, xpNeed, atlasPointsForHeroLevel, atlasPointsSpent, SLOTS, equipDelta } from "../game/logic";
+import { fmt, xpNeed, atlasPoints, atlasPointsSpent, SLOTS, equipDelta } from "../game/logic";
 import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar } from "./bits";
 import { itemSprite } from "../game/sprites";
 import { HeroArt } from "./art";
@@ -223,7 +223,7 @@ function AtlasPathPanel() {
   const { s, d } = useGame();
   const [branch, setBranch] = useState<"dmg" | "life" | "loot">("dmg");
   const progress = { cur: s.hero.xp, need: xpNeed(s.hero.level) };
-  const avail = atlasPointsForHeroLevel(s.hero.level);
+  const avail = atlasPoints(s);
   const spent = atlasPointsSpent(s.atlas || {});
   const selAsc = ASCENDANCIES.find(p => p.id === s.path);
   const classAsc = ASCENDANCIES.filter(p => p.classId === s.hero.classId);

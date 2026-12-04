@@ -1,6 +1,6 @@
 import { useGame } from "../game/useGame";
 import { ASCENDANCIES, ATLAS_BRANCHES, ATLAS_NODES, PATH_LEVEL_CAP } from "../game/data";
-import { atlasPointsForHeroLevel, atlasPointsSpent, pathXpInto } from "../game/logic";
+import { atlasPoints, atlasPointsSpent, pathXpInto } from "../game/logic";
 import { Icon, SectionTitle } from "./bits";
 
 // Атлас и восхождение жили только в редьюсере: действия ATLAS_UP и CHOOSE_PATH
@@ -8,7 +8,7 @@ import { Icon, SectionTitle } from "./bits";
 // поэтому бонусы статов, которые уже считает getStats, игрок не мог получить.
 export function AtlasScreen() {
   const { s, d } = useGame();
-  const points = atlasPointsForHeroLevel(s.hero.level);
+  const points = atlasPoints(s);
   const spent = atlasPointsSpent(s.atlas || {});
   const left = Math.max(0, points - spent);
   const pathLvl = pathXpInto(s.pathXp || 0);

@@ -86,7 +86,7 @@ const DEFAULT_STAT_BASE: Record<StatKey, { base: number; perIlvl: number }> = {
   armor: { base: 1.5, perIlvl: 0.45 },
   // Крит растёт с ilvl только как база оружия (оружейный аффикс), на остальных
   // слотах то же число читается как «% увеличено» — поэтому шаг небольшой:
-  // на пушке 5-гоActa ≈ 10%, в глубине Бездны ≈ 15%.
+  // на пушке первого акта ≈ 10%, в глубине Бездны ≈ 15%.
   crit: { base: 7, perIlvl: 0.06 },
   critDmg: { base: 12, perIlvl: 0.05 },
   as: { base: 3, perIlvl: 0 },

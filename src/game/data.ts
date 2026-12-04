@@ -583,6 +583,98 @@ export const WEEKLIES: QuestDef[] = [
   { id: "w4", title: "Кладовщик", desc: "Собери 150 ресурсов за неделю", metric: "wres", target: 150, reward: { gold: 1500, gems: 15 }, flavor: "Склад ломится. Инвентаризация отменяется на неопределённый срок." },
 ];
 
+/* ================= ЛЕТОПИСЬ =================
+ * Постоянный трек прогресса. В отличие от квестов и ачивок (золото и кристаллы)
+ * каждая запись выдаёт вечный мод в слоях «% увеличено» — то есть то, что
+ * переживает сброс и не зависит от удачи с лутом. Рассчитана на месяц активной
+ * игры: пять книг, между ними всегда есть куда расти, даже когда зоны закрыты,
+ * а уровень упёрся в потолок.
+ */
+export interface JournalDef {
+  id: string; book: number; title: string; desc: string; metric: string; target: number;
+  /** вечные моды: для crit/critDmg это «% увеличено», остальные — как в статах */
+  mods?: Partial<Record<StatKey, number>>;
+  bonus?: { potions?: number; shards?: number; blood?: number; gems?: number };
+  flavor: string;
+}
+
+export const JOURNAL_BOOKS = [
+  { book: 1, name: "Книга I. Дорожная пыль", color: "#7dc95e" },
+  { book: 2, name: "Книга II. Закройщик", color: "#e0a34e" },
+  { book: 3, name: "Книга III. Экспедиции", color: "#4cc3ff" },
+  { book: 4, name: "Книга IV. Кровь демона", color: "#ff6b8d" },
+  { book: 5, name: "Книга V. Трон Пустоты", color: "#9b7bd8" },
+];
+
+export const JOURNAL: JournalDef[] = [
+  // — Книга I: первые два дня, чтобы игрок увидел сам механизм —
+  { id: "j11", book: 1, title: "Первая сотня", desc: "Победи 100 врагов", metric: "kills", target: 100,
+    mods: { dmgPct: 10 }, flavor: "Слизни ещё не знают, что их посчитали." },
+  { id: "j12", book: 1, title: "Головы в ряд", desc: "Победи 3 боссов", metric: "bosses", target: 3,
+    mods: { hpPct: 10 }, flavor: "Три трофея. Гильдия требует четвёртый, но мы-то знаем цену." },
+  { id: "j13", book: 1, title: "Меткость", desc: "100 критических ударов", metric: "crits", target: 100,
+    mods: { crit: 20 }, flavor: "Попадать в слабое место — тоже талант. Mostly." },
+  { id: "j14", book: 1, title: "Инвентарь коллекционера", desc: "Подними 25 предметов", metric: "items", target: 25,
+    mods: { luck: 10 }, flavor: "Половина этого хлама продастся, остальное заведёт себе дом." },
+  { id: "j15", book: 1, title: "Дойти до конца леса", desc: "Зачисти 1 зону до конца", metric: "clears", target: 1,
+    mods: { dmgPct: 8, hpPct: 8 }, flavor: "Лес остался позади. Он об этом ещё пожалеет." },
+
+  // — Книга II: зачистка зон, середина первой недели —
+  { id: "j21", book: 2, title: "Тысяча и один удар", desc: "Победи 1000 врагов", metric: "kills", target: 1000,
+    mods: { dmgPct: 15 }, flavor: "Счётчик побед пора выносить на отдельный экран." },
+  { id: "j22", book: 2, title: "Ремесленник", desc: "Зачисти зоны 3 раза", metric: "clears", target: 3,
+    mods: { as: 12 }, flavor: "Третий проход делается уже без карты." },
+  { id: "j23", book: 2, title: "Жилет и сталь", desc: "Получи 5 уровней заточки слотов", metric: "slotLevels", target: 5,
+    mods: { armor: 20 }, flavor: "Кузнец берёт дорого. Кузнец прав." },
+  { id: "j24", book: 2, title: "Алтарь голоден", desc: "10 рангов Алтаря", metric: "altar", target: 10,
+    mods: { dmgPct: 12, xpPct: 15 }, flavor: "Осколки уходят в камень. Камень молчит." },
+  { id: "j25", book: 2, title: "Двенадцать голов", desc: "Победи 12 боссов", metric: "bosses", target: 12,
+    mods: { critDmg: 25 }, flavor: "Боссы начинают собираться в профсоюз." },
+
+  // — Книга III: экспедиции и руны, вторая неделя —
+  { id: "j31", book: 3, title: "Снаряжение в дорогу", desc: "Пройди 2 этапа Экспедиции", metric: "tier", target: 2,
+    mods: { hpPct: 15 }, flavor: "Чем глубже, тем меньше света и больше наград." },
+  { id: "j32", book: 3, title: "Первый победный поход", desc: "Закончи 5 экспедиций", metric: "runWins", target: 5,
+    mods: { dmgPct: 15, luck: 10 }, flavor: "Вынести все двадцать волн и не потерять зелья — искусство." },
+  { id: "j33", book: 3, title: "Каменная работа", desc: "Вставь 6 рун", metric: "runes", target: 6,
+    mods: { crit: 25 }, flavor: "Гнёзда свёрлены, руны подогнаны, пальцы в мозолях." },
+  { id: "j34", book: 3, title: "Ветка в крови", desc: "30 рангов узлов Атласа", metric: "atlas", target: 30,
+    mods: { crit: 30, critDmg: 20 }, flavor: "Атлас не карта. Это обещание." },
+  { id: "j35", book: 3, title: "Триумвират", desc: "Победи 3 пати-подземелья", metric: "partyWins", target: 3,
+    mods: { goldPct: 20, xpPct: 20 }, flavor: "Втроем и умирать веселее." },
+
+  // — Книга IV: портал и престиж, третья неделя —
+  { id: "j41", book: 4, title: "Капля за каплей", desc: "Накопи 10 крови демона", metric: "blood", target: 10,
+    mods: { dmgPct: 18 }, flavor: "Кровь демона пахнет серой и дорогим лутом." },
+  { id: "j42", book: 4, title: "Портал открыт", desc: "Пройди 2 глубины Портала", metric: "portal", target: 2,
+    mods: { hpPct: 20, armor: 25 }, flavor: "За порталом никто не вежлив." },
+  { id: "j43", book: 4, title: "Первый сброс", desc: "Соверши 1 престиж", metric: "prestige", target: 1,
+    mods: { dmgPct: 10, hpPct: 10, xpPct: 25 }, flavor: "Начать заново — но уже с эссенцией в кармане." },
+  { id: "j44", book: 4, title: "Сет из Бездны", desc: "Добудь 4 предмета сета", metric: "setPieces", target: 4,
+    mods: { critDmg: 30 }, flavor: "Четыре части. Пятая где-то там, в темноте." },
+  { id: "j45", book: 4, title: "Пятеро ушедших", desc: "5 сбросов прогресса", metric: "prestige", target: 5,
+    mods: { dmgPct: 20, as: 15 }, flavor: "Каждый сброс оставляет сверху тоньше слой." },
+
+  // — Книга V: эндгейм, четвёртая неделя и дальше —
+  { id: "j51", book: 5, title: "Последний этап", desc: "Пройди 7 этапов Экспедиции", metric: "tier", target: 7,
+    mods: { dmgPct: 25, crit: 40 }, flavor: "Выше только потолок." },
+  { id: "j52", book: 5, title: "Дно", desc: "Пройди 6 глубин Портала", metric: "portal", target: 6,
+    mods: { hpPct: 25, critDmg: 35 }, flavor: "На этой глубине свет не нужен: там всё равно ничего нет." },
+  { id: "j53", book: 5, title: "Камень Бога", desc: "Пробуди и прокачай Камень Бога до 10", metric: "godstone", target: 10,
+    mods: { dmgPct: 20, luck: 25 }, flavor: "Камень спорит с богами и понемногу выигрывает." },
+  { id: "j54", book: 5, title: "Бестиарий закрыт", desc: "Отметь 15 уникальных монстров", metric: "bestiary", target: 15,
+    mods: { crit: 30, xpPct: 25 }, flavor: "Теперь про них можно писать книги. Мы уже пишем." },
+  { id: "j55", book: 5, title: "Трон", desc: "Зачисти Трон Пустоты", metric: "clears", target: 12,
+    mods: { dmgPct: 30, hpPct: 30, as: 20 }, flavor: "Трон был занят. Теперь свободен. Недолго." },
+];
+
+/** Сколько полных XP-зачисток зоны даёт полный опыт (дальше зона — лут и золото). */
+export const ZONE_FULL_CLEARS = 3;
+export const ZONE_REPLAY_XP = 0.15;
+
+/** Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). */
+export const MAX_HERO_LEVEL = 60;
+
 /* ================= ACHIEVEMENTS ================= */
 export const ACHS: QuestDef[] = [
   { id: "a1", title: "Зачистка", desc: "100 побед", metric: "kills", target: 100, reward: { gems: 5 }, flavor: "" },
@@ -989,7 +1081,13 @@ export const PRESTIGE_CONFIG = {
   // Индекс последней зоны: престиж открывается, когда открыты все зоны.
   // Производное от ZONES.length — добавление новой зоны не закрывает гейт навсегда.
   minZone: ZONES.length - 1,
-  essencePerZone: 2, // эссенции за зону при сбросе
+  // Сброс откатывает прогресс до этой точки: заново дойти до последней зоны
+  // дешевле, чем сидеть без сброса, но цикл занимает несколько дней.
+  zonesAfterReset: 2,
+  essencePerZone: 2, // эссенции за открытую зону
+  essencePerTier: 3, // за пройденный этап Экспедиции
+  essencePerPortal: 5, // за пройденную глубину Портала
+  essencePerClear: 1, // за каждые две полные зачистки зон
   baseBonusPct: 3, // базовый бонус к урону/HP за престиж
   talentPointsPerPrestige: 3, // очков талантов за престиж
 };

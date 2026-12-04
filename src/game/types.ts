@@ -110,6 +110,7 @@ export interface TotalsS {
   questsDone: number;
   partyWins: number; // победы в пати-подземельях
   setPieces: number; // добыто сетовых вещей
+  runWins: number; // успешно законченные походы (Экспедиция/Портал)
 }
 
 export interface DailyS {
@@ -284,6 +285,11 @@ export interface PrestigeS {
   talents: Record<string, number>; // очки в дереве престиж-талантов
 }
 
+/** Летопись — постоянный трек прогресса: записи дают «% увеличено» к статам. */
+export interface JournalS {
+  claimed: string[];
+}
+
 export interface BestiaryEntry {
   key: string;
   name: string;
@@ -456,6 +462,8 @@ export interface GameState {
   toastSeq: number;
   // === НОВЫЕ СИСТЕМЫ ===
   prestige: PrestigeS; // система престижа
+  journal: JournalS; // Летопись: главы заданий, дающие вечные моды
+  zoneClears: Record<number, number>; // сколько полных зачисток зоны сделано (после лимита XP режется)
   bestiary: BestiaryS; // коллекция/бестиарий
   guildBoss: GuildBossS | null; // гильдейский босс
   battlePass: BattlePassS; // боевой пропуск
@@ -508,6 +516,7 @@ export type Action =
   | { type: "CLAIM_DAILY"; id: string }
   | { type: "CLAIM_WEEKLY"; id: string }
   | { type: "CLAIM_ACH"; id: string }
+  | { type: "JOURNAL_CLAIM"; id: string }
   | { type: "CHOOSE_EVENT"; idx: number }
   | { type: "UPGRADE_SLOT"; slot: Slot; stone: number }
   | { type: "BUY_VIP" }

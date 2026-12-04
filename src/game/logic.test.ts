@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY } from "./data";
-import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP } from "./data";
+import { newGame, reducer, getStats, migrateState, loadGame, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric } from "./logic";
 import type { GameState } from "./types";
 
 describe("progression balance and class passives", () => {
@@ -864,8 +864,20 @@ describe("престиж: гейт достижим, ветки покупают
     expect(next.prestige.essence).toBe(prestigeInfo(endgame()).essenceGain);
     expect(next.prestige.essence).toBeGreaterThan(0);
     expect(next.bossDone).toHaveLength(ZONES.length);
-    expect(next.zones).toBe(PRESTIGE_CONFIG.minZone);
+    expect(next.zones).toBe(PRESTIGE_CONFIG.zonesAfterReset);
+    expect(next.expeditionDepth).toBe(1);
+    expect(next.portalDepth).toBe(1);
+    expect(next.zoneClears).toEqual({});
     expect(prestigeInfo(next).ready).toBe(false);
+  });
+
+  it("эссенция платится за этапы Экспедиции и глубины Портала, а не только за зоны", () => {
+    const flat = prestigeInfo(endgame()).essenceGain;
+    const deep = {
+      ...endgame(),
+      expeditionDepth: 5, portalDepth: 4, zoneClears: { 0: 3, 1: 3 },
+    };
+    expect(prestigeInfo(deep).essenceGain).toBeGreaterThan(flat);
   });
 
   it("базовый бонус за сброс действительно попадает в статы", () => {
@@ -1286,5 +1298,127 @@ describe("турнир: сезон считается по реальным ду
     const kept = newGame();
     kept.tournament = { ...kept.tournament, season: 3, points: 12, duels: 5, wins: 4, claimed: [0] };
     expect(migrateState(kept).tournament).toEqual({ season: 3, seasonEndsAt: 0, points: 12, duels: 5, wins: 4, claimed: [0] });
+  });
+});
+
+describe("Летопись: вечная линия прогрессии", () => {
+  // Максимально «прокачанный по всем счётчикам» сейв: если запись ссылается на
+  // несуществующую метрику (опечатка в имени), getMetric вернёт 0 и тест упадёт.
+  const maxedCounters = (): GameState => {
+    const s = newGame();
+    s.totals = {
+      ...s.totals, kills: 9, bosses: 9, crits: 9, items: 9, casts: 9, maxWave: 9,
+      legendaries: 9, potions: 9, deaths: 9, goldEarned: 9, partyWins: 9, setPieces: 9, runWins: 9,
+    };
+    s.hero = { ...s.hero, level: MAX_HERO_LEVEL };
+    s.zoneClears = { 0: 1 };
+    s.slotLevel = { ...s.slotLevel, weapon: 1 };
+    s.meta = { temper: 1 };
+    s.expeditionDepth = 2;
+    s.portalDepth = 2;
+    s.atlas = { d2: 1 };
+    s.prestige = { ...s.prestige, count: 1, essence: 9 };
+    s.blood = 9;
+    s.shards = 9;
+    s.godstone = 9;
+    s.bestiary = { ...s.bestiary, entries: { slime: { key: "slime", name: "Слизень", kills: 1, firstSeen: 0, claimed: false, discovered: true } } };
+    s.runes = { ...s.runes, gear: { 1: { uid: 1, sockets: 1, runes: [{ runeId: RUNES[0].id, rank: 1 }] } } };
+    return s;
+  };
+
+  it("каждая запись измеряется живой метрикой и привязана к существующей книге", () => {
+    const s = maxedCounters();
+    const books = new Set(JOURNAL_BOOKS.map(b => b.book));
+    const ids = new Set<string>();
+    for (const r of JOURNAL) {
+      expect(ids.has(r.id), `двойной id ${r.id}`).toBe(false);
+      ids.add(r.id);
+      expect(books.has(r.book), `${r.id}: нет такой книги`).toBe(true);
+      expect(r.target, `${r.id}: цель <= 0`).toBeGreaterThan(0);
+      expect(getMetric(s, r.metric), `${r.id}: мёртвая метрика ${r.metric}`).toBeGreaterThan(0);
+    }
+    expect(JOURNAL.length).toBe(25);
+  });
+
+  it("запись выдаётся один раз, только по выполненной метрике и навсегда меняет статы", () => {
+    const def = JOURNAL.find(r => r.id === "j13")!;
+    let s = newGame();
+    expect(reducer(s, { type: "JOURNAL_CLAIM", id: def.id })).toBe(s);
+
+    s = { ...s, totals: { ...s.totals, crits: def.target } };
+    const before = getStats(s).crit;
+    const done = reducer(s, { type: "JOURNAL_CLAIM", id: def.id });
+    expect(done.journal.claimed).toEqual([def.id]);
+    expect(getStats(done).crit).toBeGreaterThan(before);
+    expect(reducer(done, { type: "JOURNAL_CLAIM", id: def.id })).toBe(done);
+  });
+
+  it("Летопись переживает престиж — в отличие от атласа и уровней слотов", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.zones = ZONES.length;
+    s = reducer(s, { type: "JOURNAL_CLAIM", id: "j11" });
+    s.totals = { ...s.totals, kills: 100 };
+    s = reducer(s, { type: "JOURNAL_CLAIM", id: "j11" });
+    expect(s.journal.claimed).toEqual(["j11"]);
+
+    const after = reducer(s, { type: "PRESTIGE_DO" });
+    expect(after.journal.claimed).toEqual(["j11"]);
+    expect(after.hero.level).toBe(1);
+    expect(Object.keys(after.atlas)).toHaveLength(0);
+    expect(after.zoneClears).toEqual({});
+    // Счётчики Летописи вечные: иначе купленные моды обесценились бы при сбросе.
+    expect(after.totals.kills).toBe(100);
+    expect(getStats(after).dmgPct).toBeGreaterThan(getStats({ ...after, journal: { claimed: [] } }).dmgPct);
+  });
+
+  it("старый сейв получает пустую Летопись и счётчики зачисток", () => {
+    const old = newGame();
+    delete (old as unknown as Partial<GameState>).journal;
+    delete (old as unknown as Partial<GameState>).zoneClears;
+    const next = migrateState(old);
+    expect(next.journal).toEqual({ claimed: [] });
+    expect(next.zoneClears).toEqual({});
+    expect(next.totals.runWins).toBe(0);
+  });
+});
+
+describe("потолок уровня: опыт не уходит в космос", () => {
+  const rand = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  // Один и тот же seed на оба прогона: бой детерминирован, разница — только в множителе опыта.
+  const pathXpAfter = (clears: number) => {
+    const real = Math.random;
+    Math.random = rand(11);
+    try {
+      let s = newGame();
+      s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+      s.hero = { ...s.hero, level: MAX_HERO_LEVEL };
+      s.zoneClears = Object.fromEntries(ZONES.map((_, i) => [i, clears]));
+      for (let i = 0; i < 4000; i++) s = reducer(s, { type: "TICK", dt: 0.1 } as any);
+      return { xp: s.pathXp, kills: s.totals.kills, lvl: s.hero.level, spare: s.hero.xp };
+    } finally {
+      Math.random = real;
+    }
+  };
+
+  it("после 60-го уровня уровень стоит, а опыт конвертируется в Путь", () => {
+    const fresh = pathXpAfter(0);
+    expect(fresh.lvl).toBe(MAX_HERO_LEVEL);
+    expect(fresh.kills).toBeGreaterThan(0);
+    expect(fresh.xp).toBeGreaterThan(0);
+    expect(fresh.spare).toBe(0);
+  });
+
+  it("полностью зачищенная зона перестаёт качать: опыт режется до ZONE_REPLAY_XP", () => {
+    const fresh = pathXpAfter(0);
+    const farmed = pathXpAfter(ZONE_FULL_CLEARS);
+    expect(farmed.kills).toBe(fresh.kills);
+    // Округление на мелких порциях опыта съедает часть множителя, поэтому граница
+    // шире самих 15%: важно, что зачищенная зона перестаёт быть источником прокачки.
+    expect(farmed.xp).toBeGreaterThan(0);
+    expect(farmed.xp).toBeLessThan(fresh.xp * (ZONE_REPLAY_XP + 0.2));
   });
 });

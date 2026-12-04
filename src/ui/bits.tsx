@@ -69,7 +69,39 @@ const P: Record<string, ReactNode> = {
   chat: (<><path d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M8 10h8M8 14h5" /></>),
   trash: (<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" /></>),
   sliders: (<><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="8" cy="6" r="2" fill="currentColor" stroke="none" /><circle cx="16" cy="12" r="2" fill="currentColor" stroke="none" /><circle cx="11" cy="18" r="2" fill="currentColor" stroke="none" /></>),
+  /* У мобов, ресурсов и части вкладок своих глифов не было: они молча падали
+     в P.spark, и все монстры выглядели одинаково. */
+  abyss: (<><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5.5" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /></>),
+  angel: (<><circle cx="12" cy="9" r="3.5" /><path d="M7 6a5 5 0 0 1 10 0" /><path d="M8 13c-3 .5-5 2.5-5 6 3-.5 5-2 6-4M16 13c3 .5 5 2.5 5 6-3-.5-5-2-6-4" /></>),
+  armor: (<><path d="M12 3 5 6v6c0 5 3 8 7 9 4-1 7-4 7-9V6Z" /><path d="M5 9.5h14M12 9.5V21" /></>),
+  blob: (<><path d="M5 14c0-5 3-9 7-9s7 4 7 9c0 3-3 4-7 4s-7-1-7-4Z" /><circle cx="10" cy="13" r="1.2" fill="currentColor" stroke="none" /><circle cx="14" cy="13" r="1.2" fill="currentColor" stroke="none" /></>),
+  clock: (<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></>),
+  crystal: (<><path d="M12 2 6 8l6 14 6-14Z" /><path d="M6 8h12M12 2v20" /></>),
+  demon: (<><path d="M12 4c4 0 7 3 7 7 0 5-3 9-7 9s-7-4-7-9c0-4 3-7 7-7Z" /><path d="M7 5 5 2M17 5l2-3" /><circle cx="9.5" cy="11" r="1.3" fill="currentColor" stroke="none" /><circle cx="14.5" cy="11" r="1.3" fill="currentColor" stroke="none" /><path d="M9 16q3 2 6 0" /></>),
+  dragon: (<><path d="M3 14c2-6 7-9 12-8l6-2-2 5c1 5-3 10-8 11-4 1-7-2-8-6Z" /><circle cx="14" cy="10" r="1.3" fill="currentColor" stroke="none" /><path d="M8 8 5 4M11 6 9 2" /></>),
+  gold: (<><ellipse cx="12" cy="7" rx="7" ry="3" /><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7" /><path d="M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5" /></>),
+  golem: (<><rect x="6" y="4" width="12" height="7" rx="1.5" /><path d="M8.5 11v9M15.5 11v9" /><rect x="2.5" y="12" width="4" height="6" rx="1.5" /><rect x="17.5" y="12" width="4" height="6" rx="1.5" /><circle cx="10" cy="8" r="1" fill="currentColor" stroke="none" /><circle cx="14" cy="8" r="1" fill="currentColor" stroke="none" /></>),
+  home: (<><path d="M4 11 12 4l8 7" /><path d="M6 10v10h12V10" /><path d="M10 20v-6h4v6" /></>),
+  imp: (<><circle cx="12" cy="13" r="5" /><path d="M8 9 6 4M16 9l2-5" /><circle cx="10.5" cy="12.5" r="1" fill="currentColor" stroke="none" /><circle cx="13.5" cy="12.5" r="1" fill="currentColor" stroke="none" /><path d="M10 15.5q2 1.5 4 0" /><path d="M16.5 16.5c2 1 3 3 2 5" /></>),
+  mana: (<><circle cx="12" cy="13" r="7" /><path d="M12 2v3M8 4l1 2M16 4l-1 2" /><path d="M9 12c1-2 5-2 6 0" /></>),
+  moon: (<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4 7 7 0 0 0 20 14.5Z" />),
+  orc: (<><path d="M12 3c5 0 8 3 8 8 0 6-4 10-8 10s-8-4-8-10c0-5 3-8 8-8Z" /><circle cx="9" cy="11" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="11" r="1.2" fill="currentColor" stroke="none" /><path d="M9 16l-1 3M15 16l1 3M7 5 5 2M17 5l2-3" /></>),
+  paw: (<><ellipse cx="12" cy="16" rx="5" ry="4" /><circle cx="6" cy="10" r="2" /><circle cx="10" cy="6.5" r="2" /><circle cx="14" cy="6.5" r="2" /><circle cx="18" cy="10" r="2" /></>),
+  pickaxe: (<><path d="M4 8c5-4 11-4 16 0" /><path d="M12 6 7 21" /><path d="M4 8l3-1M20 8l-3-1" /></>),
+  question: (<><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1.5 1-1.5 2" /><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" /></>),
+  raven: (<><path d="M3 17c3 1 6 0 8-2 2-2 3-5 3-8l3 1 4-2-2 4c1 5-2 11-8 12-3 .5-6-.5-8-3Z" /><circle cx="15.5" cy="7.5" r="1" fill="currentColor" stroke="none" /></>),
+  skeleton: (<><path d="M12 2a7 7 0 0 0-7 7c0 3 1 4 2 5v3h10v-3c1-1 2-2 2-5a7 7 0 0 0-7-7Z" /><circle cx="9.5" cy="10" r="1.6" fill="currentColor" stroke="none" /><circle cx="14.5" cy="10" r="1.6" fill="currentColor" stroke="none" /><path d="M12 12v2M9 21v-2M15 21v-2" /></>),
+  storm: (<><path d="M7 15a4 4 0 0 1 .5-8A5.5 5.5 0 0 1 18 8a3.5 3.5 0 0 1 .5 7" /><path d="M13 12l-3 5h4l-3 5" /></>),
+  tree: (<><path d="M12 3 7 11h10Z" /><path d="M12 8 6 16h12Z" /><path d="M12 16v5" /></>),
+  void: (<><circle cx="12" cy="12" r="6" /><path d="M12 2a10 10 0 0 0 0 20" strokeDasharray="2 3" /><path d="M12 22a10 10 0 0 0 0-20" strokeDasharray="2 3" /></>),
+  wand: (<><path d="M4 20 15 9" /><path d="M17 3l1.2 3L21 7l-2.8 1L17 11l-1.2-3L13 7l2.8-1Z" /><path d="M7 14l3 3" /></>),
+  weapon: (<><path d="M12 3 15 12v6l-3 3-3-3v-6Z" /><path d="M9 12h6" /></>),
+  wheat: (<><path d="M12 21V9" /><path d="M12 9c0-2 1.5-3.5 3.5-3.5C15.5 7.5 14 9 12 9Z" /><path d="M12 9c0-2-1.5-3.5-3.5-3.5C8.5 7.5 10 9 12 9Z" /><path d="M12 14c0-2 1.5-3.5 3.5-3.5C15.5 12.5 14 14 12 14Z" /><path d="M12 14c0-2-1.5-3.5-3.5-3.5C8.5 12.5 10 14 12 14Z" /></>),
+  wisp: (<><path d="M12 3c4 4 5 7 5 10a5 5 0 0 1-10 0c0-3 1-6 5-10Z" /><circle cx="12" cy="14" r="1.6" fill="currentColor" stroke="none" /><path d="M6 8 4 6M18 8l2-2" /></>),
+  xp: (<><path d="M12 3 4 8l8 5 8-5Z" /><path d="M4 13l8 5 8-5" /></>),
 };
+
+export const ICON_NAMES = new Set(Object.keys(P));
 
 export function Icon({ n, className = "w-5 h-5", filled = false, style }: {
   n: string; className?: string; filled?: boolean; style?: CSSProperties;

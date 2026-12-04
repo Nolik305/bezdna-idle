@@ -1,0 +1,26 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.mp3 binary
+*.ogg binary
+
+*.ts text
+*.tsx text
+*.js text
+*.cjs text
+*.json text
+*.md text
+*.css text
+*.html text
+*.sh text eol=lf
+*.sql text
+*.yml text
+*.yaml text

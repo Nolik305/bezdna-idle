@@ -4,7 +4,7 @@ module.exports = {
     script: "index.ts",
     interpreter: "tsx",
     cwd: "/var/www/game-project/server",
-    env_file: "/var/www/game-project/server/.env",
+    // PM2 не поддерживает env_file: server/index.ts читает server/.env сам.
     autorestart: true,
     max_memory_restart: "300M",
     time: true,

@@ -1,10 +1,17 @@
-# /etc/cron.d/abyss-backup
-# Ежедневный бэкап БД abyss_idle в 03:00
-0 3 * * * root /var/www/game-project/server/backup.sh >> /var/log/abyss-backup.log 2>&1
+# Кладётся в /etc/cron.d/abyss-idle (chmod 644, владелец root).
+# Все задачи идут от имени ubuntu: PM2-демон и server/.env принадлежат ему.
+# Под root pm2 не увидел бы процесс (другой PM2_HOME), и health-check
+# никогда бы не поднял упавший API.
+#
+# Ротацию логов PM2 делает модуль, а не cron:
+#   pm2 install pm2-logrotate && pm2 set pm2-logrotate:max_size 10M
+# (команды `pm2 rotate` в PM2 нет).
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+MAILTO=""
 
-# Еженедельная ротация PM2 логов (воскресенье в 04:00)
-0 4 * * 0 root pm2 rotate >> /var/log/pm2-rotate.log 2>&1
+# 03:00 — дамп БД (хранение 30 дней / 10 файлов внутри backup.sh)
+0 3 * * * ubuntu /var/www/game-project/server/backup.sh >> /var/log/abyss-backup.log 2>&1
 
-# Ежедневная проверка здоровья (каждые 5 минут).
-# Имя процесса должно совпадать с server/ecosystem.config.cjs (abyss-idle-api).
-*/5 * * * * root curl -sf http://127.0.0.1:3001/health > /dev/null || (pm2 restart abyss-idle-api && echo "$(date): Restarted abyss-idle-api" >> /var/log/pm2-health.log)
+# каждые 5 минут — если API не отвечает, поднять его
+*/5 * * * * ubuntu curl -sf -m 10 http://127.0.0.1:3001/health >/dev/null || (pm2 restart abyss-idle-api && echo "$(date): Restarted abyss-idle-api" >> /var/log/pm2-health.log)

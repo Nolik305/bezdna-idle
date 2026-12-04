@@ -92,6 +92,13 @@ fi
 
 echo "=== 5. Зависимости API ==="
 ( cd "$APP_DIR/server" && npm ci --no-audit --no-fund )
+# npm из apt ставит глобальные пакеты в /usr/local/lib/node_modules с правами
+# 700 — обычный пользователь не видит бинарь, и pm2/tsx «не найдены».
+chmod 755 /usr/local/lib/node_modules 2>/dev/null || true
+find /usr/local/lib/node_modules -maxdepth 2 -type d -exec chmod 755 {} + 2>/dev/null || true
+# ecosystem.config.cjs указывает interpreter: "tsx", а tsx лежит в зависимостях
+# сервера — ссылаем его в PATH, иначе PM2 падает с «Interpreter tsx is NOT AVAILABLE».
+ln -sfn "$APP_DIR/server/node_modules/.bin/tsx" /usr/local/bin/tsx
 
 echo "=== 6. server/.env (только на машине, 600) ==="
 ENV_FILE="$APP_DIR/server/.env"
@@ -167,7 +174,34 @@ ufw allow 'Nginx Full' >/dev/null
 ufw --force enable >/dev/null
 echo "   открыты $SSH_PORT (ssh), 80, 443; 3001 и 5432 снаружи недоступны"
 
-echo "=== 10. Проверка ==="
+echo "=== 10. Бэкапы, health-check, ротация логов ==="
+mkdir -p /var/backups/abyss_idle
+chown "$RUN_USER:$RUN_USER" /var/backups/abyss_idle
+chmod 750 /var/backups/abyss_idle
+install -m 644 "$APP_DIR/server/cron-abyss" /etc/cron.d/abyss-idle
+touch /var/log/abyss-backup.log /var/log/pm2-health.log
+chown "$RUN_USER:$RUN_USER" /var/log/abyss-backup.log /var/log/pm2-health.log
+# /var/log группы-записываемый — logrotate без su отказывается крутить наши логи.
+cat > /etc/logrotate.d/abyss-idle <<LOGROTATE
+/var/log/abyss-backup.log /var/log/pm2-health.log {
+    su ${RUN_USER} ${RUN_USER}
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+    create 0640 ${RUN_USER} ${RUN_USER}
+}
+LOGROTATE
+# Команды `pm2 rotate` не существует; логи крутит модуль под тем же пользователем,
+# под которым висит демон.
+su - "$RUN_USER" -c 'pm2 install pm2-logrotate >/dev/null 2>&1
+  pm2 set pm2-logrotate:max_size 10M >/dev/null 2>&1
+  pm2 set pm2-logrotate:retain 7 >/dev/null 2>&1
+  pm2 set pm2-logrotate:compress true >/dev/null 2>&1' \
+  || echo "   pm2-logrotate не поднялся — следи за размером логов вручную"
+
+echo "=== 11. Проверка ==="
 sleep 2
 curl -sf http://127.0.0.1:3001/health && echo
 curl -sf "https://${API_HOST}/api/balance" -o /dev/null -w "balance через nginx+TLS: %{http_code}\n" || \
@@ -178,8 +212,10 @@ cat <<DONE
 
 Готово. Дальше:
   1. В панели VK укажи домен приложения: https://${API_HOST}
-  2. В клиенте обнови VITE_API_URL=https://${API_HOST} (CI подхватит из секрета репозитория)
+  2. В репозитории заведи переменную (не секрет):
+     Settings → Secrets and variables → Actions → Variables → VITE_API_URL = https://${API_HOST}
+     deploy-pages.yml передаёт её в сборку; без неё клиент возьмёт фолбэк из src/platform/vk.tsx
   3. На сервере CORS уже включает https://${API_HOST}
-  4. Бэкапы: crontab -u root -e → 0 3 * * * ${APP_DIR}/server/backup.sh
+  4. Бэкапы: /etc/cron.d/abyss-idle уже поставлен (03:00, /var/backups/abyss_idle)
      (пароль БД backup.sh берёт из server/.env)
 DONE

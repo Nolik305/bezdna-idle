@@ -27,7 +27,7 @@ const pool = new Pool({
 // Логируем и продолжаем — сервер останется живым, новые запросы переподключат пул.
 pool.on("error", (err) => console.error("[pool] connection error:", err.message));
 const allowedOrigins = (process.env.CORS_ORIGIN || "").split(",").filter(Boolean).map(s => s.trim());
-const ALLOWED_ORIGINS = allowedOrigins.length > 0 ? allowedOrigins : ["https://vk.ru", "https://nolik305.github.io", "https://135.106.211.85.nip.io"];
+const ALLOWED_ORIGINS = allowedOrigins.length > 0 ? allowedOrigins : ["https://vk.ru", "https://nolik305.github.io", "https://195.208.93.20.nip.io"];
 const rateBuckets = new Map();
 // За nginx адрес клиента приходит в X-Forwarded-For/X-Real-IP: если считать по
 // remoteAddress, все игроки делят одну корзину (адрес прокси) и вместе упираются

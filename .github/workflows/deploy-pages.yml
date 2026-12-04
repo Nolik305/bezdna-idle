@@ -54,6 +54,10 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          # Репозиторийная переменная Settings → Secrets and variables → Actions → Variables.
+          # Без неё сборка берёт фолбэк из src/platform/vk.tsx.
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

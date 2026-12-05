@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { settleState, isProgressSafe, getOfflineIncome } from "./state-simulator.ts";
-import { newGame, reducer } from "../src/game/logic.ts";
+import { settleState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
+import { newGame, reducer, getStats, farmRates } from "../src/game/logic.ts";
+import { ACTS, ACT_DONE_CLEARS, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
 import type { GameState } from "../src/game/types.ts";
 
 function tick(s: GameState, dt = 0.1): GameState {
@@ -99,5 +100,294 @@ describe("getOfflineIncome", () => {
     const income = getOfflineIncome(state, 0);
     expect(typeof income.gold).toBe("number");
     expect(typeof income.xp).toBe("number");
+  });
+});
+
+describe("maxGains: серверные секунды задают потолок", () => {
+  // Глубокое кольцо — там, где «сейв каждые 15 секунд» приносило больше всего.
+  const farmer = (): GameState => {
+    const s = initState();
+    s.battle.zone = 6;
+    s.battle.wave = 15;
+    return s;
+  };
+
+  it("автопейджер не печатает золото: потолок зависит от секунд, а не от числа запросов", () => {
+    const s = farmer();
+    // Четыре сейва по 15с ≈ один сейв за минуту (с точностью округления вверх).
+    expect(4 * maxGains(s, 15).gold).toBeLessThanOrEqual(maxGains(s, 60).gold + 4);
+    // Час реального отсутствия приносит больше, чем минута — честный игрок не теряет.
+    expect(maxGains(s, 3600).gold).toBeGreaterThan(maxGains(s, 60).gold);
+  });
+
+  it("спам автосейвов ограничен ставкой за время, а не числом запросов", () => {
+    const s = farmer();
+    const per = maxGains(s, 15);
+    const hour = 3600 / 15; // 240 сейвов по 15 секунд = час реального времени
+    const honestHour = farmRates(6, 15).gold * (1 + getStats(s).goldPct / 100) * 3600;
+    // Константа «на запрос» (бывшие +50 гема) дала бы 13 680 гемов в час.
+    expect(per.gems * hour).toBeLessThan(3_000);
+    // Потолок золота = RATE_MARGIN честного часа плюс пропорциональная суточная
+    // выдача; кратных числу сохранений слагаемых в нём нет.
+    expect(per.gold * hour).toBeLessThan(honestHour * 4 + 1_000);
+  });
+
+  it("короткий интервал не покрывает часа честного фарма", () => {
+    const s = farmer();
+    expect(maxGains(s, 15).gold).toBeLessThan(getOfflineIncome(s, 3600).gold);
+  });
+
+  it("восьмичасовая сессия проходит кламп: потолок щедрее честной игры", () => {
+    const s = farmer();
+    const honest = farmRates(6, 15).gold * (1 + getStats(s).goldPct / 100) * 8 * 3600;
+    expect(maxGains(s, 8 * 3600).gold).toBeGreaterThanOrEqual(Math.ceil(honest));
+  });
+
+  it("уровни считаются по кривой опыта, а не на глаз", () => {
+    const s = farmer();
+    // Ранние уровни дешёвые: честный час фермы обязан проходить.
+    expect(maxGains(s, 3600).levels).toBeGreaterThan(0);
+    // Потолок растёт со временем монотонно и упирается в MAX_HERO_LEVEL.
+    expect(maxGains(s, 86400).levels).toBeGreaterThanOrEqual(maxGains(s, 3600).levels);
+    const veteran = { ...s, hero: { ...s.hero, level: MAX_HERO_LEVEL } };
+    expect(maxGains(veteran, 30 * 86400).levels).toBe(0);
+  });
+
+  it("перемотка дальше суток ничего не добавляет", () => {
+    const s = farmer();
+    // День — это потолок и активного окна, и сна, и бюджета наград, поэтому
+    // «я отсутствовал месяц» даёт ровно столько же, сколько честные сутки.
+    expect(maxGains(s, 30 * 86400).gold).toBe(maxGains(s, 86400).gold);
+    expect(maxGains(s, 30 * 86400).gems).toBe(maxGains(s, 86400).gems);
+  });
+
+  it("нулевое и отрицательное окно не дают разгона", () => {
+    const s = farmer();
+    expect(maxGains(s, 0).gold).toBeLessThanOrEqual(maxGains(s, 60).gold);
+    expect(maxGains(s, -9999).gold).toBe(maxGains(s, 0).gold);
+  });
+});
+
+describe("campaignLevelGrant: уровень похода выдаёт сервер, а не сейв", () => {
+  const DAY = 86400;
+  const first = ACTS[0];
+  // Пройденный акт I: боссы сняты, по ACT_DONE_CLEARS зачётных проходов в зоне.
+  const clearedPrev = (clears = ACT_DONE_CLEARS, claimed: number[] = []): GameState => {
+    const s = initState();
+    for (const z of first.zones) s.bossDone[z] = true;
+    s.zoneClears = Object.fromEntries(first.zones.map(z => [z, clears]));
+    s.campaign = { ...s.campaign, claimed, reached: 1 };
+    return s;
+  };
+  const claimedIncoming = (prev: GameState, level: number): GameState => ({
+    ...structuredClone(prev),
+    hero: { ...prev.hero, level },
+    campaign: { ...prev.campaign, claimed: [...prev.campaign.claimed, first.id], reached: 1 },
+  });
+
+  it("сданный впервые и закрытый по серверной копии акт поднимает потолок", () => {
+    const prev = clearedPrev();
+    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), 5 * DAY)).toBe(first.levelFloor);
+  });
+
+  it("несданное в прошлый раз не даёт уровня, если акт не был закрыт на сервере", () => {
+    const prev = initState();
+    const incoming = {
+      ...structuredClone(prev),
+      hero: { ...prev.hero, level: 80 },
+      bossDone: prev.bossDone.map((_, i) => i < 9),
+      zoneClears: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, 20])),
+      campaign: { ...prev.campaign, claimed: ACTS.map(a => a.id), reached: 6 },
+    };
+    expect(campaignLevelGrant(prev, incoming, 400 * DAY)).toBe(0);
+  });
+
+  it("забранная ранее награда не превращается в бесконечный левел-ап", () => {
+    const prev = clearedPrev(ACT_DONE_CLEARS, [first.id]);
+    const incoming = { ...structuredClone(prev), hero: { ...prev.hero, level: 80 } };
+    expect(campaignLevelGrant(prev, incoming, 400 * DAY)).toBe(0);
+  });
+
+  it("зачистки, не влезющие в возраст аккаунта, награды не получают", () => {
+    const prev = clearedPrev(30);
+    // 30 зачётных проходов при аккаунте возрастом в сутки — подделка.
+    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), DAY)).toBe(0);
+    // А за 40 суток те же зачистки честные.
+    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), 40 * DAY)).toBe(first.levelFloor);
+  });
+
+  it("isProgressSafe с потолком похода пропускает скачок, без него — нет", () => {
+    const prev = clearedPrev();
+    const incoming = claimedIncoming(prev, first.levelFloor);
+    expect(isProgressSafe(incoming, prev, first.levelFloor)).toBe(true);
+    expect(isProgressSafe({ ...incoming, hero: { ...incoming.hero, level: 80 } }, prev, first.levelFloor)).toBe(false);
+    expect(isProgressSafe({ ...incoming }, prev)).toBe(true);
+  });
+});
+
+describe("sanitizeRaid: тиры, очки и проходки подтверждает сервер", () => {
+  const DAY = 86400;
+  // Прошлый принятый сейв: поход окончен и сдан, открыт первый тир.
+  const finishedPrev = (): GameState => {
+    const s = initState();
+    for (const act of ACTS) for (const z of act.zones) {
+      s.bossDone[z] = true;
+      s.zoneClears = { ...s.zoneClears, [z]: ACT_DONE_CLEARS };
+    }
+    s.campaign = { ...s.campaign, claimed: ACTS.map(a => a.id), reached: ACTS.length, raidTop: 1, raid: 1 };
+    return s;
+  };
+  const clone = (s: GameState): GameState => structuredClone(s);
+
+  it("без пройденного похода тиров не существует", () => {
+    const prev = initState();
+    const incoming = { ...clone(prev), campaign: { ...prev.campaign, raidTop: 7, raid: 7 } };
+    expect(sanitizeRaid(prev, incoming, 10 * DAY)).toContain("raidTop 7→0");
+    expect(incoming.campaign.raid).toBe(0);
+  });
+
+  it("raidTop не обгоняет возраст аккаунта", () => {
+    const prev = finishedPrev();
+    const greedy = { ...clone(prev), campaign: { ...prev.campaign, raidTop: RAID_MAX_TIER } };
+    sanitizeRaid(prev, greedy, 4 * DAY);
+    expect(greedy.campaign.raidTop).toBe(1 + 4 * RAID_TIERS_PER_DAY);
+    // Аккаунт младше суток не имеет права быть глубже первого тира.
+    const young = { ...clone(prev), campaign: { ...prev.campaign, raidTop: 5, raid: 5 } };
+    sanitizeRaid(prev, young, 12 * 3600);
+    expect(young.campaign.raidTop).toBe(1);
+    expect(young.campaign.raid).toBe(1);
+  });
+
+  it("активный тир не выше открытого", () => {
+    const prev = finishedPrev();
+    const incoming = { ...clone(prev), campaign: { ...prev.campaign, raidTop: 2, raid: 9 } };
+    sanitizeRaid(prev, incoming, 30 * DAY);
+    expect(incoming.campaign.raid).toBe(2);
+  });
+
+  it("проходки ограничены суточным лимитом дропа за жизнь аккаунта", () => {
+    const prev = finishedPrev();
+    const incoming = { ...clone(prev), campaign: { ...prev.campaign, passes: 50 } };
+    sanitizeRaid(prev, incoming, 3 * DAY);
+    expect(incoming.campaign.passes).toBe((1 + 3) * ABYSS_PASS_DAILY_CAP);
+  });
+
+  it("ферма тира считается в потолке приростов", () => {
+    const prev = finishedPrev();
+    const flat = maxGains({ ...clone(prev), campaign: { ...prev.campaign, raid: 1 } }, 3600);
+    const deep = maxGains({ ...clone(prev), campaign: { ...prev.campaign, raid: 5 } }, 3600);
+    expect(flat.gold).toBeGreaterThan(0);
+    expect(deep.gold).toBeGreaterThan(0);
+    // Тир дороже по времени боя, поэтому доход в секунде не уезает в космос.
+    expect(deep.gold).toBeLessThan(flat.gold * 3);
+  });
+
+  it("очки признаются только за подтверждённые выдачи", () => {
+    // Подделка одним PUT: все акты «сданы», тиры «пройдены», 999 очков.
+    const empty = initState();
+    const fake = { ...clone(empty), campaign: { ...empty.campaign, claimed: ACTS.map(a => a.id), raidTop: 6, raidPaid: [1, 2, 3], points: 999 } };
+    sanitizeRaid(empty, fake, 100 * DAY);
+    expect(fake.campaign.raidPaid).toEqual([]);
+    expect(fake.campaign.points).toBe(0);
+    // Честно: пройденный поход + первое подтверждённое прохождение тира.
+    const prev = finishedPrev();
+    const honest = { ...clone(prev), campaign: { ...prev.campaign, raidTop: 2, raidPaid: [1], points: 99 } };
+    expect(sanitizeRaid(prev, honest, 20 * DAY)).toContain("points 99→1");
+    // Тот же сейв вторым запросом уже ничего не добавляет.
+    expect(sanitizeRaid(honest, clone(honest), 20 * DAY)).toEqual([]);
+  });
+});
+
+describe("auditProgress: сервер пересчитывает персонажа", () => {
+  const DAY = 86400;
+  const clone = (s: GameState): GameState => structuredClone(s);
+  // Принятый сейв середина_path: уровень 40, пройдено несколько зон.
+  const prev = (): GameState => {
+    const s = initState();
+    s.hero.level = 40;
+    s.battle.zone = 6;
+    s.zones = 6;
+    s.totals = { ...s.totals, kills: 10_000, items: 500, goldEarned: 500_000 };
+    s.equip.weapon = s.inv[0] ?? s.equip.weapon;
+    return s;
+  };
+  const statsOf = (s: GameState) => getStats(s);
+
+  it("зона выше списка не разгоняет потолок", () => {
+    const base = prev();
+    const honest = maxGains(base, 60, base);
+    const cheat = clone(base);
+    cheat.battle.zone = 9999;
+    expect(auditProgress(cheat, base, 60)).toContain("battle.zone 9999→8");
+    expect(maxGains(cheat, 60, cheat)).toEqual(honest);
+  });
+
+  it("ранг пассивки не выше PASSIVES[].max", () => {
+    const base = prev();
+    const cheat = clone(base);
+    cheat.passives = { ...cheat.passives, power: 1000 };
+    // getStats уже держит потолок сам (зеркало клиента), поэтому урон не меняется;
+    // важно, что в сейве не остаётся 1000 — иначе любой подсчёт вложений врёт.
+    const honestDps = statsOf(base).dps;
+    expect(statsOf(cheat).dps).toBeCloseTo(honestDps * 1.2, 1);
+    expect(auditProgress(cheat, base, 60)).toContain("passive power 1000→10");
+    expect(cheat.passives.power).toBe(10);
+    expect(statsOf(cheat).dps).toBeCloseTo(honestDps * 1.2, 1);
+  });
+
+  it("флэт-стат предмета режется, а не уезжает в 1e12", () => {
+    const base = prev();
+    const cheat = clone(base);
+    cheat.equip.weapon = { name: "Подделка", slot: "weapon", rarity: 5, ilvl: 300, stats: { dmg: 1e12 } } as never;
+    expect(auditProgress(cheat, base, 60)).toContain("equip.weapon раздут");
+    expect(cheat.equip.weapon!.stats.dmg).toBeLessThan(1e6);
+    expect(statsOf(cheat).dps).toBeLessThan(1e5);
+  });
+
+  it("валюты и счётчики растут только в рамках суточного бюджета", () => {
+    const base = prev();
+    const cheat = clone(base);
+    cheat.shards = 1e12;
+    cheat.blood = 1e12;
+    cheat.godstone = 1e12;
+    cheat.pathXp = 1e12;
+    cheat.totals = { ...cheat.totals, kills: 1e12, casts: 1e12 };
+    cheat.hero = { ...cheat.hero, level: 999, skillPoints: 1e9, potions: 1e9 };
+    auditProgress(cheat, base, 60);
+    expect(cheat.shards).toBeLessThanOrEqual(base.shards + 2_000);
+    expect(cheat.godstone).toBeLessThanOrEqual(5);
+    expect(cheat.hero.level).toBe(MAX_HERO_LEVEL);
+    expect(cheat.hero.potions).toBeLessThanOrEqual(40);
+    expect(cheat.totals.kills).toBeLessThanOrEqual(base.totals.kills + 200_000);
+    // и это всё ещё отказ: уровень 80 из 40-го за минуту сервер не принимает
+    expect(isProgressSafe(cheat, base, base.hero.level + maxGains(cheat, 60, cheat).levels)).toBe(false);
+  });
+
+  it("первые сутки после миграции дают дневной бюджет, а не ноль", () => {
+    const fresh = initState();
+    const legacy = clone(fresh);
+    legacy.shards = 1500;
+    legacy.totals = { ...legacy.totals, kills: 90_000 };
+    // Прошлого принятого сейва нет (облако пустое) — окно = возраст аккаунта.
+    expect(auditProgress(legacy, null, 3 * DAY)).toEqual([]);
+    expect(legacy.shards).toBe(1500);
+    // А вот на втором PUT подряд щедрость уже не повторяется.
+    legacy.shards = 9_000;
+    expect(auditProgress(legacy, fresh, 10)).toContain("shards 9000→1");
+  });
+
+  it("Летопись принимает только существующие награды", () => {
+    const base = prev();
+    const cheat = clone(base);
+    cheat.journal = { ...cheat.journal, claimed: Array.from({ length: 60 }, (_, i) => `m${i}`) as never };
+    expect(auditProgress(cheat, base, 60)).toContain("journal 60→0");
+    expect(cheat.journal.claimed).toEqual([]);
+  });
+
+  it("честный сейв не получает никаких поправок", () => {
+    const base = prev();
+    let s = clone(base);
+    for (let i = 0; i < 40; i++) s = tick(s, 15);
+    expect(auditProgress(s, base, 600)).toEqual([]);
   });
 });

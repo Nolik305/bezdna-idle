@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
-import { settleState, validateClientState, isProgressSafe, getOfflineIncome } from "./state-simulator.ts";
+import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
 
 // Load .env into process.env so the server does not depend on pm2/process manager env_file.
 try {
@@ -48,9 +48,101 @@ function clientIp(req): string {
 }
 const lastDuelAt = new Map(); // vk_user_id -> timestamp последнего отчёта дуэли (анти-фарм MMR)
 const DUEL_MIN_INTERVAL_MS = 10_000;
+/*---- Билеты дуэлей ----
+   Без них /api/duel/result принимает голое «я победил» от любого клиента: MMR,
+   место в таблице и суточные награды за ранг рисовались из воздуха, а пару
+   «id соперника + win» можно было крутить хоть против первого попавшегося
+   аккаунта. Билет выдаётся на выдаче противника, живёт 5 минут и гасится после
+   использования. Хранится в памяти: после рестарта клиент просто берёт нового
+   соперника — это дешевле, чем таблица ради защиты, которая нужна раз в сутки. */
+const duelTickets = new Map(); // token -> { userId, opponentId, expiresAt }
+const DUEL_TICKET_TTL_MS = 5 * 60_000;
+const DUEL_DAILY_LIMIT = 40;
+const duelDaily = new Map(); // userId -> { day, count }
+
+function duelSecret(): string | null {
+  return process.env.DUEL_TICKET_SECRET || process.env.VK_APP_SECRET || null;
+}
+
+function signDuelPayload(payload: string, secret: string): string {
+  return crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+function issueDuelTicket(userId: number, opponentId: number): string | null {
+  const secret = duelSecret();
+  if (!secret) return null;
+  const now = Date.now();
+  if (duelTickets.size > 5000) {
+    for (const [token, t] of duelTickets) { if ((t as { expiresAt: number }).expiresAt < now) duelTickets.delete(token); }
+  }
+  const payload = Buffer.from(`${userId}|${opponentId}|${now}|${crypto.randomBytes(8).toString("hex")}`).toString("base64url");
+  const token = `${payload}.${signDuelPayload(payload, secret)}`;
+  duelTickets.set(token, { userId, opponentId, expiresAt: now + DUEL_TICKET_TTL_MS });
+  return token;
+}
+
+/** Возвращает причину отказа либо null, если билет genuine, свежий и ещё не погашен. */
+function consumeDuelTicket(token: unknown, userId: number, opponentId: number): string | null {
+  const secret = duelSecret();
+  if (!secret) return "duel_tickets_disabled";
+  if (typeof token !== "string" || !token.includes(".")) return "missing_duel_ticket";
+  const [payload, sig] = token.split(".");
+  const expected = signDuelPayload(payload, secret);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return "bad_duel_ticket";
+  let body: string;
+  try { body = Buffer.from(payload, "base64url").toString("utf8"); } catch { return "bad_duel_ticket"; }
+  const [owner, foe, issuedAt] = body.split("|");
+  if (Number(owner) !== userId || Number(foe) !== opponentId) return "duel_ticket_mismatch";
+  const entry = duelTickets.get(token);
+  if (!entry) return "duel_ticket_used";
+  duelTickets.delete(token);
+  if ((entry as { expiresAt: number }).expiresAt < Date.now() || !Number.isFinite(Number(issuedAt)) || Date.now() - Number(issuedAt) > DUEL_TICKET_TTL_MS) return "duel_ticket_expired";
+  return null;
+}
+
+function duelDailyReached(userId: number): boolean {
+  const day = new Date().toISOString().slice(0, 10);
+  const rec = duelDaily.get(userId);
+  if (!rec || rec.day !== day) { duelDaily.set(userId, { day, count: 0 }); return false; }
+  return rec.count >= DUEL_DAILY_LIMIT;
+}
+
+function countDuel(userId: number) {  const day = new Date().toISOString().slice(0, 10);
+  const rec = duelDaily.get(userId);
+  if (!rec || rec.day !== day) duelDaily.set(userId, { day, count: 1 });
+  else rec.count += 1;
+  if (duelDaily.size > 5000) {
+    for (const [key, value] of duelDaily) { if (value.day !== day) duelDaily.delete(key); }
+  }
+}
 const REWARDED_AD_REWARDS = {
   offline_bonus: { gold: 2000, xp: 500 },
 };
+/*---- Гильдия: потолок общей цели ----
+   target задаёт владелец и награда больше от него не зависит, но лимит всё равно
+   нужен: вклад в цель идёт из клиентских дельт, а огромная цель = вечная
+   «ещё не достигнуто» и обнулённые награды. Смена цели — раз в сутки. */
+const GUILD_GOAL_MAX = 100_000;
+const GUILD_GOAL_COOLDOWN_MS = 24 * 3600_000;
+const goalSetAt = new Map(); // guild_id -> timestamp последней постановки цели
+// Суточный бюджет вклада одного участника (поверх капа на один вызов API).
+const GUILD_DAILY_KILLS = 20_000;
+const GUILD_DAILY_GOLD = 2_000_000;
+const guildContrib = new Map(); // userId -> { day, kills, gold }
+
+function guildBudget(userId: number) {
+  const day = new Date().toISOString().slice(0, 10);
+  const rec = guildContrib.get(userId);
+  if (!rec || rec.day !== day) {
+    if (guildContrib.size > 5000) guildContrib.clear();
+    const fresh = { day, kills: 0, gold: 0 };
+    guildContrib.set(userId, fresh);
+    return fresh;
+  }
+  return rec;
+}
 // Держим вровень с INVITE_REWARD_GEMS в src/game/data.ts: клиенту верим только
 // в пределах этой суммы, остальное — полномочия сервера.
 const INVITE_REWARD_GEMS = 50;
@@ -277,13 +369,18 @@ function json(res, status, payload) {
   } else {
     allowOrigin = ALLOWED_ORIGINS[0] || "*";
   }
-  res.writeHead(status, {
+  const headers = {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "access-control-allow-origin": allowOrigin,
-    "access-control-allow-headers": "content-type, x-vk-launch-params",
+    "access-control-allow-headers": "content-type, x-vk-launch-params, x-session-token",
     "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
-  });
+    // Без этого браузер не отдаст заголовок скрипту на другом источнике, и клиент
+    // никогда не узнает про выданный токен.
+    "access-control-expose-headers": "x-session-token",
+  };
+  if ((res as any)._sessionToken) headers[SESSION_HEADER] = (res as any)._sessionToken;
+  res.writeHead(status, headers);
   res.end(JSON.stringify(payload));
 }
 
@@ -346,7 +443,71 @@ function verifyLaunchParams(raw) {
 }
 
 function userId(req) {
+  const fromSession = verifySessionToken(req.headers[SESSION_HEADER]);
+  if (fromSession) return fromSession;
+  // Подпись VK по-прежнему опознаёт игрока: REQUIRE_SESSION_TOKEN решает не это,
+  // а то, имеет ли эта личность право писать (см. проверку session_required ниже).
+  // Раздельные ответы важны клиенту: "session_required" он лечит перевыпуском
+  // токена, а "invalid_vk_launch_params" — нет.
   return verifyLaunchParams(req.headers["x-vk-launch-params"]);
+}
+
+/*---- Сессионный токен ----
+   Подпись VK игрок носит в заголовке на каждом запросе и живёт она сутки: строка
+   из логов nginx, из истории ссылок или из чужого сниффера = полный доступ к
+   аккаунту на остаток суток, а отозвать её нечем — выпускает её VK, не мы.
+   Токен подписываем мы: 12 часов скользящего окна, продлевается самим фактом
+   запроса, отдаётся только в ответе авторизованному клиенту и снимается админкой.
+   Хранится в памяти: рестарт = все перелогинятся через launch params, игра от
+   этого не ломается (клиент берёт новый токен на первом же ответе). */
+const SESSION_HEADER = "x-session-token";
+const SESSION_TTL_MS = 12 * 3600_000;
+const REQUIRE_SESSION_TOKEN = process.env.REQUIRE_SESSION_TOKEN === "1";
+const sessionTokens = new Map(); // token -> { userId, expiresAt }
+
+function sessionSecret(): string | null {
+  return process.env.SESSION_SECRET || process.env.VK_APP_SECRET || null;
+}
+
+function issueSessionToken(user: number): string | null {
+  const secret = sessionSecret();
+  if (!secret) return null;
+  const now = Date.now();
+  if (sessionTokens.size > 20_000) {
+    for (const [token, entry] of sessionTokens) { if ((entry as { expiresAt: number }).expiresAt < now) sessionTokens.delete(token); }
+  }
+  const payload = Buffer.from(`${user}|${now}|${crypto.randomBytes(12).toString("hex")}`).toString("base64url");
+  const token = `${payload}.${crypto.createHmac("sha256", secret).update(payload).digest("base64url")}`;
+  sessionTokens.set(token, { userId: user, expiresAt: now + SESSION_TTL_MS });
+  return token;
+}
+
+function verifySessionToken(token: unknown): number | null {
+  const secret = sessionSecret();
+  if (!secret || typeof token !== "string" || !token.includes(".")) return null;
+  const [payload, sig] = token.split(".");
+  const expected = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const entry = sessionTokens.get(token) as { userId: number; expiresAt: number } | undefined;
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) { sessionTokens.delete(token); return null; }
+  entry.expiresAt = Date.now() + SESSION_TTL_MS;
+  return entry.userId;
+}
+
+/** Отдаёт клиенту токен: тот же, если он уже предъявлен, иначе новый. */
+function ensureSession(req, res, user: number) {
+  if (req.headers[SESSION_HEADER]) return;
+  const token = issueSessionToken(user);
+  if (token) (res as any)._sessionToken = token;
+}
+
+/** Маршруты-бутстрепа: им подпись VK разрешена даже при REQUIRE_SESSION_TOKEN=1,
+    иначе игроку нечем было бы получить первый токен. */
+function isBootstrapRoute(req) {
+  return req.method === "POST" && (req.url === "/api/session" || req.url === "/api/auth/vk");
 }
 
 const adminIds = new Set((process.env.ADMIN_VK_IDS || "835693694").split(",").map(s => Number(s.trim())).filter(Boolean));
@@ -385,19 +546,25 @@ function filterText(raw) {
   }
   return t.trim();
 }
+// Разрешает сообщение только тогда, когда оно будет принято. Прежняя версия
+// двигала last и тратила почасовую квоту и на отказах: повторная попытка
+// отодвигала кулдаун, а лимит в 90 сообщений съедался отклонёнными запросами.
 function chatAllowed(userId) {
   const now = Date.now();
   const rec = chatThrottle.get(userId);
-  if (!rec || now - rec.last < CHAT_MIN_INTERVAL_MS) {
-    const base = rec && now - rec.last >= CHAT_MIN_INTERVAL_MS ? rec : { hourStart: now, hourCount: 0 };
-    chatThrottle.set(userId, { last: now, hourStart: base.hourStart, hourCount: base.hourCount + 1 });
-    if (rec && now - rec.last < CHAT_MIN_INTERVAL_MS) return { ok: false, code: "too_fast" };
-    return { ok: true };
+  const fresh = !rec || now - rec.hourStart >= 3600_000;
+  const hourStart = fresh ? now : rec.hourStart;
+  const hourCount = fresh ? 0 : rec.hourCount;
+  if (rec && now - rec.last < CHAT_MIN_INTERVAL_MS) {
+    return { ok: false, code: "too_fast", retryInMs: CHAT_MIN_INTERVAL_MS - (now - rec.last) };
   }
-  let hourStart = rec.hourStart, hourCount = rec.hourCount;
-  if (now - hourStart >= 3600_000) { hourStart = now; hourCount = 0; }
   if (hourCount >= CHAT_MAX_PER_HOUR) return { ok: false, code: "hourly_limit" };
   chatThrottle.set(userId, { last: now, hourStart, hourCount: hourCount + 1 });
+  // Карта живёт всё время работы процесса: чистим старые ключи, иначе после
+  // нескольких недель накопится запись на каждого когда-либо писавшего.
+  if (chatThrottle.size > 2000) {
+    for (const [k, v] of chatThrottle) if (now - v.last > 3600_000) chatThrottle.delete(k);
+  }
   return { ok: true };
 }
 
@@ -424,6 +591,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && req.url === "/api/auth/vk") {
       const id = userId(req);
       if (!id) return json(res, 401, { error: "invalid_vk_launch_params" });
+      ensureSession(req, res, id);
       const body = await readBody(req);
       const result = await pool.query(`
         INSERT INTO players (vk_user_id, first_name, last_name, avatar_url)
@@ -454,6 +622,22 @@ const server = http.createServer(async (req, res) => {
 
     const id = userId(req);
     if (!id) return json(res, 401, { error: "invalid_vk_launch_params" });
+    // Подпись VK опознаёт игрока, но писать ею разрешено только до тех пор, пока
+    // старые бандлы не перезагрузились. Флаг включаю, когда новый бандл разошёлся:
+    // тогда все запросы обязаны идти с нашим отзываемым токеном, кроме выдачи этого
+    // токена и входа — без подписи там авторизоваться было бы нечем.
+    if (REQUIRE_SESSION_TOKEN && !isBootstrapRoute(req) && !verifySessionToken(req.headers[SESSION_HEADER])) {
+      return json(res, 401, { error: "session_required" });
+    }
+    ensureSession(req, res, id);
+
+    // Явная перевыдача токена: клиент зовёт его на 401 session_required.
+    if (req.method === "POST" && req.url === "/api/session") {
+      const token = (res as any)._sessionToken || issueSessionToken(id);
+      if (!token) return json(res, 503, { error: "sessions_disabled" });
+      (res as any)._sessionToken = token;
+      return json(res, 200, { ok: true, expires_in_sec: SESSION_TTL_MS / 1000 });
+    }
 
     if (req.method === "GET" && req.url === "/api/me") {
       const result = await pool.query("SELECT vk_user_id, first_name, last_name, avatar_url, mmr, wins, losses, state FROM players WHERE vk_user_id = $1", [id]);
@@ -467,9 +651,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && req.url === "/api/state") {
-      const result = await pool.query("SELECT state->'game' AS game, state_revision FROM players WHERE vk_user_id = $1", [id]);
+      // saved_at — серверное время последнего принятого сейва, server_now — текущее.
+      // По ним клиент считает офлайн: локальные метки игрок переписывает сам.
+      const result = await pool.query(
+        "SELECT state->'game' AS game, state_revision, EXTRACT(EPOCH FROM updated_at) * 1000 AS saved_at FROM players WHERE vk_user_id = $1",
+        [id]
+      );
       return result.rowCount
-        ? json(res, 200, { state: result.rows[0].game || null, revision: Number(result.rows[0].state_revision) || 0 })
+        ? json(res, 200, {
+            state: result.rows[0].game || null,
+            revision: Number(result.rows[0].state_revision) || 0,
+            saved_at: result.rows[0].saved_at == null ? null : Number(result.rows[0].saved_at),
+            server_now: Date.now(),
+          })
         : json(res, 404, { error: "player_not_found" });
     }
 
@@ -502,40 +696,79 @@ const server = http.createServer(async (req, res) => {
       const incomingEmpty = isEmptySave(game);
       const explicitReset = Boolean(game?.meta?.cloudReset);
       const currentState = await pool.query(
-        "SELECT state->'game' AS game FROM players WHERE vk_user_id = $1",
+        `SELECT state->'game' AS game,
+                EXTRACT(EPOCH FROM updated_at) * 1000 AS saved_at,
+                EXTRACT(EPOCH FROM now() - created_at) AS age_sec
+         FROM players WHERE vk_user_id = $1`,
         [id]
       );
       if (!currentState.rowCount) return json(res, 404, { error: "player_not_found" });
-      // Явный сброс (meta.cloudReset) обходит проверку — новый сейв по определению
-      // «откатывает» уровень и счётчики.
-      if (!isProgressSafe(game, currentState.rows[0].game) && !explicitReset) {
+      const prevGame = currentState.rows[0].game || null;
+      const savedAt = Number(currentState.rows[0].saved_at);
+      const ageSec = Number(currentState.rows[0].age_sec);
+      const elapsedSec = () => (Number.isFinite(savedAt) ? Math.max(0, (Date.now() - savedAt) / 1000) : 0);
+      // 2) Потолок приростов по СЕРВЕРНЫМ часам. Доход считает клиент, и метки
+      //    времени в сейве (lastSeen, meta.savedAt) он же и пишет: без этой
+      //    отсечки перемотка «сна» печатала золото на каждой перезагрузке, а
+      //    PUT с ручным телом — вообще без перемотки. Ограничение привязано к
+      //    времени, прошедшему с прошлого принятого сейва, поэтому частые
+      //    сохранения его не увеличивают. Явный сброс не клампим: там прогресс
+      //    обнуляется намеренно.
+      const corrections: string[] = [];
+      // Окно = серверные часы с прошлого ПРИНЯТОГО сейва. Если сейва в облаке ещё
+      // нет, берём возраст аккаунта: игрок мог играть локально, но время всё равно
+      // ограничено сверху тем, сколько жива запись.
+      const windowSec = prevGame ? elapsedSec() : Math.max(0, ageSec);
+      // Явный сброс обнуляет прошлое, но не даёт печатать ресурсы: с этого места
+      // cloudReset разрешает только ОТКАТ вниз (isProgressSafe), а клампы работают.
+      const basis = explicitReset ? null : prevGame;
+      // Сначала сверяем структуру (зона, валюты, предметы, пассивки), потом по уже
+      // почищенному состоянию считаем потолок золота — иначе кламп кормится тем,
+      // что подделано в этом же PUT.
+      corrections.push(...auditProgress(game, basis, windowSec));
+      const caps = maxGains(game, windowSec, basis ?? game);
+      // Первая принята запись (облака ещё нет) — это миграция: у игрока локальный
+      // сейв неизвестной давности. Потолок растянется на возраст аккаунта, иначе
+      // ветеран потерял бы банк и уровень на первом же синхроне. Структуру при этом
+      // чистит auditProgress, так что «заякорить» можно максимум прокачанного, но
+      // честного персонажа, и только один раз.
+      const anchor = basis ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
+      // Уровень: честный опыт по часам сервера ИЛИ авторизованный пол акта похода
+      // (сданный впервые и подтверждённый возрастом аккаунта). Без второй части
+      // кламп срезал бы сдачу «Трона Пустоты» до +10 уровней.
+      const prevLevel = Number(basis?.hero?.level) || 1;
+      const levelMax = Math.max(prevLevel + caps.levels * anchor, campaignLevelGrant(basis, game, ageSec));
+      // Откат уровня/счётчиков вниз — единственное, что даёт cloudReset; выше по
+      // прошлому принятому сейву он не поднимает ничего.
+      if (!isProgressSafe(game, basis, levelMax) && !explicitReset) {
         return json(res, 400, { error: "invalid_progress_delta" });
       }
-      if (incomingEmpty && !explicitReset) {
-        const cur = await pool.query(
-          "SELECT state->'game' AS g FROM players WHERE vk_user_id = $1",
-          [id]
-        );
-        if (cur.rowCount) {
-          const curGame = cur.rows[0]?.g;
-          if (curGame && !isEmptySave(curGame)) {
-            // В облаке реальный прогресс, а пришёл пустой сейв без явного сброса —
-            // отклоняем, чтобы не потерять прогресс.
-            const revision = await pool.query("SELECT state_revision FROM players WHERE vk_user_id = $1", [id]);
-            return json(res, 409, { error: "empty_save_conflict", revision: Number(revision.rows[0]?.state_revision) || 0 });
-          }
-        }
+      if (incomingEmpty && !explicitReset && prevGame && !isEmptySave(prevGame)) {
+        // В облаке реальный прогресс, а пришёл пустой сейв без явного сброса —
+        // отклоняем, чтобы не потерять прогресс.
+        const revision = await pool.query("SELECT state_revision FROM players WHERE vk_user_id = $1", [id]);
+        return json(res, 409, { error: "empty_save_conflict", revision: Number(revision.rows[0]?.state_revision) || 0 });
       }
       // cloudReset — одноразовая инструкция, а не свойство сейва. Если оставить её
       // в записанном состоянии, следующая загрузка из облака вернёт флаг игроку, и
       // защита от записи пустого или отставшего прогресса начнёт обходиться сама.
       if (explicitReset && game?.meta) delete game.meta.cloudReset;
-      // 2) Last-write-wins: более свежий сейв не должен затираться более старым.
-      //    Сравниваем время последнего сохранения (meta.savedAt, как запасной
-      //    вариант lastSeen) — принимаем запись, только если она не старее
-      //    уже сохранённой. Сейв, присланный совсем без метки времени, тоже
-      //    отклоняем, если в облаке уже есть сейв с меткой (старый клиент не
-      //    должен перезаписывать современный сейв).
+      {
+        const over = (value: unknown, max: number) => Number.isFinite(Number(value)) && Number(value) > max;
+        const prevGold = (Number(basis?.hero?.gold) || 0) + caps.gold * anchor;
+        const prevGems = (Number(basis?.hero?.gems) || 0) + caps.gems * anchor;
+        const prevEarned = (Number(basis?.totals?.goldEarned) || 0) + caps.gold * anchor;
+        if (over(game.hero.gold, prevGold)) { corrections.push(`gold ${Math.round(game.hero.gold)}→${Math.round(prevGold)}`); game.hero.gold = Math.floor(prevGold); }
+        if (over(game.hero.gems, prevGems)) { corrections.push(`gems ${Math.round(game.hero.gems)}→${Math.round(prevGems)}`); game.hero.gems = Math.floor(prevGems); }
+        if (over(game.hero.level, levelMax)) { corrections.push(`level ${game.hero.level}→${Math.floor(levelMax)}`); game.hero.level = Math.floor(levelMax); }
+        if (over(game.totals?.goldEarned, prevEarned)) { corrections.push(`goldEarned→${Math.round(prevEarned)}`); game.totals.goldEarned = Math.floor(prevEarned); }
+        // Эндгейм-тиры, Очки Бездны и проходки пишет клиент — их тоже сверяем
+        // с прошлым принятым сейвом, иначе «Поход 20» станет множителем лута.
+        if (game.campaign) {
+          corrections.push(...sanitizeRaid(basis, game, ageSec));
+        }
+        if (corrections.length) console.warn(`[state] clamp user=${id} elapsed=${Math.round(windowSec)}s: ${corrections.join(" ")}`);
+      }
       const updated = await pool.query(`
         UPDATE players
         SET state = jsonb_set(state, '{game}', $2::jsonb, true),
@@ -549,7 +782,7 @@ const server = http.createServer(async (req, res) => {
         if (!current.rowCount) return json(res, 404, { error: "player_not_found" });
         return json(res, 409, { error: "state_revision_conflict", revision: Number(current.rows[0].state_revision) || 0 });
       }
-      return json(res, 200, { ok: true, revision: Number(updated.rows[0].state_revision) });
+      return json(res, 200, { ok: true, revision: Number(updated.rows[0].state_revision), corrected: corrections.length ? corrections : undefined });
     }
 
     if (req.method === "POST" && req.url === "/api/activity/claim") {
@@ -794,6 +1027,8 @@ const server = http.createServer(async (req, res) => {
           mmr: Number(pick.mmr) || 1000,
           wins: Number(pick.wins) || 0,
           losses: Number(pick.losses) || 0,
+          // Одноразовый пропуск на результат: выдаётся здесь, гасится в /api/duel/result.
+          ticket: issueDuelTicket(id, Number(pick.vk_user_id)) || undefined,
         };
       }
       return json(res, 200, { opponent });
@@ -813,6 +1048,10 @@ const server = http.createServer(async (req, res) => {
       if (lastDuel && nowMs - lastDuel < DUEL_MIN_INTERVAL_MS) {
         return json(res, 429, { error: "duel_too_fast" });
       }
+      // Результат принимается только по билету, выданному вместе с этим соперником.
+      const ticketError = consumeDuelTicket(body?.ticket, id, opponentId);
+      if (ticketError) return json(res, 403, { error: ticketError });
+      if (duelDailyReached(id)) return json(res, 429, { error: "duel_daily_limit" });
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -845,6 +1084,7 @@ const server = http.createServer(async (req, res) => {
         `, [opponentId, foeNew, win ? 0 : 1, win ? 1 : 0]);
         await client.query("COMMIT");
         lastDuelAt.set(id, Date.now());
+        countDuel(id);
         return json(res, 200, {
           delta: actualDelta,
           mmr: myNew,
@@ -929,13 +1169,15 @@ const server = http.createServer(async (req, res) => {
     /* ---- Чат ---- */
     if (req.method === "GET" && req.url === "/api/chat/messages") {
       const result = await pool.query(`
-        SELECT id, vk_user_id, user_name, text, created_at
-        FROM chat_messages ORDER BY id DESC LIMIT 100
+        SELECT m.id, m.vk_user_id, m.user_name, m.text, m.created_at, p.avatar_url
+        FROM chat_messages m LEFT JOIN players p ON p.vk_user_id = m.vk_user_id
+        ORDER BY m.id DESC LIMIT 100
       `);
       const messages = result.rows.reverse().map(r => ({
         id: Number(r.id),
         userId: Number(r.vk_user_id),
         userName: r.user_name,
+        avatar: r.avatar_url || null,
         text: r.text,
         ts: new Date(r.created_at).getTime(),
         me: Number(r.vk_user_id) === id,
@@ -955,9 +1197,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const text = filterText(body?.text);
       if (!text) return json(res, 400, { error: "empty" });
-      // имя из профиля игрока (если есть)
+      // имя и аватар из профиля игрока (если есть)
       const nameRes = await pool.query(
-        "SELECT first_name, last_name FROM players WHERE vk_user_id = $1", [id]
+        "SELECT first_name, last_name, avatar_url FROM players WHERE vk_user_id = $1", [id]
       );
       const row = nameRes.rows[0];
       const userName = [row?.first_name, row?.last_name].filter(Boolean).join(" ").trim().slice(0, 40) || "Бродяга";
@@ -970,7 +1212,9 @@ const server = http.createServer(async (req, res) => {
         await pool.query(`DELETE FROM chat_messages WHERE created_at < now() - interval '3 days'`).catch(() => {});
       }
       const created = new Date(inserted.rows[0].created_at).getTime();
-      return json(res, 200, { ok: true, id: Number(inserted.rows[0].id), ts: created, userName, me: true, admin: isAdmin(id) });
+      // text обязателен: клиент вставляет этот ответ как своё сообщение сразу, и без
+      // текста пузырь показывал имя, а содержимое доезжало только со следующим опросом.
+      return json(res, 200, { ok: true, id: Number(inserted.rows[0].id), ts: created, userId: id, userName, avatar: row?.avatar_url || null, text, me: true, admin: isAdmin(id) });
     }
 
     if (req.method === "DELETE" && req.url?.startsWith("/api/chat/message")) {
@@ -1129,6 +1373,24 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    // Исключить участника (только владелец). Роль officer в схеме есть, но её
+    // никто не выдаёт, поэтому до этого момента из гильдии нельзя было выгнать
+    // никого — только распустить её уходом владельца.
+    if (req.method === "POST" && req.url === "/api/guild/kick") {
+      const body = await readBody(req);
+      const target = Number(body?.vkUserId);
+      if (!Number.isInteger(target) || target <= 0) return json(res, 400, { error: "invalid_user" });
+      const mem = await pool.query("SELECT guild_id, role FROM guild_members WHERE vk_user_id = $1", [id]);
+      if (!mem.rows.length) return json(res, 400, { error: "not_in_guild" });
+      if (mem.rows[0].role !== "owner") return json(res, 403, { error: "not_owner" });
+      if (target === id) return json(res, 400, { error: "cannot_kick_self" });
+      const removed = await pool.query(
+        "DELETE FROM guild_members WHERE guild_id = $1 AND vk_user_id = $2 RETURNING vk_user_id",
+        [mem.rows[0].guild_id, target]
+      );
+      return json(res, 200, { ok: removed.rowCount > 0 });
+    }
+
     // Отчёт о прогрессе (клиент шлёт приросты убийств/золота для общей цели и опыта)
     if (req.method === "POST" && req.url === "/api/guild/progress") {
       const body = await readBody(req);
@@ -1142,6 +1404,14 @@ const server = http.createServer(async (req, res) => {
       let dgold = Math.max(0, Math.floor(Number(body?.gold) || 0));
       if (dkills > 500) dkills = 500;
       if (dgold > 50000) dgold = 50000;
+      // Суточный бюджет на участника: кап «на вызов» сам по себе превращается в
+      // конвейер (автосейв каждые 15 секунд = 500 убийств × 5760 раз в сутки).
+      {
+        const budget = guildBudget(id);
+        dkills = Math.min(dkills, Math.max(0, GUILD_DAILY_KILLS - budget.kills));
+        dgold = Math.min(dgold, Math.max(0, GUILD_DAILY_GOLD - budget.gold));
+        if (dkills || dgold) { budget.kills += dkills; budget.gold += dgold; }
+      }
       if (!dkills && !dgold) return json(res, 200, { ok: true });
       const mem = await pool.query(
         "SELECT guild_id, role FROM guild_members WHERE vk_user_id = $1", [id]
@@ -1188,15 +1458,24 @@ const server = http.createServer(async (req, res) => {
       const key = body?.goalKey === "gold" ? "gold" : "kills";
       const target = Math.floor(Number(body?.target) || 0);
       if (target < 1) return json(res, 400, { error: "bad_target" });
+      // Потолок и раз в сутки: награда за цель больше не зависит от target, но
+      // переключение цели обнуляет goal_claimed у всех — без очереди владелец
+      // крутил бы «50 кристаллов каждому» каждые несколько секунд.
+      if (target > GUILD_GOAL_MAX) return json(res, 400, { error: "target_too_big", max: GUILD_GOAL_MAX });
       const mem = await pool.query("SELECT guild_id, role FROM guild_members WHERE vk_user_id = $1", [id]);
       if (!mem.rows.length) return json(res, 400, { error: "not_in_guild" });
       if (mem.rows[0].role !== "owner") return json(res, 403, { error: "not_owner" });
       const gid = mem.rows[0].guild_id;
+      const lastSet = goalSetAt.get(gid);
+      if (lastSet && Date.now() - lastSet < GUILD_GOAL_COOLDOWN_MS) {
+        return json(res, 429, { error: "goal_too_often", retry_after_sec: Math.ceil((GUILD_GOAL_COOLDOWN_MS - (Date.now() - lastSet)) / 1000) });
+      }
       // сброс: новая цель, обнуляем прогресс и флаги получения наград
       await pool.query(
         `UPDATE guilds SET goal_key = $1, goal_target = $2, goal_value = 0 WHERE id = $3`, [key, target, gid]
       );
       await pool.query(`UPDATE guild_members SET goal_claimed = false WHERE guild_id = $1`, [gid]);
+      goalSetAt.set(gid, Date.now());
       return json(res, 200, { ok: true });
     }
 
@@ -1210,7 +1489,7 @@ const server = http.createServer(async (req, res) => {
         );
         if (!mem.rows.length) { await client.query("ROLLBACK"); return json(res, 400, { error: "not_in_guild" }); }
         const gid = mem.rows[0].guild_id;
-        const g = await client.query("SELECT goal_key, goal_value, goal_target FROM guilds WHERE id = $1 FOR UPDATE", [gid]);
+        const g = await client.query("SELECT goal_key, goal_value, goal_target, xp FROM guilds WHERE id = $1 FOR UPDATE", [gid]);
         const guild = g.rows[0];
         if (!guild || guild.goal_target <= 0 || Number(guild.goal_value) < Number(guild.goal_target)) {
           await client.query("ROLLBACK");
@@ -1220,9 +1499,12 @@ const server = http.createServer(async (req, res) => {
           await client.query("ROLLBACK");
           return json(res, 400, { error: "already_claimed" });
         }
-      // награда цели: золото + кристаллы в inbox (чтобы игрок забрал из игры)
-      const goalGold = Number(guild.goal_target) * (guild.goal_key === "gold" ? 1 : 10);
-      const goalGems = 5;
+        // Награда цели привязана к УРОВНЮ гильдии, а не к target: иначе «цель =
+        // 1 убийство» выдавалась по target*10 золота, и любой владелец крутил
+        // this printer сколько хотел (100к цель = миллион золота каждому).
+      const level = guildLevel(Number(guild.xp));
+      const goalGold = 2_000 * level * level;
+      const goalGems = 5 + level;
       await client.query("UPDATE guild_members SET goal_claimed = true WHERE guild_id = $1 AND vk_user_id = $2", [gid, id]);
       await client.query(
         `INSERT INTO inbox (vk_user_id, item) VALUES ($1, $2::jsonb)`,
@@ -1248,13 +1530,15 @@ const server = http.createServer(async (req, res) => {
       const gid = await myGuild();
       if (!gid) return json(res, 200, { messages: [] });
       const result = await pool.query(
-        `SELECT id, vk_user_id, user_name, text, created_at FROM guild_chat_messages
-         WHERE guild_id = $1 ORDER BY id DESC LIMIT 100`, [gid]
+        `SELECT m.id, m.vk_user_id, m.user_name, m.text, m.created_at, p.avatar_url
+         FROM guild_chat_messages m LEFT JOIN players p ON p.vk_user_id = m.vk_user_id
+         WHERE m.guild_id = $1 ORDER BY m.id DESC LIMIT 100`, [gid]
       );
       const messages = result.rows.reverse().map(r => ({
         id: Number(r.id),
         userId: Number(r.vk_user_id),
         userName: r.user_name,
+        avatar: r.avatar_url || null,
         text: r.text,
         ts: new Date(r.created_at).getTime(),
         me: Number(r.vk_user_id) === id,
@@ -1276,16 +1560,17 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const text = filterText(body?.text);
       if (!text) return json(res, 400, { error: "empty" });
-      const nameRes = await pool.query("SELECT first_name, last_name FROM players WHERE vk_user_id = $1", [id]);
+      const nameRes = await pool.query("SELECT first_name, last_name, avatar_url FROM players WHERE vk_user_id = $1", [id]);
       const row = nameRes.rows[0];
       const userName = [row?.first_name, row?.last_name].filter(Boolean).join(" ").trim().slice(0, 40) || "Бродяга";
       const inserted = await pool.query(
         `INSERT INTO guild_chat_messages (guild_id, vk_user_id, user_name, text) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
         [gid, id, userName, text]
       );
+      // text — как в глобальном чате: optimistic-пузырь без него пустой до опроса.
       return json(res, 200, {
-        ok: true, id: Number(inserted.rows[0].id),
-        ts: new Date(inserted.rows[0].created_at).getTime(), userName, me: true, admin: isAdmin(id),
+        ok: true, id: Number(inserted.rows[0].id), userId: id,
+        ts: new Date(inserted.rows[0].created_at).getTime(), userName, avatar: row?.avatar_url || null, text, me: true, admin: isAdmin(id),
       });
     }
 
@@ -1305,10 +1590,8 @@ const server = http.createServer(async (req, res) => {
     /* ---- Settle эндпоинт (пакетная обработка) ---- */
     if (req.method === "POST" && req.url === "/api/settle") {
       const body = await readBody(req);
-      const { lastTick, clientState, baseRevision } = body || {};
-      if (!Number.isInteger(lastTick) || lastTick < 0) {
-        return json(res, 400, { error: "invalid_lastTick" });
-      }
+      const { clientState, baseRevision } = body || {};
+      const lastTick = Number(body?.lastTick);
       if (!clientState) {
         return json(res, 400, { error: "missing_client_state" });
       }
@@ -1319,30 +1602,40 @@ const server = http.createServer(async (req, res) => {
       }
       // Получаем сохранённое состояние из БД
       const currentResult = await pool.query(
-        "SELECT state, state_revision FROM players WHERE vk_user_id = $1", [id]
+        "SELECT state->'game' AS game, state_revision FROM players WHERE vk_user_id = $1", [id]
       );
       if (!currentResult.rowCount) {
         return json(res, 404, { error: "player_not_found" });
       }
-      const savedState = currentResult.rows[0].state;
+      const savedState = currentResult.rows[0].game;
       const savedRevision = Number(currentResult.rows[0].state_revision) || 0;
+      if (!savedState) {
+        return json(res, 409, { error: "game_state_not_initialized" });
+      }
+      // lastTick приходит от клиента, поэтому он задаёт не длительность, а максимум:
+      // «будущее» и разрыв больше суточного окна считаются перемоткой часов.
+      const now = Date.now();
+      const tick = Number.isFinite(lastTick) ? Math.min(lastTick, now) : now - 0;
+      const elapsedCap = Math.min(now - tick, 24 * 3600_000);
+      if (elapsedCap < 0) {
+        return json(res, 400, { error: "timestamp_in_the_future" });
+      }
       // Проверка прогресса
       if (!isProgressSafe(clientState, savedState)) {
         return json(res, 400, { error: "invalid_progress_delta" });
       }
       // Серверная симуляция
-      const now = Date.now();
-      const settleResult = settleState(savedState, clientState, lastTick, now);
+      const settleResult = settleState(savedState, clientState, tick, tick + elapsedCap);
       if (settleResult.rejected) {
         return json(res, 400, { error: "simulation_rejected", corrections: settleResult.corrections });
       }
       // Обновляем состояние в БД
       const updated = await pool.query(`
         UPDATE players
-        SET state = $2::jsonb, state_revision = state_revision + 1, updated_at = now()
+        SET state = jsonb_set(state, '{game}', $2::jsonb, true), state_revision = state_revision + 1, updated_at = now()
         WHERE vk_user_id = $1 AND state_revision = $3
         RETURNING state_revision
-      `, [id, JSON.stringify(settleResult.state), savedRevision]);
+      `, [id, JSON.stringify(settleResult.state), baseRevision ?? savedRevision]);
       if (!updated.rowCount) {
         return json(res, 409, { error: "state_revision_conflict", revision: savedRevision });
       }
@@ -1364,6 +1657,20 @@ const server = http.createServer(async (req, res) => {
     /* ---- Админка (только ADMIN_VK_IDS) ---- */
     if (req.url?.startsWith("/api/admin/")) {
       if (!isAdmin(id)) return json(res, 403, { error: "forbidden" });
+
+      // Снять все сессионные токены игрока (например, после жалобы на угнанный
+      // аккаунт). Пока REQUIRE_SESSION_TOKEN=0 это снимает только токены: клиент
+      // старого бандла вернётся по подписи VK и получит новый токен.
+      if (req.method === "POST" && req.url === "/api/admin/sessions/revoke") {
+        const body = await readBody(req);
+        const target = Number(body?.vk_user_id) || id;
+        let revoked = 0;
+        for (const [token, entry] of sessionTokens) {
+          if ((entry as { userId: number }).userId === target) { sessionTokens.delete(token); revoked++; }
+        }
+        console.warn(`[admin] sessions revoked admin=${id} target=${target} count=${revoked}`);
+        return json(res, 200, { ok: true, revoked });
+      }
 
       // Прочитать конфиг баланса
       if (req.method === "GET" && req.url === "/api/admin/balance") {
@@ -1519,7 +1826,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(port, "127.0.0.1", () => console.log(`Abyss API listening on 127.0.0.1:${port}`));
+server.listen(port, "127.0.0.1", () => {
+  console.log(`Abyss API listening on 127.0.0.1:${port}`);
+  // Порт слушает только localhost, поэтому X-Forwarded-For приходит от nginx и
+  // доверять ему можно. Если сервер когда-нибудь выедет наружу без прокси,
+  // TRUST_PROXY=0 обязан быть в окружении — иначе лимит 600 запросов/мин
+  // считается по подделанному заголовку и не защищает ни от чего.
+  if (!TRUST_PROXY) console.log("[api] TRUST_PROXY=0: rate limit считается по сокету");
+  if (!process.env.ADMIN_VK_IDS) {
+    console.warn("[api] ADMIN_VK_IDS не задан — админкой считается запасной VK ID из кода. Задайте переменную окружения, список админов попадает в логи и бандл.");
+  }
+  if (!process.env.VK_APP_SECRET) console.warn("[api] VK_APP_SECRET не задан — авторизация отключена, все приватные эндпоинты вернут 401.");
+  if (!process.env.DUEL_TICKET_SECRET) console.log("[api] DUEL_TICKET_SECRET не задан — билеты дуэлей подписываются VK_APP_SECRET.");
+  console.log(REQUIRE_SESSION_TOKEN
+    ? "[api] REQUIRE_SESSION_TOKEN=1: писать по подписи VK нельзя, только отзываемыми сессионными токенами"
+    : "[api] REQUIRE_SESSION_TOKEN=0: принимаем и подпись VK (старые бандлы). Когда все игроки перезагрузятся — ставь 1, и тогда токены можно будет отзывать по-настоящему.");
+});
 
 // Периодическая чистка throttles (memory leak fix)
 setInterval(() => {
@@ -1527,6 +1849,9 @@ setInterval(() => {
   for (const [key] of rateBuckets) {
     const bucket = rateBuckets.get(key);
     if (now - bucket.startedAt > 120_000) rateBuckets.delete(key);
+  }
+  for (const [token, entry] of sessionTokens) {
+    if (now - (entry as { expiresAt: number }).expiresAt > 0) sessionTokens.delete(token);
   }
   for (const [key] of chatThrottle) {
     const rec = chatThrottle.get(key);

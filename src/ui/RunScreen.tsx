@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, RESOURCE_ICON } from "../game/data";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON } from "../game/data";
 import { fmt, runStats } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
+import { BattleStage } from "./BattleStage";
 
 /* ---------- модалка итогов забега ---------- */
 function RunOverModal() {
@@ -62,20 +63,11 @@ function ActiveRun() {
   const R = s.run;
   const e = R.enemy;
   const rs = runStats(s);
-  const artRef = useRef<HTMLDivElement>(null);
-  const prevHp = useRef(R.hp);
-  const [heroFlash, setHeroFlash] = useState(0);
   const skills = SKILLS.filter(k => k.classId === s.hero.classId);
   const bossesAhead = RUN_WAVES / RUN_BOSS_EVERY;
   const portal = R.kind === "portal";
   const accent = portal ? "#ff4d6d" : "#3fd0b6";
   const runTier = portal ? ZONES.length - 1 : Math.min(Math.floor((R.wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
-
-  useEffect(() => {
-    const f = R.hp < prevHp.current ? 1 : 0;
-    if (f) setHeroFlash(x => x + 1);
-    prevHp.current = R.hp;
-  }, [R.hp]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -105,39 +97,19 @@ function ActiveRun() {
 
       {/* арена: герой против твари */}
       <div className="panel relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none"
-          style={{ background: portal
-            ? "radial-gradient(420px 240px at 50% 30%, rgba(255,77,109,0.14), transparent 70%)"
-            : "radial-gradient(420px 240px at 50% 30%, rgba(63,208,182,0.12), transparent 70%)" }} />
         <div className="relative px-4 pt-3 flex items-center justify-between">
           <span className="font-display text-[13px] tracking-wide" style={{ color: accent }}>
             {portal ? "ВНУТРИ ПОРТАЛА" : "РАЗЛОМ БЕЗДНЫ"}
           </span>
           <span className="text-[10px] text-dim italic">фарм на паузе</span>
         </div>
-        <div className="relative h-48">
-          <div className="absolute inset-0 flex items-center justify-between px-3">
-            {/* герой */}
-            <div key={"hf" + heroFlash} className={`w-28 h-36 ${heroFlash ? "anim-redflash" : ""}`}>
-              <div style={{ animation: `lungeR ${Math.max(0.3, 1 / rs.as)}s ease-in-out infinite` }}>
-                <div className="h-32"><HeroArt classId={s.hero.classId} equip={s.equip} /></div>
-              </div>
-            </div>
-            <span className="font-display text-dim/25 text-xl select-none">VS</span>
-            {/* враг */}
-            {e && (
-              <>
-                <div className="absolute bottom-5 right-8 w-32 h-5 rounded-full pointer-events-none"
-                  style={{ background: `radial-gradient(closest-side, ${accent}44, transparent 75%)`, filter: "blur(2px)" }} />
-                <div ref={artRef} className={e.boss ? "w-40 h-40" : "w-32 h-32"}>
-                  <div style={{ animation: `lungeL ${Math.max(0.4, 1 / e.as)}s ease-in-out infinite` }}>
-                    <MonsterArt k={e.key} boss={e.boss} zone={runTier} />
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+        <BattleStage
+          tint={accent}
+          height="h-48"
+          vs="text-dim/25"
+          hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp }}
+          foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp }}
+        />
         <div className="relative px-4 pb-3">
           {e && (
             <>
@@ -181,11 +153,14 @@ function ActiveRun() {
             </button>
           );
         })}
-        <button onClick={() => d({ type: "RUN_USE_POTION" })} disabled={s.hero.potions <= 0}
+        {/* Глотков на забег ограниченно (RUN_POTION_CHARGES): полный пояс иначе
+            отменяет цену лестницы — забег лечится из фермы, а не из билда. */}
+        <button onClick={() => d({ type: "RUN_USE_POTION" })}
+          disabled={s.hero.potions <= 0 || (s.run.potUses || 0) >= RUN_POTION_CHARGES}
           className="btn btn-dark py-2.5 px-1 h-[64px] flex flex-col items-center justify-center gap-0.5"
-          style={s.hero.potions > 0 ? { borderColor: accent + "66" } : undefined}>
+          style={s.hero.potions > 0 && (s.run.potUses || 0) < RUN_POTION_CHARGES ? { borderColor: accent + "66" } : undefined}>
           <Icon n="flask" className="w-5 h-5" style={{ color: accent } as never} />
-          <span className="text-[8px] text-fog font-body font-semibold">Зелье</span>
+          <span className="text-[8px] text-fog font-body font-semibold">Глотки {RUN_POTION_CHARGES - (s.run.potUses || 0)}/{RUN_POTION_CHARGES}</span>
           <span className="text-[10px] font-body font-bold" style={{ color: accent }}>×{s.hero.potions}</span>
         </button>
       </div>
@@ -290,7 +265,12 @@ function StartScreen() {
               <div className="mb-2">
                 <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}/{PORTAL_MAX_DEPTH}</div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {Array.from({ length: Math.min(s.portalDepth, 8) }, (_, index) => index + 1).map(level => (
+                  {/* Было Math.min(portalDepth, 8): лестница открывалась дальше,
+                      престиж платил эссенцией за каждую пройденную глубину, а
+                      кнопки кончались на восьмой — глубины 9+ оставались
+                      закрытым контентом, и замер симулятора (он бегает portalDepth)
+                      описывал забег, который игрок начать не может. */}
+                  {Array.from({ length: s.portalDepth }, (_, index) => index + 1).map(level => (
                     <button key={level} onClick={() => setSelectedDepth(level)}
                       className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : "border-line/60 text-dim"}`}>
                       БЕЗДНА {level}
@@ -307,7 +287,7 @@ function StartScreen() {
               <div className="flex items-center justify-center gap-1.5 text-[#ff4d6d] font-display text-[13px] mb-1">
                 <Icon n="lock" className="w-4 h-4" />ПРОХОД ЗАПЕЧАТАН
               </div>
-              <p className="text-[10px] text-dim">Нужна <b style={{ color: "#ff4d6d" }}>Кровь Демона</b>. Выбивай боссов в Экспедиции — шанс ~7% с каждого.</p>
+              <p className="text-[10px] text-dim">Нужна <b style={{ color: "#ff4d6d" }}>Кровь Демона</b>: с боссов Экспедиции {(expeditionBloodChance(1) * 100).toFixed(0)}% на первом этапе и {(expeditionBloodChance(EXPEDITION_MAX_TIER) * 100).toFixed(0)}% на последнем, ещё {(FARM_BLOOD_CHANCE * 100).toFixed(0)}% со стражи зоны — но не больше {BLOOD_DAILY_CAP} капель с фермы в сутки.</p>
             </div>
           )}
         </div>

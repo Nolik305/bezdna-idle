@@ -4,6 +4,8 @@ import { fmt } from "../game/logic";
 import { useGame } from "../game/useGame";
 import { useVk } from "../platform/vk";
 import { Bar, Icon, SectionTitle } from "./bits";
+import { HeroArt, MonsterArt } from "./art";
+import { BattleStage } from "./BattleStage";
 
 function PartyMembers() {
   const { s } = useGame();
@@ -45,6 +47,10 @@ function ActiveParty() {
   if (!party) return null;
   const won = party.state === "win";
   const finished = party.state !== "fight";
+  const roster = [
+    { name: s.hero.name, classId: s.hero.classId, hp: party.heroHp, equip: s.equip as never },
+    ...party.mates.map(m => ({ name: m.name, classId: m.classId, hp: m.hp, equip: undefined })),
+  ];
   return (
     <div className="flex flex-col gap-3">
       <div className="panel p-4">
@@ -55,7 +61,34 @@ function ActiveParty() {
           </span>
         </div>
         <h2 className="font-display text-xl text-fog text-outline">{party.bossName}</h2>
-        <div className="text-[10px] text-dim mb-3">Пати 4/4 · общий урон по боссу</div>
+        <div className="text-[10px] text-dim mb-1">Пати 4/4 · общий урон по боссу</div>
+        {/* Арена та же, что на ферме: у пати нет всплывающих чисел, поэтому трясём
+            по накопленному урону — порог указан в долях от запаса здоровья. */}
+        <BattleStage
+          tint="#f0b429"
+          height="h-40"
+          hero={{
+            hp: party.heroHp,
+            hpStep: Math.max(1, party.heroMaxHp * 0.05),
+            className: "w-36 h-28",
+            node: (
+              <div className="grid grid-cols-2 gap-1 w-full h-full items-end">
+                {roster.map((m, i) => (
+                  <div key={`${m.name}-${i}`} className={`relative w-16 h-14 ${m.hp > 0 ? "" : "opacity-30 grayscale"}`}>
+                    <HeroArt classId={m.classId} equip={m.equip} />
+                    {m.hp <= 0 && <Icon n="skull" className="absolute inset-0 m-auto w-5 h-5 text-blood" />}
+                  </div>
+                ))}
+              </div>
+            ),
+          }}
+          foe={{
+            node: <MonsterArt k={party.bossKey} boss />,
+            className: "w-32 h-32",
+            hp: party.bossHp,
+            hpStep: Math.max(1, party.bossMaxHp * 0.03),
+          }}
+        />
         <Bar v={party.bossHp} max={party.bossMaxHp} color={won ? "#f0b429" : "#e5484d"} h="h-4" shine />
         <div className="mt-1 text-right text-[10px] text-dim tabular-nums">{fmt(Math.max(0, party.bossHp))} / {fmt(party.bossMaxHp)} HP</div>
       </div>

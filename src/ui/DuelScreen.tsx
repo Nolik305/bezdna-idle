@@ -4,6 +4,7 @@ import { SKILLS, mmrRank } from "../game/data";
 import { fmt, getStats } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { HeroArt } from "./art";
+import { BattleStage } from "./BattleStage";
 import { useVk, type VkLeaderboardItem } from "../platform/vk";
 
 function nextRank(mmr: number): { name: string; at: number } | null {
@@ -152,39 +153,18 @@ export function DuelScreen() {
     return (
       <div className="flex flex-col gap-3">
         <div className="panel relative overflow-hidden">
-          <div className="absolute inset-0 pointer-events-none"
-            style={{ background: "radial-gradient(420px 240px at 50% 30%, rgba(229,72,77,0.12), transparent 70%)" }} />
           <div className="relative px-4 pt-3 flex items-center justify-between">
             <span className="font-display text-[13px] tracking-wide text-blood flex items-center gap-1.5"><Icon n="crossed" className="w-4 h-4" />ДУЭЛЬ</span>
             <span className="text-[10px] text-dim">MMR на кону</span>
           </div>
-          <div className="relative h-44">
-            <div className="absolute inset-0 flex items-center justify-between px-3">
-              <div className="w-26 h-32">
-                <div style={{ animation: `lungeR ${Math.max(0.35, 1 / stats.as)}s ease-in-out infinite` }}>
-                  <div className="h-32"><HeroArt classId={s.hero.classId} equip={s.equip} /></div>
-                </div>
-              </div>
-              <span className="font-display text-blood/40 text-xl select-none">VS</span>
-              {foe && (
-                <div className="w-26 h-32">
-                  <div style={{ animation: `lungeL ${Math.max(0.35, 1 / foe.as)}s ease-in-out infinite` }}>
-                    <div className="h-32"><HeroArt classId={foe.classId} /></div>
-                  </div>
-                </div>
-              )}
-            </div>
-            {/* fx */}
-            <div className="absolute inset-0 pointer-events-none">
-              {D.fx.map(f => (
-                <span key={f.id}
-                  className={`fx-float absolute text-outline font-bold ${f.kind === "crit" ? "text-gold2 font-display text-2xl" : f.kind === "hurt" ? "text-blood text-sm" : "text-fog text-base"}`}
-                  style={{ left: f.x + "%", top: f.y + "%" }}>
-                  {f.text}
-                </span>
-              ))}
-            </div>
-          </div>
+          <BattleStage
+            tint="#e5484d"
+            height="h-44"
+            vs="text-blood/40"
+            hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as }}
+            foe={{ node: foe ? <HeroArt classId={foe.classId} /> : null, className: "w-26 h-32", as: foe?.as }}
+            fx={D.fx}
+          />
           <div className="relative px-4 pb-3 space-y-2">
             <div>
               <div className="flex justify-between text-[10px] mb-0.5">

@@ -1,51 +1,16 @@
-import { useEffect, useRef } from "react";
 import { useGame } from "../game/useGame";
 import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES } from "../game/data";
 import { fmt, xpNeed, mobLevel, xpLevelCut } from "../game/logic";
 import { Icon } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
-
-const fxStyle: Record<string, string> = {
-  dmg: "text-fog text-base font-bold",
-  crit: "text-gold2 font-display text-2xl",
-  hurt: "text-blood text-sm font-bold",
-  heal: "text-arc font-display text-xl",
-  gold: "text-gold text-sm font-bold",
-  xp: "text-arc text-xs font-bold",
-  combo: "text-r3 font-display text-3xl font-bold drop-shadow-lg",
-};
+import { BattleStage } from "./BattleStage";
 
 export function BattleScreen() {
   const { s, d, stats } = useGame();
   const B = s.battle;
   const zone = ZONES[B.zone];
   const e = B.enemy;
-  const artRef = useRef<HTMLDivElement>(null);
-  const heroRef = useRef<HTMLDivElement>(null);
-  const lastFx = useRef(0);
-
-  useEffect(() => {
-    const f = B.fx[0];
-    if (f && f.id !== lastFx.current) {
-      lastFx.current = f.id;
-      const target = f.kind === "hurt" ? artRef.current : heroRef.current;
-      const attacker = f.kind === "hurt" ? heroRef.current : artRef.current;
-      if (target) { target.classList.remove("anim-shake", "anim-lunge-left", "anim-lunge-right"); void target.offsetWidth; target.classList.add("anim-shake"); }
-      if (attacker && (f.kind === "dmg" || f.kind === "crit" || f.kind === "hurt")) {
-        const lungeClass = f.kind === "hurt" ? "anim-lunge-left" : "anim-lunge-right";
-        attacker.classList.remove("anim-lunge-left", "anim-lunge-right");
-        void attacker.offsetWidth;
-        attacker.classList.add(lungeClass);
-      }
-      // Добавляем анимацию урона для героя
-      if (f.kind === "hurt" && heroRef.current) {
-        heroRef.current.classList.remove("hero-hurt");
-        void heroRef.current.offsetWidth;
-        heroRef.current.classList.add("hero-hurt");
-      }
-    }
-  }, [B.fx]);
 
   const skills = SKILLS.filter(k => k.classId === s.hero.classId);
   const toBoss = B.wave % 10 === 0 ? 0 : 10 - (B.wave % 10);
@@ -82,8 +47,6 @@ export function BattleScreen() {
 
       {/* enemy arena */}
       <div className="panel relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none"
-          style={{ background: `radial-gradient(420px 240px at 50% 30%, ${zone.tint}1f, transparent 70%)` }} />
         <div className="relative px-4 pt-3">
           <div className="flex items-center justify-between">
             <div className="font-display text-[13px] tracking-wide" style={{ color: zone.tint }}>
@@ -103,6 +66,14 @@ export function BattleScreen() {
                 <> · опыт ×{xpLevelCut(s.hero.level, mobLevel(B.zone, B.wave)).toFixed(2)}</>
               )}
             </span>
+            {!!e?.pierce && (
+              <>
+                <span className="text-dim/60">·</span>
+                <span title="Тварь игнорирует часть брони: чем глубже кольцо, тем меньше реально работает собранная защита">
+                  броня пробита на {(e.pierce * 100).toFixed(0)}%
+                </span>
+              </>
+            )}
             <span className="text-dim/60">·</span>
             <span>
               кольцо {FARM_LOOP_START}–{zone.endless ? FARM_LOOP_END_ABYSS : FARM_LOOP_END}
@@ -117,35 +88,20 @@ export function BattleScreen() {
           </div>
         </div>
 
-        <div className="relative h-52 flex items-end justify-center gap-2 px-5">
-          {e && (
-            <>
-              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-56 h-6 rounded-full pointer-events-none"
-                style={{ background: `radial-gradient(closest-side, ${zone.tint}55, transparent 75%)`, filter: "blur(2px)" }} />
-              <div ref={heroRef} className="relative z-10 w-24 h-32 shrink-0 anim-battle-idle hero-idle">
-                <HeroArt classId={s.hero.classId} equip={s.equip} />
-              </div>
-              <div ref={artRef} className={`relative z-10 shrink-0 anim-battle-idle ${e.boss ? "w-36 h-36" : "w-32 h-32"}`}>
-                <MonsterArt k={e.key} boss={e.boss} zone={B.zone} />
-              </div>
-              {/* poison indicator */}
-              {B.dotT > 0 && (
-                <div className="absolute top-2 left-3 flex items-center gap-1 text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40">
-                  <Icon n="venom" className="w-3 h-3" />ЯД {Math.ceil(B.dotT)}с
-                </div>
-              )}
-              {/* fx layer */}
-              <div className="absolute inset-0 pointer-events-none">
-                {B.fx.map(f => (
-                  <span key={f.id} className={`fx-float absolute ${fxStyle[f.kind]} text-outline`}
-                    style={{ left: f.x + "%", top: f.y + "%" }}>
-                    {f.text}
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+      {/* arena: герой против твари */}
+      <BattleStage
+        tint={zone.tint}
+        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32" }}
+        foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32" }}
+        fx={B.fx}
+      >
+        {/* poison indicator */}
+        {B.dotT > 0 && (
+          <div className="absolute top-2 left-3 flex items-center gap-1 text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40">
+            <Icon n="venom" className="w-3 h-3" />ЯД {Math.ceil(B.dotT)}с
+          </div>
+        )}
+      </BattleStage>
 
         <div className="relative px-4 pb-3">
           {e && (
@@ -180,7 +136,13 @@ export function BattleScreen() {
           </div>
           <div className="flex-1">
             <div className="font-display text-[14px] text-blood tracking-wide">ВЫ ПАЛИ</div>
-            <div className="text-[10px] text-dim">Автовоскрешение · совет: качните пассивки или спуститесь ниже</div>
+            {/* Отлёжка растёт, пока волна не пройдена — игроку надо показать причину,
+                иначе таймер 30 с выглядит багом после привычных 3 с. */}
+            <div className="text-[10px] text-dim">
+              {(B.deathStreak || 0) > 1
+                ? <>Волна {B.deathWave} тебя держит · отлёжка растёт с каждой смертью подряд — качни пассивки, собери броню или спускись ниже</>
+                : <>Автовоскрешение · совет: качните пассивки или спуститесь ниже</>}
+            </div>
           </div>
           <div className="text-right shrink-0">
             <div className="font-display text-2xl text-fog tabular-nums leading-none">{Math.ceil(B.respawnT)}</div>

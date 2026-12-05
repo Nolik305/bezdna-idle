@@ -93,7 +93,7 @@ function SharpenPanel() {
       <p className="text-[10px] text-dim/80 mb-2 leading-snug">
         Бонус привязан к <b className="text-fog">слоту</b>, а не к шмотке: надели новый предмет — заточка осталась. Работает только когда слот занят.
         Точатся только база — урон, HP и броня предмета; крит и проценты заточка не множит.
-        Стоимость попытки растёт с уровнем: от <b className="text-gold">{SHARPEN_COST_GOLD} золота</b> и <b className="text-fog">1 камня</b>.
+        Стоимость попытки растёт с уровнем: от <b className="text-gold">{SHARPEN_COST_GOLD} золота</b> и <b className="text-fog">{sharpenStones(0)} камней</b>.
         Шанс зависит от <b className="text-fog">качества камня</b> и падает с уровнем заточки. Эпик и легендарный — дроп только в Бездне.
       </p>
       <div className="text-[10px] text-dim mb-2 flex flex-wrap gap-1">
@@ -331,7 +331,9 @@ export function HeroTab() {
     { l: "Крит шанс", v: stats.crit.toFixed(1) + "%", c: "#4cc3ff" },
     { l: "Крит урон", v: stats.critDmg.toFixed(0) + "%", c: "#4cc3ff" },
     { l: "Здоровье", v: fmt(stats.maxHp), c: "#e5484d" },
-    { l: "Броня", v: `${fmt(stats.armor)} (${(stats.mit * 100).toFixed(0)}%)`, c: "#9aa4b2" },
+    // Проценты снятия считаются по уровню твари в текущем бою (mitigationAt),
+    // поэтому «60%» в Герое и в Бездне — разные числа: подписываем, от чего они.
+    { l: "Броня (от твари в бою)", v: `${fmt(stats.armor)} · −${(stats.mit * 100).toFixed(0)}%`, c: "#9aa4b2" },
     { l: "Реген HP", v: stats.regen.toFixed(2) + "%/с", c: "#4ade80" },
     { l: "Вампиризм", v: stats.lifesteal.toFixed(1) + "% урона", c: "#ff6b8d" },
     { l: "Уклонение", v: stats.dodge.toFixed(1) + "%", c: "#c084fc" },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, sharpenGoldCost, sharpenStones } from "./data";
-import { newGame, reducer, getStats, migrateState, loadGame, mobLevel, xpLevelCut, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, sharpenGoldCost, sharpenStones, SETS } from "./data";
+import { newGame, reducer, getStats, migrateState, loadGame, mobLevel, xpLevelCut, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS } from "./logic";
 import type { GameState } from "./types";
 
 describe("progression balance and class passives", () => {
@@ -453,12 +453,75 @@ describe("resources & crafting", () => {
   });
 
   it("gear item power hierarchy: abyss > legend at equal ilvl (abyss is the cap)", () => {
-    for (let i = 0; i < 50; i++) {
-      const leg = genItem(50, 4, "mage", 0, 3000 + i);
-      const abyss = genAbyssItem(50, 4000 + i, "mage", 30);
-      // Бездна — кап: фиксированно выше сгенерированной легенды того же ilvl.
-      expect(itemPower({ ...abyss, rarity: 5 } as any)).toBeGreaterThan(itemPower({ ...leg, rarity: 4 } as any));
+    // Слот обязательно фиксировать с обеих сторон: оружие всегда дороже
+    // амулета, и сравнение случайных слотов меряло удачу броска, а не редкость.
+    for (const base of ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring"] as const) {
+      for (const ilvl of [20, 50, 84, 130]) {
+        let bestLegend = 0;
+        for (let i = 0; i < 40; i++) {
+          bestLegend = Math.max(bestLegend, itemPower(genItem(ilvl, 4, "mage", 0, 3000 + i, base) as any));
+        }
+        const abyss = itemPower(genAbyssItem(ilvl, 4000, "mage", 20, base) as any);
+        expect(abyss).toBeGreaterThan(bestLegend);
+      }
     }
+  });
+
+  it("ни одна сгенерированная вещь не съедает потолок стата целиком", () => {
+    // Проценты — доля бюджета героя (SATURATION считает весь билд), поэтому
+    // потолок аффиксы на предмете есть всегда. До правки перчатки Бездны на
+    // 20-й волне давали as 121 при soft-потолке 70 на всё.
+    const caps = { dmgPct: 30, hpPct: 24, crit: 20, critDmg: 65, as: 16, goldPct: 32, xpPct: 32, luck: 16, regen: 0.4 };
+    for (const ilvl of [1, 30, 80, 130, 200]) {
+      for (let i = 0; i < 300; i++) {
+        const items = [
+          genItem(ilvl, 0, "mage", 40, i),
+          genItem(ilvl, 4, "mage", 40, i),
+          genAbyssItem(ilvl, 1000 + i, "mage", 20),
+          genSetItem(SETS[0].id, ilvl, "mage", 2000 + i),
+        ];
+        for (const it of items) {
+          for (const [key, v] of Object.entries(it.stats)) {
+            const cap = caps[key as keyof typeof caps];
+            if (cap === undefined) continue;
+            expect(v ?? 0).toBeLessThanOrEqual(cap + 1e-6);
+          }
+        }
+      }
+    }
+  });
+
+  it("ilvl добычи Портала стоит на шкале фермы, а не на уровне героя", () => {
+    const s = { ...newGame(), zones: 6 };
+    s.hero.level = 26;
+    // Прежняя формула: 26*4 + 20*2 + 8 + 2*6 = 164 — лут одиннадцатой зоны
+    // игроку, прошедшему пять. Премия Портала остаётся, но ограничена.
+    const drop = portalIlvl(s, 20, 2);
+    expect(drop).toBeGreaterThan(progressIlvl(s, 0));
+    expect(drop).toBeLessThan(100);
+    const maxed = { ...s, zones: ZONES.length };
+    const premium = portalIlvl(maxed, RUN_WAVES, PORTAL_MAX_DEPTH) - progressIlvl(maxed, 0);
+    expect(premium).toBeLessThanOrEqual(PORTAL_MAX_DEPTH * 2.5 + RUN_WAVES * 0.5 + 1);
+  });
+
+  it("сейв с раздутым лутом приезжает уже порезанным", () => {
+    // Правка генератора не лечит тех, кто такой лут уже носит: рюкзак и
+    // экипировка проходят через тот же потолок при загрузке.
+    const s = newGame();
+    s.hero.level = 26;
+    const junk = { uid: 1, base: "gloves", name: "Когтистые перчатки Бездны", rarity: 5, ilvl: 120, abyss: true, sell: 1, stats: { as: 71.5, crit: 35.8, dmgPct: 53.6, critDmg: 62.6 } };
+    s.inv = [junk as never];
+    s.equip.weapon = { ...junk, uid: 2, base: "weapon", stats: { dmg: 224.2, crit: 57.5, dmgPct: 129.3, critDmg: 115 } } as never;
+    const out = migrateState(s);
+    const inv = out.inv[0]!;
+    const worn = out.equip.weapon!;
+    expect(inv.stats.as!).toBeLessThanOrEqual(16);
+    expect(inv.stats.dmgPct!).toBeLessThanOrEqual(30);
+    expect(worn.stats.crit!).toBeLessThanOrEqual(20);
+    expect(worn.stats.dmgPct!).toBeLessThanOrEqual(30);
+    // Флэт не режется: он и есть шкала ilvl.
+    expect(worn.stats.dmg).toBeGreaterThan(200);
+    expect(getStats(out as never).dps).toBeLessThan(4000);
   });
 
   it("abyss items scale with wave (endgame cap without runaway inflation)", () => {

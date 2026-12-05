@@ -16,7 +16,7 @@ import {
   RESOURCES, RESOURCE_ICON, ZONE_RESOURCES, CRAFT_RECIPES, EXPEDITION_RUNE_RECIPES,
   EXPEDITION_MAX_TIER, EXPEDITION_TIERS, expeditionDef, expeditionHpMult, expeditionDmgMult,
   expeditionGoldMult, expeditionXpMult, expeditionShardMult, expeditionBloodChance,
-  expeditionPetXp, RUNE_TIER_STAT_MULT, rollSockets, GEAR_SOCKET_SLOTS,
+  expeditionPetXp, RUNE_TIER_STAT_MULT, rollSockets, GEAR_SOCKET_SLOTS, clampItemAffixes,
   activeSeasonalEvent, type SeasonalEventDef,
   type SetDef,
   // === НОВЫЕ ИМПОРТЫ ===
@@ -659,7 +659,7 @@ export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: n
   const name = `${def.name}: ${SET_PIECE_NAMES[base]}`;
   const sell = Math.round(60 + ilvl * 3);
   const sockets = rollSockets(4);
-  return { uid, base, name, rarity: 4, ilvl, stats, sell, set: def.id, ...(sockets > 0 ? { sockets } : {}) };
+  return clampItemAffixes({ uid, base, name, rarity: 4, ilvl, stats, sell, set: def.id, ...(sockets > 0 ? { sockets } : {}) });
 }
 
 /* =============== enemies =============== */
@@ -847,7 +847,7 @@ function finishParty(st: GameState, win: boolean) {
   if (pool.length) {
     const set = pool[Math.floor(Math.random() * pool.length)];
     st.uidSeq += 1;
-    const item = genSetItem(set.id, st.hero.level * 3 + party.tier * 8, st.hero.classId, st.uidSeq);
+    const item = genSetItem(set.id, progressIlvl(st, party.tier * 4), st.hero.classId, st.uidSeq);
     party.reward.setItem = item.name;
     st.totals.items += 1;
     st.totals.setPieces += 1;
@@ -1009,30 +1009,63 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
   return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp: 0, lvl: mobLvl, pierce };
 }
 
-/** предмет Сета Бездны (редкость «Бездна», кап: ilvl-шкала ×4.4 + рост от волны + до 3 гнёзд) */
+/**
+ * предмет Сета Бездны (редкость «Бездна», до 3 гнёзд). Кап над легендой того же
+ * ilvl — структурный: флэт считается по общей шкале statValue(ilvl) с
+ * множителем редкости 4.4 против 3.2 у легенды. Проценты берутся из фикс-
+ * таблицы Бездны и режутся AFFIX_CAP, как и у остального лута: раньше на них
+ * же действовала волновая «подушка» ×(1+ilvl/80), и перчатки на 20-й волне
+ * выдавали as 121 — весь потолок скорости атаки героя в одной строке.
+ */
 export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number, forceBase?: BaseSlot): Item {
   const bases = Object.keys(ABYSS_SET) as BaseSlot[];
   const base = forceBase ?? bases[Math.floor(Math.random() * bases.length)];
   const def = ABYSS_SET[base]!;
-  // Кап: фикс-база таблицы ABYSS_SET × (4.4/3.2) поверх легенды + рост от волны
-  // (+6%/волна) + волновая «подушка» под высокий ilvl: ilvl-лут растёт статами
-  // быстрее фикс-таблицы, поэтому добавляем ×(1+ilvl/80) — при равном ilvl
-  // Бездна всегда сильнее легенды, но без убегания в космос на низких волнах.
-  const scale = RARITY[5].mult / RARITY[4].mult * (1 + wave * 0.06) * (1 + ilvl / 80);
+  // Рост волны живёт в ilvl добычи (portalIlvl), а не в отдельной подушке:
+  // иначе одна и та же глубина удорожается дважды. Небольшая надбавка остаётся
+  // только на флэт — она и есть заметка «чем глубже, тем жирнее добыча».
+  const waveBonus = 1 + Math.min(Math.max(0, wave), RUN_WAVES) * 0.015;
+  const flat: StatKey[] = ["dmg", "hp", "armor"];
+  const pctRatio = RARITY[5].mult / RARITY[4].mult;
   const stats: Partial<Record<StatKey, number>> = {};
   for (const [k, v] of Object.entries(def.stats)) {
-    let val = (v ?? 0) * scale;
-    if (k === "dmg") val *= classId === "mage" ? 1.2 : 0.95;
-    // Базовый шанс крита с пушки — это шанс, а не урон: волна не должна
-    // превращать его в 30% сами по себе, растёт только вместе с ilvl и медленно.
-    if (k === "crit" && base === "weapon") val = (v ?? 0) * (1 + ilvl / 200);
-    stats[k as StatKey] = Math.round(val * 10) / 10;
+    const key = k as StatKey;
+    let val = flat.includes(key)
+      ? statValue(key, ilvl) * RARITY[5].mult * waveBonus
+      : (v ?? 0) * pctRatio;
+    if (key === "dmg") val *= classId === "mage" ? 1.2 : 0.95;
+    // Базовый шанс крита с пушки — это шанс, а не урон: он не растёт ни от
+    // редкости, ни от волны, иначе легендарная пушка сама выдаёт потолок крита.
+    if (key === "crit" && base === "weapon") val = (v ?? 0) * (1 + ilvl / 200);
+    stats[key] = Math.round(val * 10) / 10;
   }
   const name = base === "weapon"
     ? (classId === "mage" ? "Жезл Пожирателя" : "Лук Пустоты")
     : def.name;
   const sockets = rollSockets(5);
-  return { uid, base, name, rarity: 5, ilvl, stats, sell: 400 + ilvl * 6, abyss: true, ...(sockets > 0 ? { sockets } : {}) };
+  return clampItemAffixes({ uid, base, name, rarity: 5, ilvl, stats, sell: 400 + ilvl * 6, abyss: true, ...(sockets > 0 ? { sockets } : {}) });
+}
+
+/**
+ * ilvl «под прогресс героя»: та же шкала, по которой ферма выдаёт лут
+ * (autoIlvl от пройденных зон), плюс премия источника. Раньше награды
+ * забегов считали ilvl от уровня героя (×3 и ×4), и формула разъезжалась
+ * с зоной в разы: лут одиннадцатой зоны игроку, застрявшему на первой.
+ */
+export function progressIlvl(st: GameState, bonus: number): number {
+  const prog = Math.max(0, Math.min(ZONES.length - 1, (st.zones || 1) - 1));
+  return Math.round(autoIlvl(prog, 10, true) + bonus);
+}
+
+/**
+ * Уровень добычи Портала. Прежняя формула (hero.level*4 + wave*2 + depth*6)
+ * отрывала лут от прогрессии: на 26-м уровне, стоя на первой зоне, игрок
+ * получал ilvl 120–158. Портал остаётся щедрее фермы, но стоит на её шкале:
+ * база от пройденных зон плюс премия за глубину и за волну.
+ */
+export function portalIlvl(st: GameState, wave: number, depth: number): number {
+  return progressIlvl(st, Math.min(Math.max(1, depth), PORTAL_MAX_DEPTH) * 2.5
+    + Math.min(Math.max(0, wave), RUN_WAVES) * 0.5);
 }
 
 /* =============== ДУЭЛИ =============== */
@@ -1360,7 +1393,7 @@ function runKill(st: GameState) {
   };
   if (st.run.kind === "portal") {
     // Портал Бездны: щедрый лут, сеты Бездны, шанс крови
-    const ilvl = st.hero.level * 4 + st.run.wave * 2;
+    const ilvl = portalIlvl(st, st.run.wave, st.run.depth);
     if (wasBoss) {
       st.uidSeq += 1;
       giveItem(genAbyssItem(ilvl + 6, st.uidSeq, st.hero.classId, st.run.wave));
@@ -1468,7 +1501,7 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     const depth = st.run.depth;
     st.hero.gems += 12 + depth * 3;
     st.uidSeq += 1;
-    const it = genAbyssItem(st.hero.level * 4 + reached * 2 + 8 + depth * 6, st.uidSeq, st.hero.classId, reached);
+    const it = genAbyssItem(portalIlvl(st, reached, depth), st.uidSeq, st.hero.classId, reached);
     st.totals.items += 1;
     if (autoSellItem(st, it)) { /* автопродажа уже выдала золото */ }
     else if (st.inv.length < INV_CAP) { st.inv = [...st.inv, it]; toast(st, `Награда Портала: ${it.name}`, "loot"); }
@@ -1479,7 +1512,7 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
       if (pool.length) {
         const sdef = pool[Math.floor(Math.random() * pool.length)];
         st.uidSeq += 1;
-        const sit = genSetItem(sdef.id, st.hero.level * 3 + depth * 10, st.hero.classId, st.uidSeq);
+        const sit = genSetItem(sdef.id, portalIlvl(st, reached, depth) + 4, st.hero.classId, st.uidSeq);
         st.totals.items += 1; st.totals.setPieces += 1;
         if (autoSellItem(st, sit)) { /* автопродажа уже выдала золото */ }
         else if (st.inv.length < INV_CAP) {
@@ -3041,7 +3074,9 @@ export function reducer(s: GameState, a: Action): GameState {
 
       // 2. Item (10% chance)
       if (Math.random() < 0.1) {
-        const newItem = genItem(gb.level, gb.level, s.hero.classId as ClassId, getStats(s).luck, s.uidSeq);
+        // ilvl по шкале прогресса: раньше сюда попадал сам номер рейда, и
+        // легендарка с босса на 450к хп выходила уровнем 3-5.
+        const newItem = genItem(progressIlvl(s, (gb.level || 1) * 4), 4, s.hero.classId as ClassId, getStats(s).luck, s.uidSeq);
         if (newItem) {
           newState.inv = [...newState.inv, newItem];
           toast(newState, `Награда рейда: ${newItem.name}!`, "gem");
@@ -3734,14 +3769,18 @@ export function migrateState(input: GameState): GameState {
   // содержать их, и тогда UI/редьюсер упадут (s.totals.kills, s.inv, s.daily.date…).
   // Берём отсутствующие поля из эталонного newGame().
   const ref = newGame();
+  // Сейвы, нажитые до AFFIX_CAP: в рюкзаке лежат вещи с as 121 и dmgPct 129 в
+  // одной строке. Одной генерацией это не лечится — игрок уже ходит с таким
+  // набором, поэтому режем аффиксы и у сохранённых вещей. ilvl не трогаем:
+  // престиж роняет уровень, и «лишний» ilvl под него был бы потерей лута.
   if (!s.inv) s.inv = [];
-  s.inv = s.inv.map(item => ({ ...item, sell: itemSellValue(item) }));
+  s.inv = s.inv.map(item => clampItemAffixes({ ...item, sell: itemSellValue(item) }));
   if (!s.skills) s.skills = {};
   if (!s.passives) s.passives = {};
   if (!s.equip) s.equip = ref.equip;
   for (const slot of SLOTS) {
     const item = s.equip[slot];
-    if (item) s.equip[slot] = { ...item, sell: itemSellValue(item) };
+    if (item) s.equip[slot] = clampItemAffixes({ ...item, sell: itemSellValue(item) });
   }
   if (!s.totals) s.totals = { ...ref.totals };
   if (!s.hero) s.hero = { ...ref.hero };

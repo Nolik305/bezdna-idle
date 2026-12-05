@@ -289,6 +289,41 @@ const scaledStatValue = (key: StatKey, ilvl: number, rarity: Rarity, slot?: Base
   return v;
 };
 
+/**
+ * Потолок ПРОЦЕНТНОЙ аффиксы на одной вещи при полном ilvl. Проценты — это не
+ * шкала предмета, а доля бюджета героя: SATURATION в logic.ts считает потолок
+ * всего билда (as 70/160, critDmg 320/900, regen 0.8/2.0), поэтому одна вещь не
+ * имеет права съесть его целиком. До этой правки перчатки Бездны на 20-й волне
+ * давали as 121 — весь потолок скорости атаки в одной строке (замер сейва:
+ * четыре надетые вещи поднимали дпс с 138 до 8 900).
+ * Флэт (dmg/hp/armor) не ограничиваем: он и есть шкала ilvl.
+ */
+export const AFFIX_CAP: Partial<Record<StatKey, number>> = {
+  dmgPct: 30, hpPct: 24, crit: 20, critDmg: 65, as: 16,
+  goldPct: 32, xpPct: 32, luck: 16, regen: 0.4,
+};
+
+/** На нулевом ilvl разрешена половина потолка, полный — к 160: апгрейд остаётся виден. */
+export function affixCapAt(key: StatKey, ilvl: number): number {
+  const cap = AFFIX_CAP[key];
+  if (cap === undefined) return Infinity;
+  return Math.round(cap * (0.5 + 0.5 * Math.min(1, Math.max(0, ilvl) / 160)) * 10) / 10;
+}
+
+/** Режет аффиксы предмета по потолку. Применяется и к новым дропам, и к сейвам. */
+export function clampItemAffixes(it: Item): Item {
+  const stats: Partial<Record<StatKey, number>> = {};
+  let changed = false;
+  for (const [key, raw] of Object.entries(it.stats)) {
+    const v = Number(raw) || 0;
+    const cap = affixCapAt(key as StatKey, it.ilvl);
+    const cut = v > cap ? cap : v;
+    if (cut !== v) changed = true;
+    stats[key as StatKey] = cut;
+  }
+  return changed ? { ...it, stats } : it;
+}
+
 export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck: number, uid: number, forceBase?: BaseSlot): Item {
   const rarity = rollRarity(minRarity, luck);
   const base = forceBase ?? (Object.keys(SLOT_STATS) as BaseSlot[])[Math.floor(Math.random() * 7)];
@@ -322,7 +357,7 @@ export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck:
   }
   const sell = Math.round(Math.pow(rarity + 1, 2.1) * 9 + ilvl * 1.4);
   const sockets = rollSockets(rarity);
-  return { uid, base, name, rarity, ilvl, stats, sell, ...(sockets > 0 ? { sockets } : {}) };
+  return clampItemAffixes({ uid, base, name, rarity, ilvl, stats, sell, ...(sockets > 0 ? { sockets } : {}) });
 }
 
 export const INV_CAP = 40;

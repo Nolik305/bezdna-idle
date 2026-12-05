@@ -39,26 +39,32 @@ function ScreenFallback() {
 type Tab = "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
 type ActiveScreen = Tab | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social";
 
-function CloudBadge() {
+function CloudBadge({ onOpen }: { onOpen: () => void }) {
   const { inVk, cloudStatus, cloudDetail } = useVk();
   if (!inVk) return null;
   const map: Record<string, { c: string; label: string }> = {
     syncing: { c: "#f0b429", label: "⏳" },
     saved: { c: "#3fd0b6", label: "☁️" },
     error: { c: "#e5484d", label: "⚠️" },
+    conflict: { c: "#f0b429", label: "⚠️" },
     offline: { c: "#8b98a9", label: "⚪" },
   };
   const st = map[cloudStatus] ?? map.offline;
+  const text = cloudStatus === "saved" ? "сохранено"
+    : cloudStatus === "syncing" ? "сохр…"
+    : cloudStatus === "conflict" ? "конфликт"
+    : cloudStatus === "error" ? (cloudDetail || "ошибка") : "офлайн";
   return (
-    <div className="flex items-center gap-1 text-[9px] leading-none"
+    <button type="button" onClick={onOpen} disabled={cloudStatus !== "conflict"}
+      className={`flex items-center gap-1 text-[9px] leading-none ${cloudStatus === "conflict" ? "cursor-pointer underline decoration-dotted underline-offset-2" : "cursor-default"}`}
       style={{ color: st.c }} title={cloudDetail}>
       <span className="text-[11px]">{st.label}</span>
-      <span className="font-semibold">{cloudStatus === "saved" ? "сохранено" : cloudStatus === "syncing" ? "сохр…" : cloudStatus === "error" ? (cloudDetail || "ошибка") : "офлайн"}</span>
-    </div>
+      <span className="font-semibold">{text}</span>
+    </button>
   );
 }
 
-function HUD() {
+function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
   const { s, stats } = useGame();
   const { user } = useVk();
   const cls = CLASSES[s.hero.classId];
@@ -116,7 +122,7 @@ function HUD() {
           <div className="flex items-center gap-1 justify-end text-mana font-bold text-[13px] tabular-nums">
             <Icon n="gem" className="w-3.5 h-3.5" filled />{fmt(s.hero.gems)}
           </div>
-          <CloudBadge />
+          <CloudBadge onOpen={onCloudOpen} />
         </div>
       </div>
     </div>
@@ -198,9 +204,70 @@ function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => 
   );
 }
 
+/**
+ * Облако и устройство спорят о том, чей прогресс настоящий. Если игрок открыл
+ * игру ещё на одном устройстве, локальный сейв отстаёт, и сервер отклоняет его
+ * подряд. Молча показывать «ошибка» нельзя: игрок час играет состояние, которое
+ * никуда не сохранится, и теряет его при первой перезагрузке.
+ */
+function CloudConflictSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { s, d } = useGame();
+  const { cloudConflict, pullCloudState, pushLocalOverCloud } = useVk();
+  const [busy, setBusy] = useState<"" | "pull" | "push">("");
+  const [failed, setFailed] = useState(false);
+  if (!open || !cloudConflict) return null;
+  const pull = async () => {
+    setBusy("pull"); setFailed(false);
+    const cloud = await pullCloudState();
+    setBusy("");
+    if (cloud) { d({ type: "HYDRATE_STATE", state: cloud }); onClose(); }
+    else setFailed(true);
+  };
+  const push = async () => {
+    setBusy("push"); setFailed(false);
+    const ok = await pushLocalOverCloud(s);
+    setBusy("");
+    if (!ok) setFailed(true); else onClose();
+  };
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/75 grid place-items-center p-4" onClick={onClose}>
+      <div className="panel anim-pop w-full max-w-sm p-5" onClick={e => e.stopPropagation()}>
+        <div className="font-display text-[15px] text-gold">Облако и это устройство разошлись</div>
+        <div className="mt-2 text-[12px] text-fog leading-relaxed">
+          {cloudConflict === "revision"
+            ? "Сейв этого устройства устарел: с момента загрузки в облако записалось другое сохранение."
+            : "В облаке больше прогресса, чем на этом устройстве — обычно так бывает, когда играете и на телефоне, и на компьютере."}
+        </div>
+        <div className="mt-1.5 text-[11px] text-dim">Сохранение с этого устройства приостановлено, пока вы не выберете, что считать настоящим.</div>
+        {failed && <div className="mt-2 text-[11px] text-blood">Не получилось: облако не ответило. Попробуйте ещё раз.</div>}
+        <div className="mt-4 flex flex-col gap-2">
+          <button onClick={() => void pull()} disabled={busy !== ""}
+            className="px-3 py-2.5 rounded-xl font-display text-[12px] text-ink bg-gold border border-gold/50 disabled:opacity-60">
+            {busy === "pull" ? "Загружаю…" : "Взять облачный сейв"}
+          </button>
+          <div className="text-[10px] text-dim -mt-1">Текущая сессия на этом устройстве будет заменена.</div>
+          <button onClick={() => void push()} disabled={busy !== ""}
+            className="px-3 py-2.5 rounded-xl font-display text-[12px] text-fog border border-blood/50 bg-blood/10 disabled:opacity-60">
+            {busy === "push" ? "Записываю…" : "Записать этот прогресс поверх облака"}
+          </button>
+          <div className="text-[10px] text-dim -mt-1">Облачный сейв будет перезаписан, отменить нельзя.</div>
+          <button onClick={onClose} className="px-3 py-2 rounded-xl text-[12px] text-dim">
+            Позже
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Shell() {
   const { s, cloudBooted, cloudUnreachable, playOffline } = useGame();
+  const { cloudConflict } = useVk();
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active || s.modal?.t === "runpick" ? "run" : "battle");
+  const [conflictOpen, setConflictOpen] = useState(false);
+  // Новый конфликт ("" → причина) снова открывает подсказку; закрытая подсказка
+  // при том же конфликте не всплывает назойливым повтором.
+  useEffect(() => { if (cloudConflict) setConflictOpen(true); }, [cloudConflict]);
   if (!cloudBooted) return <LoadingScreen unreachable={cloudUnreachable} onPlayOffline={playOffline} />;
   return (
     <div className="h-full flex flex-col bg-dungeon bg-noise relative select-none" onContextMenu={e => e.preventDefault()}>
@@ -210,7 +277,7 @@ function Shell() {
       <div className="torch w-52 h-52 bg-gold/12 bottom-10 -left-20" style={{ animationDelay: "-4s" }} />
 
       <div className="relative z-10 h-full max-w-md mx-auto w-full flex flex-col">
-        <div className="px-3 pt-2"><HUD /></div>
+        <div className="px-3 pt-2"><HUD onCloudOpen={() => setConflictOpen(true)} /></div>
         <main className="flex-1 overflow-y-auto scroll-slim overscroll-contain px-3 py-3">
           <div key={activeScreen} className="anim-rise">
             <Suspense fallback={<ScreenFallback />}>
@@ -240,6 +307,7 @@ function Shell() {
       </div>
       <Toasts />
       <Modals />
+      <CloudConflictSheet open={conflictOpen} onClose={() => setConflictOpen(false)} />
       <ChatPanel />
     </div>
   );

@@ -58,7 +58,7 @@ export interface DuelResultReport {
   opponent_mmr: number;
 }
 
-export type CloudStatus = "offline" | "syncing" | "saved" | "error";
+export type CloudStatus = "offline" | "syncing" | "saved" | "error" | "conflict";
 
 // Кастомный контент, созданный админом. Может быть отдельным предметом ('item')
 // или целым сетом ('set'). Поля data — в терминах типов игры (Item / SetDef).
@@ -83,6 +83,12 @@ interface VkContextValue {
   leaderboard: VkLeaderboardItem[];
   cloudStatus: CloudStatus;
   cloudDetail: string;
+  /** Причина, по которой облако отказалось принимать сейв этого устройства: "" — конфликта нет. */
+  cloudConflict: "" | "revision" | "progress";
+  /** Взять сейв из облака и играть дальше от него (несинхронизированный локальный прогресс теряется). */
+  pullCloudState: () => Promise<GameState | null>;
+  /** Записать сейв этого устройства поверх облака разово, с обходом защиты от отката. */
+  pushLocalOverCloud: (state: GameState) => Promise<boolean>;
   diag: string;
   initStage: string;
   showRewardedAd: (rewardKind: string) => Promise<RewardGrant | null>;
@@ -259,6 +265,13 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const stateRevision = useRef(0);
   const saveQueue = useRef<{ state: GameState; waiters: Array<(saved: boolean) => void> } | null>(null);
   const saveRunning = useRef(false);
+  const [cloudConflict, setCloudConflict] = useState<"" | "revision" | "progress">("");
+  // saveGameState вызывают таймеры, у которых в замыкании старый рендер провайдера,
+  // поэтому признак конфликта держим в ref, а не в state.
+  const conflictRef = useRef<"" | "revision" | "progress">("");
+  // cloudReset — одноразовая инструкция серверу, она не должна оседать в состоянии
+  // игрока: иначе защита от записи пустого/отставшего сейва выключается навсегда.
+  const forceReset = useRef(false);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
   const ADMIN_VK_ID = Number(import.meta.env.VITE_ADMIN_VK_ID || 835693694);
   const isAdmin = Boolean(user && user.id === ADMIN_VK_ID);
@@ -515,9 +528,14 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const performSave = async (state: GameState): Promise<boolean> => {
     if (!inVk || !launchParams) return false;
-    setCloudStatus("syncing");
+    setCloudStatus(conflictRef.current ? "conflict" : "syncing");
     setCloudDetail("Сохранение…");
-    const stamped = { ...state, meta: { ...(state.meta || {}), savedAt: Date.now() } };
+    const stamped = {
+      ...state,
+      meta: { ...(state.meta || {}), savedAt: Date.now(), ...(forceReset.current ? { cloudReset: Date.now() } : {}) },
+    };
+    const resetAttempt = forceReset.current;
+    forceReset.current = false;
     const response = await withTimeout(fetch(`${API_URL}/api/state`, {
       method: "PUT",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
@@ -532,12 +550,29 @@ export function VkProvider({ children }: { children: ReactNode }) {
         return false;
       }
       stateRevision.current = Number(revision);
+      conflictRef.current = "";
+      setCloudConflict("");
       setCloudStatus("saved");
       setCloudDetail("Сохранено ✓");
     } else {
+      // 409 — ревизия облака ушла вперёд; 400 invalid_progress_delta — в облаке
+      // больше прогресса, чем в сейве этого устройства. Обе причины означают одно:
+      // играет другое устройство, и повторные попытки не помогут, пока игрок не
+      // выберет, чей прогресс считать настоящим.
+      const isRevision = response?.status === 409;
+      const isBehind = response?.status === 400 && payload?.error === "invalid_progress_delta";
+      if ((isRevision || isBehind) && !resetAttempt) {
+        if (Number.isSafeInteger(payload?.revision)) stateRevision.current = Number(payload?.revision);
+        const why: "revision" | "progress" = isRevision ? "revision" : "progress";
+        conflictRef.current = why;
+        setCloudConflict(why);
+        setCloudStatus("conflict");
+        setCloudDetail(why === "revision" ? "Сейв этого устройства устарел" : "В облаке больше прогресса");
+        return false;
+      }
       setCloudStatus("error");
-      const reason = response?.status === 409
-        ? `конфликт версии (${payload?.error || "state_revision_conflict"}) — загрузите игру заново`
+      const reason = isRevision
+        ? `конфликт версии (${payload?.error || "state_revision_conflict"})`
         : response
         ? `HTTP ${response.status}: ${payload?.error || "ошибка сервера"}${payload?.detail ? ` (${payload.detail})` : ""}`
         : "нет соединения";
@@ -546,9 +581,44 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  // Разрешение конфликта «в пользу облака»: тянем сейв с сервера и отдаём его
+  // игре; облачная линия становится локальной, сохранение снова работает.
+  const pullCloudState = async (): Promise<GameState | null> => {
+    const res = await loadGameState();
+    if (!res.ok || !res.state) return null;
+    conflictRef.current = "";
+    setCloudConflict("");
+    setCloudStatus("saved");
+    setCloudDetail("Сохранено ✓");
+    return res.state;
+  };
+
+  // Разрешение конфликта «в пользу этого устройства»: одна запись с cloudReset
+  // обходит серверную защиту. Ревизию берём из облака прямо перед записью —
+  // иначе PUT упрётся в 409 «устаревшая ревизия», и выбор игрока молча пропадёт.
+  const pushLocalOverCloud = async (state: GameState): Promise<boolean> => {
+    const wasConflict = conflictRef.current;
+    const head = await loadGameState();
+    if (!head.ok) return false;
+    conflictRef.current = "";
+    setCloudConflict("");
+    forceReset.current = true;
+    const ok = await saveGameState(state);
+    if (!ok) {
+      forceReset.current = false;
+      conflictRef.current = wasConflict || "revision";
+      setCloudConflict(conflictRef.current);
+      setCloudStatus("conflict");
+    }
+    return ok;
+  };
+
   // Сохраняем только последний актуальный снимок: фоновые таймеры не должны
   // ставить в очередь устаревшие состояния и откатывать прогресс.
   const saveGameState = (state: GameState): Promise<boolean> => {
+    // Пока конфликт не разрешён, PUT бессмысленны: сервер отклоняет каждую
+    // попытку, а фоновая вкладка делает это раз в минуту бесконечно.
+    if (conflictRef.current) return Promise.resolve(false);
     const promise = new Promise<boolean>(resolve => {
       if (saveQueue.current) {
         saveQueue.current.state = state;
@@ -834,7 +904,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

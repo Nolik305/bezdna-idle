@@ -2,7 +2,7 @@ import {
   CLASSES, SKILLS, PASSIVES, ZONES, MOBS, KILL_PHRASES, QUESTS, DAILIES, WEEKLIES, ACHS,
   genItem, INV_CAP, skillCost, shopCost, SHOP, VIP_LEVELS, SLOT_UP_BONUS, SLOT_UP_MAX,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
-  RELICS, META, RUN_WAVES, RUN_BOSS_EVERY, shardReward,
+  RELICS, META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, shardReward,
   ABYSS_SET, ABYSS_SET_BONUS, GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
@@ -86,6 +86,17 @@ export const respawnTime = (vip: number) =>
 /** После смерти фарм возвращается назад, чтобы герой не застревал на стене. */
 export const DEATH_WAVE_ROLLBACK = 10;
 
+/**
+ * Потолок отлёжки: сколько секунд может длиться автовоскрешение подряд.
+ * Смерть на ферме была бесплатной — подъём на полное здоровье через 3 секунды
+ * отменял всю цену глубины (замер 5 сидами, sim10: сид 23 стоит на 11-й волне с
+ * пустым поясом, 11 974 смертей за месяц и 951 057 убийств — ровно как у здоровых
+ * сидов 7/11/41 со 1-2 смертями). Отлёжка растёт, пока волна не пройдена: цена
+ * кольца приходит временем, а не несуществующим расходом зелий. 30 с на цикле из
+ * трёх волн = ~80% суток в простое, но фарм не останавливается совсем.
+ */
+export const RESPAWN_PENALTY_CAP = 30;
+
 export const emptyWeekly = () => ({ week: weekKey(), kills: 0, bosses: 0, gold: 0, casts: 0, resources: 0, claimed: [] as string[] });
 
 export function fmt(n: number): string {
@@ -138,6 +149,20 @@ export const SATURATION = {
 export function mitigationAt(armor: number, mobLvl: number): number {
   const a = Math.max(0, armor || 0);
   return a / (a + 110 + Math.max(1, mobLvl || 1) * 12);
+}
+
+/**
+ * Снижение урона конкретной твари: `pierce` — доля брони, которую она игнорирует.
+ * Без пробития пояс цены боя рассыпается вместе с бронёй. Пояс считается ДО брони
+ * (spawnEnemy, spawnRunEnemy), поэтому при митигации 0.77 он превращается в
+ * пятую часть заявленного — замер 5 сидами после потолка регена: 0 [0..1] смертей
+ * за месяц и пояс зелий 40/40 на каждом сиде, то есть снабжение переставало быть
+ * бюджетом, а глубина — проверкой. Пробитие растёт с глубиной, поэтому броня и
+ * дальше покупает фарм, но не отменяет его целиком.
+ */
+export function mitigationVs(armor: number, mobLvl: number, pierce = 0): number {
+  const p = Math.max(0, Math.min(0.9, Number.isFinite(pierce) ? pierce : 0));
+  return mitigationAt(armor, mobLvl) * (1 - p);
 }
 
 /* =============== derived stats =============== */
@@ -479,8 +504,10 @@ export function getStats(s: GameState): Stats {
   const maxHp = Math.round((c.hp + s.hero.level * 22 + flatHp) * (1 + hpPct / 100));
   // Число для интерфейса: насколько броня реально режет урон прямо сейчас, а не
   // «вообще». Ровное armor/(armor+110) врали бы на глубине, где та же броня даёт
-  // вдвое меньше (см. mitigationAt).
-  const mit = mitigationAt(armor, s.battle ? mobLevel(s.battle.zone, s.battle.wave) : 1);
+  // вдвое меньше (см. mitigationAt), и врали бы вдвое больше на верхнем кольце,
+  // где тварь половину брони игнорирует (mitigationVs).
+  const mit = mitigationVs(armor, s.battle ? mobLevel(s.battle.zone, s.battle.wave) : 1,
+    s.battle?.enemy?.pierce ?? 0);
   // Крит считается как в PoE: база оружия и класса, поверх — аддитивный пул
   // «% увеличено», и только редкие источники умножают его «% больше».
   const crit = saturate(critBase * (1 + critInc / 100) * (1 + critMore / 100),
@@ -692,25 +719,38 @@ export function spawnEnemy(
   // Замеры: «долля здоровья за бой» с неограниченным ростом боя давала 0 смертей
   // за месяц и волну 2440 — урон в секунду таял, пока длился бой.
   const eAs = boss ? 0.6 : 0.85;
+  let pierce = 0;
   if (wave > 10) {
     const over = wave - 10;
+    // Броня на кольце работает всё хуже: к его верхнему краю — примерно вдвое.
+    // Без этого пояс цены боя (он задан ДО брони) съедался митигацией целиком:
+    // расход зелий падал втрое ниже притока, пояс стоял 40/40 на каждом из пяти
+    // сидов, а месяц проходил со 0 [0..1] смертями (замер до пробития).
+    pierce = Math.min(0.45, z.endless ? 0.02 + over * 0.015 : over * 0.045);
     if (hero && hero.dps > 0 && hero.hp > 0) {
       const trashTtk = (z.endless ? 3 : 2.5) + over * 0.05;
       const ttk = boss ? trashTtk * b.bossHpMult : trashTtk;
-      // Цена боя — доля здоровья ДО брони: armor/(armor+110) снимает её следом,
-      // так что броня и уклон — это способ фармить глубже, а не способ не платить.
-      // Обычные зоны — кампания: 6% на входе в кольцо и ~28% на его верхнем краю.
-      // Бездна — кольцо втрое длиннее (до 40-й волны), но дорожает медленнее: её
-      // пояс считается по снабжению. Бюджет суток замерен симулятором: 38 000
-      // убийств дают ~5 300 зелий по 45% хп плюс реген ~1.7%/с — это около 0.12
-      // своего здоровья за бой после брони. Дороже этого ферма уходит не в «стену»,
-      // а в цикл смерти, поэтому верх пояса — 25%, а не 100% (замер прежнего
-      // пояса: 2 800 смертей за сутки и нулевой прогресс в Бездне).
+      // Цена боя — доля здоровья ДО брони: mitigationVs снимает её следом (и не
+      // всю: часть брони тварь игнорирует), так что броня и уклон — это способ
+      // фармить глубже, а не способ не платить.
+      // Пояс считается от суточного снабжения, а не «на глаз». Замер 5 сидами:
+      // ~31 000 убийств в сутки, реген после потолка даёт ~1 700 поясов, зелья
+      // (шанс 0.035, по 45%) — ещё ~1 100. Прежний пояс (0.30 на верхнем краю
+      // плюс главарь 0.55 каждые десять убийств) давал 0.226 до брони и ~0.11
+      // после — 3 400 поясов в сутки против 2 700 снабжения. Дефицит оплачивался
+      // смертями, а смерть в кольце откатывает 15% волн = три убийства, поэтому
+      // слабый билд попадал в цикл: 700-950 смертей в сутки на одном сиде и
+      // 11 617 за месяц на другом (замер: 57 [1..11 617]). Среднее по циклу из
+      // десяти убийств стало 0.159 до брони, а с пробитием сверху (0.45 на верхнем
+      // краю) при митигации 0.53 это ~0.086 после — ~2 700 поясов в сутки против
+      // тех же ~2 700 снабжения. Ферма выходит вровень с приходом: пояс ходит
+      // туда-сюда, верхние ступени приходится либо варить («Настой бодрости»),
+      // либо фармить ниже.
       const pull = boss
-        ? (z.endless ? 0.35 : 0.55)
+        ? (z.endless ? 0.30 : 0.42)
         : z.endless
-          ? Math.min(0.25, 0.05 + over * 0.007)
-          : Math.min(0.35, 0.06 + over * 0.024);
+          ? Math.min(0.20, 0.05 + over * 0.005)
+          : Math.min(0.19, 0.06 + over * 0.013);
       // Хп = ровно ttk секунд боя силами героя, а не «максимум из абсолютной
       // кривой»: на глубине абсолютная кривая растёт быстрее урона, бой тянется
       // 11 с вместо 4 — и цена выходит втрое дороже заявленной (замер: волна 30 в
@@ -731,7 +771,7 @@ export function spawnEnemy(
   const depthReward = Math.pow(1.005, Math.max(0, p - 1));
   const xp = Math.round((2 + zone * 1.6 + ramp * 0.7) * depthReward * (boss ? 6 : 1));
   const r = Math.round(hp);
-  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp, lvl: mobLevel(zone, wave) };
+  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp, lvl: mobLevel(zone, wave), pierce };
 }
 
 function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: number, profiles: PartyBotProfile[] = []): PartyS {
@@ -900,7 +940,7 @@ function partyTick(s: GameState, dt: number): GameState {
 // 5-го этапа отдаёт выбор дара, ресурсы своей зоны и XP экипированному питомцу.
 export const newRun = (kind: "exp" | "portal" = "exp", depth = 1): RunS => ({
   active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, dotDps: 0, dotT: 0, hp: 0, maxHp: 0,
-  cds: {}, relics: {}, bosses: 0, goldEarned: 0,
+  cds: {}, relics: {}, bosses: 0, potUses: 0, goldEarned: 0,
 });
 
 export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", depth = 1, hero?: { dps: number; hp: number }): Enemy {
@@ -943,8 +983,18 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
   if (hero && hero.dps > 0 && hero.hp > 0) {
     const step = Math.max(1, isPortal ? depth : expTier);
     const bossK = boss ? (isPortal ? 3.5 : 3) : 1;
-    const ttk = ((isPortal ? 2 : 1.8) + (step - 1) * (isPortal ? 0.4 : 0.5)) * bossK;
-    const pull = Math.min(isPortal ? 0.3 : 0.22, (isPortal ? 0.04 : 0.05) + (step - 1) * (isPortal ? 0.015 : 0.025));
+    // Время боя растёт с глубиной почти незаметно. Это принципиально: если бой на
+    // глубине длится 10 секунд, а цена боя фиксирована долей здоровья, реген
+    // успевает оплатить всё (замер: Портал 20-й глубины — 100% побед и ноль
+    // выпитых зелий, то есть глубина переставала что-то значить). Глубина продаёт
+    // цену боя, а не его длину.
+    const ttk = ((isPortal ? 2 : 1.8) + (step - 1) * (isPortal ? 0.15 : 0.5)) * bossK;
+    // Цена боя по глубине. Прежний наклон (0.015/ступень, потолок 0.3) оставлял
+    // на 20-й глубине 33% здоровья про запас — лестница из 20 ступеней проходилась
+    // на 100% побед и превращалась в формульность (замер: 84 забега на дне, 84
+    // победы). 0.028/ступень — это ~40% запаса цены к потолку, то есть дно становится
+    // проверкой билда, а не финальной кнопкой.
+    const pull = Math.min(isPortal ? 0.6 : 0.22, 0.05 + (step - 1) * (isPortal ? 0.028 : 0.025));
     hp = Math.max(hp, hero.dps * ttk);
     dmg = Math.max(1, (hero.hp * pull) / ttk / eAs);
   }
@@ -953,7 +1003,10 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
   // Уровень твари забега нужен не для опыта (награда считается от глубины), а для
   // брони: без него mitigationAt считает снижение урона как против первой волны.
   const mobLvl = isPortal ? 40 + Math.min(depth, PORTAL_MAX_DEPTH) : (ZONE_MOB_LEVEL[tier] ?? 1) + wave;
-  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp: 0, lvl: mobLvl };
+  // Твари Портала пробивают броню (треть к дну), Экспедиция — нет: её проходы
+  // и так ограничены ключами и суточным капом опыта, а не выживаемостью.
+  const pierce = isPortal ? Math.min(0.3, (Math.max(1, depth) - 1) * 0.016) : 0;
+  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp: 0, lvl: mobLvl, pierce };
 }
 
 /** предмет Сета Бездны (редкость «Бездна», кап: ilvl-шкала ×4.4 + рост от волны + до 3 гнёзд) */
@@ -1370,7 +1423,7 @@ function runEnemyHit(st: GameState) {
   if (!e) return;
   const rs = runStats(st);
   if (rs.dodge > 0 && Math.random() * 100 < rs.dodge) return;
-  const mit = mitigationAt(rs.armor, e.lvl ?? 1);
+  const mit = mitigationVs(rs.armor, e.lvl ?? 1, e.pierce ?? 0);
   const taken = Math.max(1, Math.round(e.dmg * (0.9 + Math.random() * 0.2) * (1 - mit)));
   st.run.hp -= taken;
   if (rs.thorns > 0 && st.run.enemy) {
@@ -1796,6 +1849,12 @@ function killEnemy(st: GameState, stats: Stats) {
   // 11-ю волну. Дальше «глубины» нет ни в награде (она считается по полосе из
   // десяти волн), ни в смысле: без потолка волна уезжала за 13 000 (замер).
   const loopEnd = ZONES[st.battle.zone].endless ? FARM_LOOP_END_ABYSS : FARM_LOOP_END;
+  // Волна, на которой герой недавно падал, всё-таки пройдена: «застревание» снято,
+  // отлёжка возвращается к базовой 3 с.
+  if (st.battle.deathStreak && st.battle.deathWave && st.battle.wave >= st.battle.deathWave) {
+    st.battle.deathStreak = 0;
+    st.battle.deathWave = 0;
+  }
   st.battle.wave = st.battle.wave >= loopEnd ? FARM_LOOP_START : st.battle.wave + 1;
   st.totals.maxWave = Math.max(st.totals.maxWave, st.battle.zone * 10 + st.battle.wave);
   st.battle.enemyT = 0;
@@ -1812,7 +1871,7 @@ function enemyHit(st: GameState, stats: Stats) {
     return;
   }
   const taken = Math.max(1, Math.round(e.dmg * (0.9 + Math.random() * 0.2)
-    * (1 - mitigationAt(stats.armor, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave)))));
+    * (1 - mitigationVs(stats.armor, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave), e.pierce ?? 0))));
   st.hero.hp -= taken;
   pushFx(st, `-${fmt(taken)}`, "hurt", 18 + Math.random() * 24, 62 + Math.random() * 12);
   // Талант «Авто-зелье»: при падении ниже 30% HP — глоток из рюкзака.
@@ -1834,7 +1893,11 @@ function enemyHit(st: GameState, stats: Stats) {
       pushLog(st, "Босс отбил атаку! Призовите его снова, когда будете готовы");
     }
     // автовоскрешение: никакой вечной модалки, таймер тикает в TICK. Золото не отнимается!
-    st.battle.respawnT = respawnTime(st.vip);
+    // Series смертей на одной и той же волне удлиняет отлёжку (RESPAWN_PENALTY_CAP):
+    // без этого смерть — бесплатное полное лечение, и кольцо фермы не имеет цены.
+    st.battle.deathStreak = (st.battle.deathStreak || 0) + 1;
+    st.battle.deathWave = st.battle.wave;
+    st.battle.respawnT = Math.min(RESPAWN_PENALTY_CAP, respawnTime(st.vip) * st.battle.deathStreak);
     pushLog(st, `Вы пали. Автовоскрешение через ${st.battle.respawnT} с...`);
   }
 }
@@ -2032,6 +2095,7 @@ export function reducer(s: GameState, a: Action): GameState {
       st.battle.zone = a.zone;
       st.battle.wave = 1;
       st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
+      st.battle.deathStreak = 0; st.battle.deathWave = 0; // другая зона — другая цена, память о «застревании» не переносим
       st.battle.enemy = spawnEnemy(a.zone, 1);
       pushLog(st, `Вы вошли в «${ZONES[a.zone].name}»`);
       return st;
@@ -2450,10 +2514,15 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "RUN_USE_POTION": {
       if (!s.run.active || s.hero.potions <= 0) return s;
+      // Глотков на забег ограниченно (см. RUN_POTION_CHARGES): иначе полный пояс
+      // превращает цену лестницы в формальность.
+      const used = s.run.potUses || 0;
+      if (used >= RUN_POTION_CHARGES) return s;
       const st: GameState = { ...s, hero: { ...s.hero }, run: { ...s.run }, totals: { ...s.totals } };
       const rs = runStats(s);
       if (st.run.hp >= rs.maxHp) return s;
       st.hero.potions -= 1;
+      st.run.potUses = used + 1;
       st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.45);
       st.totals.potions += 1;
       return st;
@@ -3775,7 +3844,8 @@ export function migrateState(input: GameState): GameState {
   for (const k of Object.keys(s.resources)) s.resources[k] = Math.max(0, int(s.resources[k], 0));
   for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
   for (const sl of SLOTS) s.slotLevel[sl] = Math.max(0, int(s.slotLevel[sl], 0));
-  s.battle = { ...s.battle, wave: Math.max(1, int(s.battle.wave, 1)), respawnT: Math.max(0, num(s.battle.respawnT, 0)) };
+  s.battle = { ...s.battle, wave: Math.max(1, int(s.battle.wave, 1)), respawnT: Math.max(0, num(s.battle.respawnT, 0)),
+    deathStreak: Math.max(0, int(s.battle.deathStreak ?? 0, 0)), deathWave: Math.max(0, int(s.battle.deathWave ?? 0, 0)) };
   const savedEnemy = s.battle.enemy;
   if (savedEnemy && !(num(savedEnemy.hp, NaN) > 0) && !(num(savedEnemy.maxHp, NaN) > 0)) {
     // Враг без валидных хитов бой не продолжит — снимаем его, респавн сам

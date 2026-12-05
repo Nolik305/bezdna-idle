@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, sharpenGoldCost, sharpenStones } from "./data";
-import { newGame, reducer, getStats, migrateState, loadGame, mobLevel, xpLevelCut, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, SATURATION } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, ZONE_RESOURCES, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, RELICS, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, sharpenGoldCost, sharpenStones } from "./data";
+import { newGame, reducer, getStats, migrateState, loadGame, mobLevel, xpLevelCut, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS } from "./logic";
 import type { GameState } from "./types";
 
 describe("progression balance and class passives", () => {
@@ -125,13 +125,46 @@ describe("resources & crafting", () => {
       let s = pin({ ...state, battle: { ...state.battle, wave: 18 } });
       for (let i = 0; i < 5; i++) {
         s = reducer(s, { type: "TICK", dt: 2 } as any); // гибель
-        s = reducer(s, { type: "TICK", dt: 4 } as any); // автовоскрешение
+        s = reducer(s, { type: "TICK", dt: 40 } as any); // автовоскрешение (отлёжка растёт — берём с запасом)
         s = pin(s);
       }
       expect(s.wall.deaths).toBe(5);
       expect(s.toasts.some(t => t.text.includes("не поддаётся"))).toBe(true);
       // Смена зоны — это осознанный шаг, счётчик боли обнуляется.
       expect(reducer({ ...s, zones: 3 }, { type: "SET_ZONE", zone: 1 }).wall.deaths).toBe(0);
+    });
+
+    it("смерть на той же волне отлёживает дольше, а проход волны снимает застревание", () => {
+      const state = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+      const base = state.battle.enemy!;
+      // Смерть без возрождения: hp=1 и танк на 1e9 HP, streak считает редьюсер.
+      const dead = (s: GameState, wave: number, streak?: number) => reducer(
+        {
+          ...s,
+          hero: { ...s.hero, hp: 1 },
+          battle: { ...s.battle, wave, deathStreak: streak, paused: false, respawnT: 0,
+            enemy: { ...base, hp: 1e9, maxHp: 1e9, dmg: 1000 } },
+        },
+        { type: "TICK", dt: 2 } as any,
+      );
+      expect(dead(state, 18).battle.respawnT).toBe(respawnTime(0)); // первая смерть — как раньше
+      expect(dead(state, 18, 3).battle.respawnT).toBe(respawnTime(0) * 4);
+      expect(dead(state, 18, 40).battle.respawnT).toBe(RESPAWN_PENALTY_CAP); // потолок простоя
+      expect(dead(state, 18, 40).battle.deathStreak).toBe(41);
+      // Волна, на которой падал, пройдена — «застревание» снято, отлёжка снова базовая.
+      const cleared = reducer(
+        {
+          ...state,
+          battle: { ...state.battle, wave: 8, deathStreak: 6, deathWave: 8, respawnT: 0, paused: false,
+            enemy: { ...base, hp: 1, maxHp: 1, dmg: 0 } },
+        },
+        { type: "TICK", dt: 2 } as any,
+      );
+      expect(cleared.battle.deathStreak).toBe(0);
+      expect(cleared.battle.deathWave).toBe(0);
+      // Смена зоны тоже забывает старую волну.
+      expect(reducer({ ...cleared, zones: 3, battle: { ...cleared.battle, deathStreak: 4, deathWave: 12 } },
+        { type: "SET_ZONE", zone: 1 }).battle.deathStreak).toBe(0);
     });
 
     it("softens expedition rewards after the daily cap instead of banning the run", () => {
@@ -548,7 +581,7 @@ describe("resources & crafting", () => {
     const state = {
       ...newGame(),
       hero: { ...newGame().hero, gold: 1000 },
-      resources: { stone_common: 1 },
+      resources: { stone_common: sharpenStones(0) },
       equip: {
         ...newGame().equip,
         weapon: { uid: 1, base: "weapon", name: "Тест", rarity: 2, ilvl: 5, stats: { dmg: 10 }, sell: 10 },
@@ -613,10 +646,16 @@ describe("resources & crafting", () => {
   });
 
   it("заточка дорожает вместе с уровнем", () => {
-    expect(sharpenStones(0)).toBe(1);
-    expect(sharpenStones(29)).toBe(10);
-    expect(sharpenGoldCost(29)).toBeGreaterThan(sharpenGoldCost(0) * 20);
+    expect(sharpenStones(0)).toBeGreaterThan(5);
+    expect(sharpenStones(39)).toBeGreaterThan(sharpenStones(0) * 5);
+    expect(sharpenGoldCost(39)).toBeGreaterThan(sharpenGoldCost(0) * 20);
     expect(SLOT_UP_MAX).toBeGreaterThan(25);
+    // Вся лестница во всех слотах должна съедать заметную долю месячного дохода
+    // камней (~16 000 по замеру симулятора), иначе шкала закрывается в две недели.
+    const ladder = Array.from({ length: SLOT_UP_MAX }, (_, l) => sharpenStones(l))
+      .reduce((a, n) => a + n, 0) * SLOTS.length;
+    expect(ladder).toBeGreaterThan(5_000);
+    expect(ladder).toBeLessThan(16_000);
   });
 
   it("реген имеет потолок: цена боя остаётся ценой", () => {
@@ -638,6 +677,12 @@ describe("resources & crafting", () => {
     expect(migrateState({ ...newGame(), portalDepth: 59 } as any).portalDepth).toBe(PORTAL_MAX_DEPTH);
     const e = spawnRunEnemy(1, "portal", PORTAL_MAX_DEPTH);
     expect(e.lvl).toBe(40 + PORTAL_MAX_DEPTH);
+    // «Дно» в Летописи обязано значить именно это: запись закрывается на
+    // последней ступени лестницы, а не на произвольной середине (было 6 из 20).
+    const floor = JOURNAL.find(j => j.id === "j52")!;
+    expect(floor.target).toBe(PORTAL_MAX_DEPTH - 1);
+    expect(getMetric({ ...newGame(), portalDepth: PORTAL_MAX_DEPTH } as GameState, "portal"))
+      .toBe(PORTAL_MAX_DEPTH - 1);
   });
 
   it("stones are added by the craft recipe", () => {
@@ -1581,14 +1626,42 @@ describe("ферма за боссом: глубина меряется сило
     // Вход в кольцо дешевле регена: на 11-й волне автобой не умирает.
     expect(costOf(11)).toBeLessThan(0.1);
     expect(costOf(15)).toBeGreaterThan(costOf(11));
-    // Верх кольца (19-я — последняя тешка перед главарём) — четверть здоровья.
-    expect(costOf(19)).toBeGreaterThan(0.25);
-    expect(costOf(19)).toBeLessThan(0.35);
+    // Верх кольца (19-я — последняя тешка перед главарём) — пятая часть пояса.
+    // Больше не вытягивает: среднее по циклу из десяти убийств обязано влезать в
+    // суточное снабжение (реген ~1 728 поясов + зелья ~950 при ~30 000 убийств),
+    // иначе ферма уходит не в стену, а в цикл смерти (замер пояса до 0.30 +
+    // главарь 0.55: 700-950 смертей в сутки на одном билде, 11 617 за месяц на
+    // другом, и это при откате всего в три убийства после смерти).
+    expect(costOf(19)).toBeGreaterThan(0.15);
+    expect(costOf(19)).toBeLessThan(0.20);
     // Дальше кольца цены нет: на 511-й волне тот же потолок, а не лестница
     // (без него ферма уезжала за 13 000 волн и 500 смертей в сутки).
-    expect(costOf(511)).toBeLessThan(0.36);
-    // Волна главаря (кратно 10) — отдельная цена: половина здоровья за бой.
+    expect(costOf(511)).toBeLessThan(0.20);
+    // Волна главаря (кратно 10) — отдельная цена: ~40% здоровья за бой.
     expect(costOf(20)).toBeGreaterThan(0.4);
+    expect(costOf(20)).toBeLessThan(0.45);
+  });
+
+  it("броня на кольце работает всё хуже: твари пробивают её с глубиной", () => {
+    // Пояс цены боя задан ДО брони, и без пробития собранный сет съедал его
+    // целиком: замер 5 сидами после потолка регена — 0 [0..1] смертей за месяц и
+    // пояс зелий 40/40 на каждом сиде, то есть ферма снова была бесконечным
+    // краном, а не бюджетом.
+    expect(spawnEnemy(8, 5, false, hero).pierce ?? 0).toBe(0); // кампания: броня работает целиком
+    const entry = spawnEnemy(8, 11, false, hero).pierce ?? 0;
+    const top = spawnEnemy(8, 19, false, hero).pierce ?? 0;
+    expect(entry).toBeGreaterThan(0);
+    expect(top).toBeGreaterThan(entry);
+    expect(spawnEnemy(8, 511, false, hero).pierce ?? 0).toBeLessThanOrEqual(0.45);
+    // Потолок пробития оставляет от брони хоть что-то: миллион брони на твари
+    // 49-го уровня — это −55%, а не неуязвимость.
+    expect(mitigationVs(1e6, 49, 0.45)).toBeLessThan(0.56);
+    expect(mitigationVs(1e6, 49, 0)).toBeGreaterThan(0.99);
+    // В Портале пробитие слабее ферменного: его дно и без того стоит несколько
+    // поясов, а Экспедиция остаётся краном ресурсов без проверки на выживаемость.
+    expect(spawnRunEnemy(8, "portal", 20, hero).pierce ?? 0).toBeLessThanOrEqual(0.3);
+    expect(spawnRunEnemy(8, "portal", 20, hero).pierce ?? 0).toBeGreaterThan(0);
+    expect(spawnRunEnemy(8, "exp", 5, hero).pierce ?? 0).toBe(0);
   });
 
   it("пояс Бездны считается по снабжению, а не по толщине моба", () => {
@@ -1601,13 +1674,14 @@ describe("ферма за боссом: глубина меряется сило
     expect(costOf(FARM_LOOP_START)).toBeLessThan(0.08);
     expect(costOf(19)).toBeLessThan(0.16);
     expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeGreaterThan(costOf(19));
-    // Бюджет суток замерен в симуляторе: 38 000 убийств ≈ 5 300 зелий по 45% хп
-    // плюс реген, то есть ~0.12 своего здоровья за бой после брони. Верх пояса
-    // (25% до брони) намеренно чуть дороже бюджета — там и проходит граница.
-    // Прежний пояс до 100% давал не границу, а сломанный фарм: 2 800 смертей за
-    // сутки, и это ещё втрое дешевле, чем выходило из-за абсолютной кривой хп.
-    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeLessThan(0.27);
-    expect(costOf(511)).toBeLessThan(0.27);
+    // Бюджет суток замерен в симуляторе: ~30 000 убийств ≈ 2 100 зелий по 45% хп
+    // плюс реген ~1 728 поясов, то есть ~0.09 своего здоровья за бой после брони.
+    // Верх пояса (20% до брони) намеренно чуть дороже середины кольца — там и
+    // проходит граница. Прежний пояс до 100% давал не границу, а сломанный фарм:
+    // 2 800 смертей за сутки, и это ещё втрое дешевле, чем выходило из-за
+    // абсолютной кривой хп.
+    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeLessThan(0.21);
+    expect(costOf(511)).toBeLessThan(0.21);
     // Толщина моба не уезжает вперёд ttk: иначе цена боя перестаёт быть той, что
     // заявлена поясом (замер: 6 781 хп на 30-й волне при бою в 4 с).
     expect(spawnEnemy(4, 29, false, hero).hp / hero.dps).toBeLessThan(4.5);
@@ -1654,17 +1728,39 @@ describe("забеги: глубина продаёт время и цену б�
     expect(deep.hp / hero.dps).toBeLessThan(60);
   });
 
+  it("в забеге не больше RUN_POTION_CHARGES глотков", () => {
+    // Полный пояс иначе отменяет цену лестницы: спуск лечится из фермы, а не из
+    // билда (замер до лимита: Портал 20-й глубины — 426 забегов, 426 побед).
+    let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = { ...s, hero: { ...s.hero, potions: POTION_CAP }, run: { ...s.run, active: true, hp: 1, maxHp: 1000 } };
+    for (let i = 0; i < POTION_CAP; i++) {
+      // Глоток восстанавливает 45% пояса, поэтому перед каждым глотком героя
+      // «сбивают» вниз: иначе тест проверял бы условие hp < maxHp, а не заряды.
+      s = reducer({ ...s, run: { ...s.run, hp: 1 } }, { type: "RUN_USE_POTION" } as any);
+    }
+    expect(s.run.potUses).toBe(RUN_POTION_CHARGES);
+    expect(s.hero.potions).toBe(POTION_CAP - RUN_POTION_CHARGES);
+  });
+
   it("цена забега растёт со ступенью и упирается в потолок", () => {
-    expect(costOf(1)).toBeLessThan(0.1);
+    expect(costOf(1)).toBeLessThan(0.12);
     expect(costOf(10)).toBeGreaterThan(costOf(1));
-    expect(costOf(20)).toBeGreaterThan(0.2);
-    expect(costOf(20)).toBeLessThan(0.4); // один бой не снимает половину запаса
+    // Дно лестницы обязано стоить запаса здоровья. Цена считается ДО брони: тварь
+    // на 20-й глубине 60-го уровня, и mitigationAt оставляет от этих 58% примерно
+    // пятую часть — ~11-12% пояса за бой. За 20 боёв это ~2.3 запаса против двух
+    // (сам пояс + четыре лечения по 25% с боссов), то есть дно — монетка, а не
+    // галочка (прежний наклон 0.015/ступень давал 33% запаса в остатке и 84 победы
+    // из 84 забегов на дне).
+    expect(costOf(20)).toBeGreaterThan(0.5);
+    expect(costOf(20)).toBeLessThanOrEqual(0.6);
+    expect(costOf(24)).toBeLessThanOrEqual(0.6); // потолок держит и хвост лестницы
     const exp = (tier: number) => {
       const e = spawnRunEnemy(8, "exp", tier, hero);
       return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
     };
     expect(exp(8)).toBeGreaterThan(exp(1));
-    expect(exp(8)).toBeLessThan(0.35);
+    // Экспедиция остаётся краном ресурсов: её цена принципиально ниже портальной.
+    expect(exp(8)).toBeLessThan(costOf(20) / 2);
   });
 });
 

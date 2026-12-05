@@ -39,6 +39,12 @@ export interface Enemy {
    * считается от глубины, а не от разницы в уровнях.
    */
   lvl?: number;
+  /**
+   * Доля брони (0..0.9), которую тварь игнорирует. Растёт с глубиной фермы и
+   * Портала: иначе пояс цены боя, заданный ДО брони, исчезает вместе с собранной
+   * бронёй. Отсутствует у старых сейвов и у мобов дуэлей/пати — читается как 0.
+   */
+  pierce?: number;
 }
 
 export interface Fx {
@@ -96,6 +102,10 @@ export interface BattleS {
   log: string[];
   paused: boolean;
   respawnT: number; // автовоскрешение: сек до возрождения (0 = не мёртв)
+  /** Смерти подряд на волне, которая тебе не по зубам: разгоняет отлёжку (см. RESPAWN_PENALTY_CAP). */
+  deathStreak?: number;
+  /** Волна последней смерти: сброс streak — когда она всё-таки пройдена. */
+  deathWave?: number;
   bossLocked: boolean; // босс отбил атаку — нужен ручной призыв
   combo: number; // счётчик комбо-ударов (криты подряд)
 }
@@ -261,6 +271,8 @@ export interface RunS {
   cds: Record<string, number>;
   relics: Record<string, number>; // id -> rank
   bosses: number;
+  /** Сколько зелий из пояса уже выпито в этом забеге (RUN_POTION_CHARGES). */
+  potUses: number;
   goldEarned: number;
 }
 

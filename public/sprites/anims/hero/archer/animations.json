@@ -1,0 +1,38 @@
+{
+  "cell": {
+    "w": 288,
+    "h": 384
+  },
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "attack": {
+      "file": "attack.png",
+      "frames": 4,
+      "fps": 11,
+      "loop": false
+    },
+    "crit": {
+      "file": "crit.png",
+      "frames": 4,
+      "fps": 9,
+      "loop": false
+    },
+    "hit": {
+      "file": "hit.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "levelup": {
+      "file": "levelup.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    }
+  }
+}

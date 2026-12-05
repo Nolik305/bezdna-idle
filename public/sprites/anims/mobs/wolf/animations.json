@@ -1,0 +1,33 @@
+{
+  "cell": {
+    "w": 288,
+    "h": 384
+  },
+  "mob": "wolf",
+  "animations": {
+    "walk": {
+      "file": "walk.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "attack": {
+      "file": "attack.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    },
+    "hit": {
+      "file": "hit.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "death": {
+      "file": "death.png",
+      "frames": 4,
+      "fps": 7,
+      "loop": false
+    }
+  }
+}

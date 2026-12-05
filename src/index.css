@@ -110,7 +110,9 @@ button { touch-action: manipulation; }
   12% { opacity: 1; transform: translate(-50%, 0) scale(1.12); }
   100% { opacity: 0; transform: translate(-50%, -52px) scale(1); }
 }
-.fx-float { animation: floatUp 0.95s ease-out forwards; }
+/* both, а не forwards: у дальнобойного цифре ставят animation-delay на время
+   полёта снаряда, и во время задержки число должно оставаться невидимым. */
+.fx-float { animation: floatUp 0.95s ease-out both; }
 
 @keyframes shakeHit {
   0%, 100% { transform: translateX(0); }

@@ -1,0 +1,50 @@
+{
+  "cell": {
+    "w": 384,
+    "h": 384
+  },
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "attack": {
+      "file": "attack.png",
+      "frames": 5,
+      "fps": 11,
+      "loop": false
+    },
+    "hit": {
+      "file": "hit.png",
+      "frames": 3,
+      "fps": 11,
+      "loop": false
+    },
+    "death": {
+      "file": "death.png",
+      "frames": 6,
+      "fps": 7,
+      "loop": false
+    },
+    "cast": {
+      "file": "attack.png",
+      "frames": 5,
+      "fps": 9,
+      "loop": false
+    },
+    "crit": {
+      "file": "attack.png",
+      "frames": 5,
+      "fps": 14,
+      "loop": false
+    },
+    "levelup": {
+      "file": "attack.png",
+      "frames": 5,
+      "fps": 6,
+      "loop": false
+    }
+  }
+}

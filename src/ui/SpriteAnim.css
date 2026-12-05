@@ -1,0 +1,66 @@
+/* Пригрыватель лент: box задаёт размер слота, strip — лента, вписанная в него по
+   высоте (значит каждая ячейка сохраняет свои пропорции, а не растягивается под
+   квадратный слот). steps() сдвигает её ровно на одну ячейку за шаг, а --sp-from
+   сдвигает ленту так, чтобы текущая ячейка стояла по центру окна, а не висела
+   границей посередине. */
+
+.sprite-box {
+  position: relative;
+  /* Окно = одна ячейка (ширину задаёт aspect-ratio из конфига ленты), поэтому
+     кадр никогда не режется слотом: героиня со взмахом шире обычной ячейки
+     выступает за место под ногами, а не теряет посох. */
+  left: 50%;
+  transform: translateX(-50%);
+  overflow: hidden;
+  width: auto;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sprite-strip {
+  display: block;
+  flex: 0 0 auto;
+  height: 100%;
+  animation-name: spriteStrip;
+  will-change: transform;
+}
+
+.sprite-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+@keyframes spriteStrip {
+  from { transform: translateX(var(--sp-from, 0%)); }
+  to { transform: translateX(var(--sp-to, -100%)); }
+}
+
+/* Снаряд летит от героя к врагу поверх арены. Кадры (вспышка на выходе → стрела
+   в полёте) перебираются сдвигом фона, а не лентой: transform занят полётом. */
+@keyframes boltFly {
+  0% { left: 20%; opacity: 0; transform: translateY(-50%) scale(0.7); }
+  18% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { left: 66%; opacity: 0; transform: translateY(-50%) scale(1.05); }
+}
+
+@keyframes boltFrames {
+  0%, 49.99% { background-position: 0% 50%; }
+  50%, 100% { background-position: 100% 50%; }
+}
+
+.sprite-bolt {
+  position: absolute;
+  top: 45%;
+  width: 4.5rem;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  /* Значение по умолчанию; BattleStage перекрывает его той же константой FLIGHT,
+     из которой считается и задержка реакции цели. */
+  animation: boltFly 0.18s ease-in forwards;
+}

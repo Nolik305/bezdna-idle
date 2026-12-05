@@ -228,3 +228,20 @@ export function SectionTitle({ icon, children, right }: { icon?: string; childre
     </div>
   );
 }
+
+/**
+ * Мини-аватар. В чате без лиц сообщения соседей неотличимы от своих, а список
+ * участников выглядел голым; вместо отсутствующего фото — инициал, чтобы
+ * строка не съезжала.
+ */
+export function Avatar({ src, name, size = "w-5 h-5", text = "text-[9px]" }: {
+  src?: string | null;
+  name: string;
+  size?: string;
+  text?: string;
+}) {
+  const letter = (name || "?").trim().charAt(0).toUpperCase() || "?";
+  return src
+    ? <img src={src} alt="" loading="lazy" className={`${size} rounded-full border border-line/60 object-cover shrink-0`} />
+    : <span className={`${size} ${text} rounded-full bg-panel2 border border-line/60 grid place-items-center text-dim shrink-0`}>{letter}</span>;
+}

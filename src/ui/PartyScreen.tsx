@@ -71,6 +71,7 @@ function ActiveParty() {
             hp: party.heroHp,
             hpStep: Math.max(1, party.heroMaxHp * 0.05),
             className: "w-36 h-28",
+            classId: s.hero.classId,
             node: (
               <div className="grid grid-cols-2 gap-1 w-full h-full items-end">
                 {roster.map((m, i) => (
@@ -87,6 +88,8 @@ function ActiveParty() {
             className: "w-32 h-32",
             hp: party.bossHp,
             hpStep: Math.max(1, party.bossMaxHp * 0.03),
+            mobKey: party.bossKey,
+            boss: true,
           }}
         />
         <Bar v={party.bossHp} max={party.bossMaxHp} color={won ? "#f0b429" : "#e5484d"} h="h-4" shine />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame, reducer, getStats, runStats, respawnTime, atlasPoints, atlasPointsForHeroLevel, atlasPointsSpent } from "./logic";
-import { SKILLS, PASSIVES, ASCENDANCIES, SETS, RELICS, SHOP, META, ATLAS_NODES } from "./data";
+import { SKILLS, PASSIVES, ASCENDANCIES, SETS, RELICS, SHOP, META, ATLAS_NODES, UNLOCK } from "./data";
 
 const tick = (s: any, dt = 0.1) => reducer(s, { type: "TICK", dt } as any);
 const hasNaN = (obj: any): boolean => {
@@ -75,7 +75,11 @@ describe("smoke: roguelike run", () => {
     s.hero.level = 40;
     s.blood = 5;
     s.hero.gems = 500;
+    // Портал гейтится походом: без закрытого акта IV забег просто не начнётся,
+    // и тест станет зелёным, ничего не проверяя.
+    s.campaign = { ...s.campaign, claimed: [], reached: UNLOCK.portal };
     s = reducer(s, { type: "START_RUN", kind: "portal", depth: 1 });
+    expect(s.run.active).toBe(true);
     for (let i = 0; i < 80000; i++) {
       s = tick(s, 0.1);
       if (s.modal?.t === "runpick") s = reducer(s, { type: "RUN_PICK", id: s.modal.options[0] });

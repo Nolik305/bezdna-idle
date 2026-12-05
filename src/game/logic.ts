@@ -3,20 +3,22 @@ import {
   genItem, INV_CAP, skillCost, shopCost, SHOP, VIP_LEVELS, SLOT_UP_BONUS, SLOT_UP_MAX,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
   RELICS, META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, shardReward,
-  ABYSS_SET, ABYSS_SET_BONUS, GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
+  ABYSS_SET, ABYSS_SET_BONUS, ABYSS_DUP_SHARDS, GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
   JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, journalModLabel,
-  FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP,
+  ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
+  RAID_MAX_TIER, RAID_ZONE_CLEARS, RAID_POINTS, ACT_POINTS, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, raidMods, abyssPassChance,
+  FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, POISON_T,
   FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, PORTAL_MAX_DEPTH,
-  ZONE_MOB_LEVEL, XP_LEVEL_GAP, XP_LEVEL_CUT, XP_LEVEL_FLOOR,
+  ZONE_MOB_LEVEL, XP_LEVEL_GAP, XP_LEVEL_CUT, XP_LEVEL_FLOOR, PATH_XP_KEEP,
   DUNGEONS, PARTY_TICKETS_DAILY, PARTY_TIME, MATE_NAMES,
   EXP_DAILY_FULL, EXP_DAILY_SOFT,
   LOGIN_REWARDS,
   RESOURCES, RESOURCE_ICON, ZONE_RESOURCES, CRAFT_RECIPES, EXPEDITION_RUNE_RECIPES,
   EXPEDITION_MAX_TIER, EXPEDITION_TIERS, expeditionDef, expeditionHpMult, expeditionDmgMult,
   expeditionGoldMult, expeditionXpMult, expeditionShardMult, expeditionBloodChance,
-  expeditionPetXp, RUNE_TIER_STAT_MULT, rollSockets, GEAR_SOCKET_SLOTS, clampItemAffixes,
+  expeditionPetXp, RUNE_TIER_STAT_MULT, rollSockets, GEAR_SOCKET_SLOTS, clampItemAffixes, sellCeiling,
   activeSeasonalEvent, type SeasonalEventDef,
   type SetDef,
   // === НОВЫЕ ИМПОРТЫ ===
@@ -29,26 +31,42 @@ import {
   BASE_BUILDINGS,
   TOURNAMENT_CONFIG, TOURNAMENT_TIERS,
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
-  OFFLINE_MIN_SEC, OFFLINE_CAP_SEC,
+  OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, OFFLINE_SHARE,
 } from "./data";
-import type { Action, BaseSlot, BestiaryEntry, Buff, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
+import type { Action, BaseSlot, BestiaryEntry, Buff, CampaignS, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
 import { autoIlvl, getBalance, getDropPools, statValue, statRoll } from "./balanceConfig";
 
 // genItem живёт в data.ts (там же rollSockets/rarityMult) — реэкспорт для тестов/UI.
 export { genItem } from "./data";
 
-// Генерирует ключ localStorage на основе VK ID пользователя.
-// Без VK ID (офлайн) используется базовый ключ.
-export function getSaveKey(vkUserId?: number): string {
-  return vkUserId ? `bezdna-idle-save-v1-${vkUserId}` : "bezdna-idle-save-v1";
+const SAVE_KEY_BASE = "bezdna-idle-save-v1";
+
+// Область локального сейва ставит провайдер до первого чтения. В VK без
+// vk_user_id локальное хранилище не трогаем вовсе: на одном WebView общий ключ
+// принадлежит тому аккаунту, который зашёл первым, и именно из-за него сейвы
+// «путались» — второй игрок видел чужого персонажа до прихода облака.
+let saveScope: { vkUserId?: number; inVk: boolean } = { inVk: false };
+
+export function setSaveScope(scope: { vkUserId?: number; inVk: boolean }) {
+  saveScope = { vkUserId: scope.vkUserId, inVk: scope.inVk };
+}
+
+/** Ключ localStorage текущего аккаунта; null — локального сейва нет (VK без id). */
+export function getSaveKey(vkUserId?: number): string | null {
+  const id = vkUserId ?? saveScope.vkUserId;
+  if (id) return `${SAVE_KEY_BASE}-${id}`;
+  return saveScope.inVk ? null : SAVE_KEY_BASE;
 }
 export const AUTO_SELL_RATE = 0.5;
 export function itemSellValue(item: Partial<Item>): number {
-  const sell = Number(item.sell);
-  if (Number.isFinite(sell) && sell > 0) return Math.max(1, Math.round(sell));
   const rarity = Number.isInteger(item.rarity) && Number(item.rarity) >= 0 && Number(item.rarity) <= 5 ? Number(item.rarity) : 0;
   const ilvl = Number.isFinite(Number(item.ilvl)) && Number(item.ilvl) > 0 ? Number(item.ilvl) : 0;
+  // Поле `sell` лежит в сейве, то есть пишет его игрок: без сверки с формулой
+  // предмет с `sell: 1e12` превращал «продать» в печать золота.
+  const ceiling = sellCeiling(rarity, ilvl);
+  const sell = Number(item.sell);
+  if (Number.isFinite(sell) && sell > 0) return Math.max(1, Math.min(Math.round(sell), ceiling));
   return Math.max(1, Math.round(Math.pow(rarity + 1, 2.1) * 9 + ilvl * 1.4));
 }
 export const SLOTS: Slot[] = ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring1", "ring2"];
@@ -178,6 +196,13 @@ export function sharpenMult(key: StatKey, slotLevel: number): number {
   return isBase ? 1 + (SLOT_UP_BONUS / 100) * slotLevel : 1;
 }
 
+/**
+ * Ранг пассивки из сейва обязан уважать PASSIVES[].max: иначе `passives:
+ * {power: 1000}` даёт +2000% урона одним правленным числом (замер 06.12: дпс 60
+ * → 9 166). Клампов вложениЯ в редьюсере недостаточно — сейв минует его целиком.
+ */
+const PASSIVE_RANK_MAX: Record<string, number> = Object.fromEntries(PASSIVES.map(p => [p.id, p.max]));
+
 export function getStats(s: GameState): Stats {
   const c = CLASSES[s.hero.classId].base;
   let flatDmg = 0, dmgPct = 0, flatHp = 0, hpPct = 0,
@@ -213,7 +238,7 @@ export function getStats(s: GameState): Stats {
       }
     }
   }
-  const P = (id: string) => s.passives[id] || 0;
+  const P = (id: string) => Math.min(Number(s.passives[id]) || 0, PASSIVE_RANK_MAX[id] ?? 0);
   // Пассивки: значения согласованы с desc в PASSIVES (data.ts). Держим потолок:
   // золото/опыт ≤3% за ранг, скорость атаки ≤2.5%, иначе экспонента урона/фарма
   // ломает весь остальной баланс (боссы, забеги, крафт).
@@ -506,7 +531,7 @@ export function getStats(s: GameState): Stats {
   // «вообще». Ровное armor/(armor+110) врали бы на глубине, где та же броня даёт
   // вдвое меньше (см. mitigationAt), и врали бы вдвое больше на верхнем кольце,
   // где тварь половину брони игнорирует (mitigationVs).
-  const mit = mitigationVs(armor, s.battle ? mobLevel(s.battle.zone, s.battle.wave) : 1,
+  const mit = mitigationVs(armor, s.battle ? mobLevel(s.battle.zone, s.battle.wave, raidTier(s)) : 1,
     s.battle?.enemy?.pierce ?? 0);
   // Крит считается как в PoE: база оружия и класса, поверх — аддитивный пул
   // «% увеличено», и только редкие источники умножают его «% больше».
@@ -515,7 +540,11 @@ export function getStats(s: GameState): Stats {
   const critDmg = saturate(critDmgBase * (1 + critDmgInc / 100),
     SATURATION.critDmg.soft, SATURATION.critDmg.hard, SATURATION.critDmg.half);
   const dps = dmg * as * (1 + (crit / 100) * (critDmg / 100 - 1));
-  const offline = (dps / 10) * (1 + goldPct / 100) * (1 + offlinePct / 100);
+  // Офлайн — доля реального притока фермы, а не функция от DPS: шмот растит
+  // DPS быстрее, чем кран золота, и час отсутствия обгонял час игры (замер:
+  // 2414 дпс = 867к золота за час против ~130к у той же стойки в бою).
+  const offline = farmRates(s.battle?.zone ?? 0, s.battle?.wave ?? 1).gold
+    * OFFLINE_SHARE * (1 + goldPct / 100) * (1 + offlinePct / 100);
 
   return {
     dmg, dps, as, crit, critDmg, maxHp, armor, mit, goldPct, xpPct, dmgPct,
@@ -561,14 +590,17 @@ const ITEM_STAT_WEIGHT: Partial<Record<StatKey, number>> = {
 };
 
 // «Сила» предмета: взвешенная сумма его статов (заточка слота применяется так же,
-// как в getStats, чтобы сравнение было честным).
+// как в getStats, чтобы сравнение было честным). Гнездо стоит +10% к силе: без
+// этой надбавки автоэкип и стрелки «лучше/хуже» выбирали шмотку вслепую, и
+// обвесанный рунами предмет проигрывал пустому того же уровня — из-за чего за
+// неделю набежало 5 580 крафтовых рун при нуля вставленных (замер 05.12).
 export function itemPower(it: Item, slotLevel = 0): number {
   let p = 0;
   for (const [k, v] of Object.entries(it.stats)) {
     const w = ITEM_STAT_WEIGHT[k as StatKey] ?? 0.5;
     p += (v ?? 0) * sharpenMult(k as StatKey, slotLevel) * w;
   }
-  return Math.round(p * (it.rarity === 5 ? 1.15 : 1));
+  return Math.round(p * (it.rarity === 5 ? 1.15 : 1) * (1 + 0.1 * (it.sockets || 0)));
 }
 
 // Разница силы между предметом it и тем, что надето в его слоте (учитывая заточку
@@ -625,6 +657,178 @@ export const atlasPoints = (s: GameState): number =>
 export const atlasPointsSpent = (atlas: Record<string, number>): number =>
   Object.values(atlas).reduce((a, b) => a + b, 0);
 
+/* ================= КАМПАНИЯ: ПОХОД ================= */
+
+/** Акт закрыт, когда каждая его зона зачищена ACT_DONE_CLEARS раз и босс в ней был. */
+export function actCleared(s: GameState, act: ActDef): boolean {
+  return act.zones.every(z => s.bossDone?.[z] && (s.zoneClears?.[z] || 0) >= ACT_DONE_CLEARS);
+}
+
+/** Номера закрытых акт. */
+export function clearedActs(s: GameState): number[] {
+  return ACTS.filter(a => actCleared(s, a)).map(a => a.id);
+}
+
+/**
+ * «Вы здесь»: первый незакрытый акт (после финального — id последнего, чтобы UI
+ * мог показать «поход окончен»). Для отображения пути; гейты вкладок считают
+ * campaignReach, потому что этот показатель престиж откатывает вместе с зонами.
+ */
+export function currentAct(s: GameState): number {
+  const open = ACTS.find(a => !actCleared(s, a));
+  return open ? open.id : ACTS.length;
+}
+
+/** Награда акта доступна, если акт закрыт и ещё не забран. */
+export function actClaimable(s: GameState, act: ActDef): boolean {
+  return actCleared(s, act) && !(s.campaign?.claimed || []).includes(act.id);
+}
+
+/**
+ * Акт, до которого игрок дошёл: номер самого старшего ЗАКРЫТОГО акта, увеличенный
+ * вечным следом `reached`. Гейты смотрят на закрытые акты (0 в UNLOCK — «доступно
+ * всегда»), а не на «акт, в котором играешь»: иначе следующий контент открывался
+ * бы на акт раньше прохождения. Престиж обнуляет bossDone и zoneClears — без
+ * вечного следа уже открытые системы заперлись бы обратно в момент сброса.
+ */
+export function campaignReach(s: GameState): number {
+  let best = Math.floor(s.campaign?.reached) || 0;
+  for (const act of ACTS) if (actCleared(s, act)) best = Math.max(best, act.id);
+  return best;
+}
+
+/** Обновляет вечный след достигнутых актов (вызывается там, где растёт прогресс). */
+export function syncCampaignReach(s: GameState): void {
+  const reach = campaignReach(s);
+  if ((s.campaign?.reached ?? 0) !== reach) {
+    s.campaign = { ...emptyCampaign(), ...s.campaign, reached: reach };
+  }
+}
+
+/**
+ * Нужен ли гейт вообще: 0 означает «доступно всегда». У системы два замка —
+ * акт похода (UNLOCK) и уровень героя (FEATURE_LEVELS); открыто то, где пройдены
+ * оба. Уровень не может противоречить походу: актные фичи во втором списке не
+ * участвуют, иначе «сдал акт» не выдавало бы обещанную вкладку.
+ */
+export function featureUnlocked(s: GameState, id: string): boolean {
+  if (s.campaign?.opened?.includes(id)) return true;
+  return (UNLOCK[id] ?? 0) <= campaignReach(s) && s.hero.level >= (FEATURE_LEVELS[id] ?? 0);
+}
+
+/** Чем именно закрыта система: «ур. 14» или «акт IV». null — замок открыт. */
+export function featureLockLabel(s: GameState, id: string): string | null {
+  const act = UNLOCK[id] ?? 0;
+  if (act > campaignReach(s)) return `акт ${ROMAN[act - 1] ?? act}`;
+  const lvl = FEATURE_LEVELS[id] ?? 0;
+  if (s.hero.level < lvl) return `ур. ${lvl}`;
+  return null;
+}
+
+/** Системы, чей уровень-пол оказался между двумя уровнями героя (для анонса). */
+export function newFeatureUnlocks(fromLevel: number, toLevel: number): string[] {
+  return Object.entries(FEATURE_LEVELS)
+    .filter(([, gate]) => fromLevel < gate && toLevel >= gate)
+    .map(([id]) => id);
+}
+
+/** Сколько уровней обещает кампания сверх текущего — без этого UI не покажет «+N». */
+export function actLevelGain(s: GameState, act: ActDef): number {
+  return Math.max(0, Math.min(MAX_HERO_LEVEL, act.levelFloor) - s.hero.level);
+}
+
+/* ---- эндгейм: тир похода ---- */
+
+/** Компактный поход-объект: одни и те же поля для нового сейва, миграции и апдейтов. */
+export function emptyCampaign(over: Partial<CampaignS> = {}): CampaignS {
+  return {
+    claimed: [], reached: 0, opened: [], raid: 0, raidTop: 0, raidZoneKills: {}, raidPaid: [],
+    points: 0, passes: 0, passToday: 0, ...over,
+  };
+}
+
+/** Чинит полевой набор похода у сейвов, собранных до эндгейма. */
+export function normalizeCampaign(s: GameState): void {
+  s.campaign = emptyCampaign({
+    claimed: [...(s.campaign?.claimed || [])].filter(n => Number.isInteger(n)),
+    reached: Math.floor(s.campaign?.reached) || 0,
+    opened: [...(s.campaign?.opened || [])].filter(x => typeof x === "string"),
+    raid: Math.floor(s.campaign?.raid) || 0,
+    raidTop: Math.floor(s.campaign?.raidTop) || 0,
+    raidPaid: [...(s.campaign?.raidPaid || [])].filter(n => Number.isInteger(n)),
+    points: Math.floor(s.campaign?.points) || 0,
+    passes: Math.floor(s.campaign?.passes) || 0,
+    passToday: Math.floor(s.campaign?.passToday) || 0,
+    passDate: s.campaign?.passDate,
+    raidZoneKills: { ...(s.campaign?.raidZoneKills || {}) },
+  });
+}
+
+/** Активный тир похода (0 = обычная ферма без модификаторов). */
+export function raidTier(s: GameState): number {
+  return Math.max(0, Math.min(RAID_MAX_TIER, Math.floor(s.campaign?.raid) || 0));
+}
+
+/** Пройдено зон в текущем тире (для полоски на экране похода). */
+export function raidZonesDone(s: GameState): number {
+  const counts = s.campaign?.raidZoneKills || {};
+  return ZONES.filter((_, zone) => (counts[zone] || 0) >= RAID_ZONE_CLEARS).length;
+}
+
+/**
+ * Нужна ли проходка, чтобы войти в Бездну. Пока кампания ещё идёт через неё
+ * (зона нужна для открытия следующей), вход свободный: иначе маршрут в тупик.
+ * Как только зачисток довольно, Бездна становится отдельным спуском за проходку.
+ */
+export function abyssNeedsPass(s: GameState): boolean {
+  return (s.zoneClears?.[ABYSS_ZONE] || 0) >= ZONE_UNLOCK_CLEARS;
+}
+
+/** Сколько проходок уже упало в текущие сутки (просроченная дата обнуляет счёт). */
+export function passesToday(s: GameState): number {
+  return s.campaign?.passDate === todayStr() ? (s.campaign?.passToday ?? 0) : 0;
+}
+
+/**
+ * Главарь, снятый в активном тире похода: RAID_ZONE_CLEARS с зоны = зона
+ * пройдена, все зоны = тир закрыт. Повторный проход тира идёт в тот же зачёт
+ * (шмот всё равно капает), но платит один раз — иначе «+очко» фармится за
+ * минуту, а вместе с ним и множитель лута.
+ */
+export function raidBossKill(st: GameState): void {
+  const c = st.campaign;
+  const tier = raidTier(st);
+  if (!c || tier < 1) return;
+  const zone = st.battle.zone;
+  const counts = { ...(c.raidZoneKills || {}) };
+  counts[zone] = Math.min(RAID_ZONE_CLEARS, (counts[zone] || 0) + 1);
+  if (!ZONES.every((_, z) => (counts[z] || 0) >= RAID_ZONE_CLEARS)) {
+    st.campaign = { ...c, raidZoneKills: counts };
+    return;
+  }
+  st.campaign = { ...c, raidZoneKills: {} };
+  const next = Math.min(RAID_MAX_TIER, tier + 1);
+  if (c.raidPaid.includes(tier)) {
+    toast(st, `Поход ${tier} пройден снова: лут тот же, очков больше нет`, "warn");
+    return;
+  }
+  st.campaign = {
+    ...st.campaign,
+    raidPaid: [...c.raidPaid, tier],
+    points: (st.campaign?.points ?? 0) + RAID_POINTS,
+    raidTop: Math.max(st.campaign?.raidTop ?? 0, next),
+  };
+  toast(st, tier >= RAID_MAX_TIER
+    ? `Поход ${tier} пройден: +${RAID_POINTS} очко Бездны (дальше тиры не растут)`
+    : `Поход ${tier} пройден: +${RAID_POINTS} очко Бездны, открыт тир ${next}`, "gem");
+  const chance = abyssPassChance(tier);
+  if (chance > 0 && passesToday(st) < ABYSS_PASS_DAILY_CAP && Math.random() < chance) {
+    const today = passesToday(st) + 1;
+    st.campaign = { ...st.campaign, passes: (st.campaign?.passes ?? 0) + 1, passDate: todayStr(), passToday: today };
+    toast(st, `Выпала проходка в Бездну (${today}/${ABYSS_PASS_DAILY_CAP} за сутки)`, "loot");
+  }
+}
+
 export function equippedSetCounts(s: GameState): Record<string, number> {
   const out: Record<string, number> = {};
   for (const slot of SLOTS) {
@@ -665,12 +869,14 @@ export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: n
 /* =============== enemies =============== */
 
 /**
- * Уровень моба: база зоны + номер волны. Кольцо фермы волны дальше верхнего
- * края не поднимает — там уже нет ни награды, ни смысла (см. FARM_LOOP_*).
+ * Уровень моба: база зоны + номер волны + шаг тира похода. Кольцо фермы волны
+ * дальше верхнего края не поднимает — там уже нет ни награды, ни смысла
+ * (см. FARM_LOOP_*), зато тир поднимает: именно он держит разрыв по опыту живым
+ * на капе героя, где зона стоит на 49-м.
  */
-export function mobLevel(zone: number, wave: number): number {
+export function mobLevel(zone: number, wave: number, tier = 0): number {
   const ring = ZONES[zone]?.endless ? FARM_LOOP_END_ABYSS : FARM_LOOP_END;
-  return (ZONE_MOB_LEVEL[zone] ?? 1) + Math.min(wave, ring) - 1;
+  return (ZONE_MOB_LEVEL[zone] ?? 1) + Math.min(wave, ring) - 1 + raidMods(tier).lvl;
 }
 
 /**
@@ -682,7 +888,10 @@ export function mobLevel(zone: number, wave: number): number {
 export function xpLevelCut(heroLevel: number, mobLvl: number): number {
   const over = heroLevel - mobLvl - XP_LEVEL_GAP;
   if (over <= 0) return 1;
-  return Math.max(XP_LEVEL_FLOOR, 1 - over * XP_LEVEL_CUT);
+  // На капе уровней опыт конвертируется в Путь, и душить его «переростом» —
+  // значит отнять у ветерина единственную растущую лестницу (см. PATH_XP_KEEP).
+  const floor = heroLevel >= MAX_HERO_LEVEL ? Math.max(XP_LEVEL_FLOOR, PATH_XP_KEEP) : XP_LEVEL_FLOOR;
+  return Math.max(floor, 1 - over * XP_LEVEL_CUT);
 }
 
 export function spawnEnemy(
@@ -690,8 +899,10 @@ export function spawnEnemy(
   wave: number,
   bossLocked = false,
   hero?: { dps: number; hp: number },
+  tier = 0,
 ): Enemy {
   const z = ZONES[zone];
+  const mods = raidMods(tier);
   // если босс отбит, на его волне стоят усиленные стражи, пока его не призовут вручную
   const boss = wave % 10 === 0 && !bossLocked;
   const key = boss ? z.boss : z.mobs[Math.floor(Math.random() * z.mobs.length)];
@@ -762,16 +973,57 @@ export function spawnEnemy(
       dmg *= 1 + over * (z.endless ? 0.06 : 0.03);
     }
   }
-  const gold = Math.round((4 + zone * 6 + ramp * 1.4) * (boss ? 13 : 1) * (0.9 + Math.random() * 0.2));
+  const gold = Math.round((4 + zone * 6 + ramp * 1.4) * (boss ? 13 : 1) * (0.9 + Math.random() * 0.2) * mods.gold);
   // Опыт с убийства. Держим его на уровне «сутки фермы ≈ один уровень середины
   // кривой»: при 14 тысячах убийств в сутки прежняя база (7+zone·7+ramp·1.6)
   // давала 5-7М опыта в день, то есть 60-й уровень и 60-й Путь за два суток.
   // Шаг по глубине — 1.005: на последней зоне это ×1.7, а не ×65 (замер: с
   // 1.018 герой упирался в потолок опыта в первые сутки).
   const depthReward = Math.pow(1.005, Math.max(0, p - 1));
-  const xp = Math.round((2 + zone * 1.6 + ramp * 0.7) * depthReward * (boss ? 6 : 1));
-  const r = Math.round(hp);
-  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp, lvl: mobLevel(zone, wave), pierce };
+  const xp = Math.round((2 + zone * 1.6 + ramp * 0.7) * depthReward * (boss ? 6 : 1) * mods.gold);
+  // Тир похода ложится поверх всего: и на кампейн-полосу, и на кольцо фермы,
+  // где хп и урон уже привязаны к силе героя.
+  hp *= mods.hp;
+  dmg *= mods.dmg;
+  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp, lvl: mobLevel(zone, wave, tier), pierce };
+}
+
+/**
+ * Приток фермы в секунду: те же награды за убийство и та же длительность боя,
+ * что задаёт spawnEnemy, усреднённые по циклу из десяти волн с главарём.
+ * Нужны затем, что офлайн считается отсюда, а не из DPS: кран фермы стоит на
+ * полосе из десяти волн (ramp = min(wave, 10)), а DPS растёт со шмотом дальше,
+ * и на 2.4к дпс час отсутствия приносил 867к золота против ~130к у той же
+ * стойки в бою.
+ */
+export function farmRates(zone: number, wave: number, tier = 0) {
+  const z = ZONES[zone] ?? ZONES[0];
+  const b = getBalance();
+  const mods = raidMods(tier);
+  const ramp = Math.min(Math.max(1, wave), 10);
+  const over = Math.max(0, wave - 10);
+  const gold = (4 + zone * 6 + ramp * 1.4) * mods.gold;
+  const xp = (2 + zone * 1.6 + ramp * 0.7) * Math.pow(1.005, Math.max(0, zone * 12 + ramp - 1)) * mods.gold;
+  const ttk = ((z.endless ? 3 : 2.5) + over * 0.05) * mods.hp;
+  // Главаря в цикле считаем только там, где он реально стоит, — на волне 10.
+  if (wave < 10) return { gold: gold / ttk, xp: xp / ttk };
+  const cycle = 9 * ttk + ttk * b.bossHpMult;
+  return { gold: (9 * gold + gold * 13) / cycle, xp: (9 * xp + xp * 6) / cycle };
+}
+
+/** Офлайн за секунду: доля притока фермы с поправками статов и на ферму лута. */
+export function offlineRates(s: GameState, stats = getStats(s)): { gold: number; xp: number } {
+  const zone = s.battle?.zone ?? 0;
+  const wave = s.battle?.wave ?? 1;
+  const tier = raidTier(s);
+  // Перефармленная зона (3 полных прохода) и перерощенный герой режут и опыт
+  // здесь точно так же, как в живом бою: иначе возврат обгонял сутки фарма.
+  const replay = (s.zoneClears?.[zone] || 0) >= ZONE_FULL_CLEARS ? ZONE_REPLAY_XP : 1;
+  const cut = xpLevelCut(s.hero.level, mobLevel(zone, wave, tier));
+  return {
+    gold: stats.offline,
+    xp: farmRates(zone, wave, tier).xp * OFFLINE_SHARE * (1 + stats.xpPct / 100) * replay * cut,
+  };
 }
 
 function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: number, profiles: PartyBotProfile[] = []): PartyS {
@@ -1027,12 +1279,18 @@ export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: 
   const waveBonus = 1 + Math.min(Math.max(0, wave), RUN_WAVES) * 0.015;
   const flat: StatKey[] = ["dmg", "hp", "armor"];
   const pctRatio = RARITY[5].mult / RARITY[4].mult;
+  // Фикс-таблица Бездны — это лицо сета, а не его шкала: без роста с ilvl
+  // амулет и перчатки глубины 20 были слабее случайной легенды той же глубины
+  // (замер: 328 против 412 силы предмета), то есть «красный» проигрывал
+  // золотому ровно в процентных слотах. Рост идёт по той же траектории, что
+  // и потолок аффиксы, поэтому сет не обгоняет собственный кап бесконечно.
+  const pctScale = 1 + ilvl / 130;
   const stats: Partial<Record<StatKey, number>> = {};
   for (const [k, v] of Object.entries(def.stats)) {
     const key = k as StatKey;
     let val = flat.includes(key)
       ? statValue(key, ilvl) * RARITY[5].mult * waveBonus
-      : (v ?? 0) * pctRatio;
+      : (v ?? 0) * pctRatio * pctScale;
     if (key === "dmg") val *= classId === "mage" ? 1.2 : 0.95;
     // Базовый шанс крита с пушки — это шанс, а не урон: он не растёт ни от
     // редкости, ни от волны, иначе легендарная пушка сама выдаёт потолок крита.
@@ -1044,6 +1302,38 @@ export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: 
     : def.name;
   const sockets = rollSockets(5);
   return clampItemAffixes({ uid, base, name, rarity: 5, ilvl, stats, sell: 400 + ilvl * 6, abyss: true, ...(sockets > 0 ? { sockets } : {}) });
+}
+
+/**
+ * Добыча Сета Бездны. Сет — семь слотов, а Портал дарил случайную вещь на каждом
+ * боссе: до пяти красных предметов за забег, четыре из которых — повторы уже
+ * лежащего. Теперь сначала недостающий слот, затем апгрейд своего, а равный или
+ * хуже уходит в осколки: рюкзак на 40 ячеек не должен становиться складом
+ * одинаковых «Когтей Пожирателя».
+ */
+function abyssPiece(st: GameState, ilvl: number, wave: number): Item | null {
+  const bestIlvlOf = (base: BaseSlot): number => {
+    let best = -1;
+    for (const it of st.inv) if (it.abyss && it.base === base) best = Math.max(best, it.ilvl);
+    for (const slot of SLOTS) {
+      const eq = st.equip[slot];
+      if (eq?.abyss && eq.base === base) best = Math.max(best, eq.ilvl);
+    }
+    return best;
+  };
+  const bases = Object.keys(ABYSS_SET) as BaseSlot[];
+  const missing = bases.filter(b => bestIlvlOf(b) < 0);
+  const pool = missing.length ? missing : bases.filter(b => ilvl > bestIlvlOf(b));
+  if (!pool.length) return null;
+  const base = pool[Math.floor(Math.random() * pool.length)];
+  st.uidSeq += 1;
+  return genAbyssItem(ilvl, st.uidSeq, st.hero.classId, wave, base);
+}
+
+/** Цена повтора сета: те же осколки, что платит Портал, только без мусора в рюкзаке. */
+function abyssDuplicate(st: GameState): void {
+  st.shards += ABYSS_DUP_SHARDS;
+  toast(st, `Повтор Сета Бездны — осколки +${ABYSS_DUP_SHARDS}`, "gem");
 }
 
 /**
@@ -1201,7 +1491,7 @@ function duelTick(st: GameState, dt: number) {
   // герой лупит
   D.heroT += stats.as * dt; 
   if (D.dotT > 0 && D.foe) {
-    D.dotT -= dt;
+    D.dotT = Math.max(0, D.dotT - dt);
     D.foe = { ...D.foe, hp: D.foe.hp - D.dotDps * dt };
     if (D.foe.hp <= 0) { duelFinish(st, true); return; }
   }
@@ -1230,7 +1520,7 @@ function duelTick(st: GameState, dt: number) {
       D.foe = { ...D.foe, hp: D.foe.hp - dmg };
       if (stats.lifesteal > 0) D.heroHp = Math.min(stats.maxHp, D.heroHp + dmg * stats.lifesteal / 100);
       if (def.slow) D.foeT = Math.max(0, D.foeT - 1);
-      if (def.dotPct) { D.dotDps = stats.dmg * def.dotPct(lvl); D.dotT = 5; }
+      if (def.dotPct) poison(D, stats.dmg * def.dotPct(lvl));
       duelFx(st, fmt(dmg), "crit", 60 + Math.random() * 20, 20 + Math.random() * 20);
       D.log = [`Авто-каст: «${def.name}» на ${fmt(dmg)}`, ...D.log].slice(0, 5);
       if (D.foe.hp <= 0) { duelFinish(st, true); return; }
@@ -1314,6 +1604,18 @@ export const relicOffer = (relics: Record<string, number>): string[] => {
   return out;
 };
 
+/**
+ * Повесить яд на текущую тварь. Ставится только на не отравленную: если DoT ещё
+ * тикает, удар его не продлевает. Раньше каждый удар писал dotT = 5, и яд на
+ * лучнике не заканчивался никогда — индикатор показывал не остаток, а «вечно»,
+ * и урон по времени переставал быть отдельной ставкой билда.
+ */
+function poison(b: { dotT: number; dotDps: number }, dps: number) {
+  if (b.dotT > 0) return;
+  b.dotDps = dps;
+  b.dotT = POISON_T;
+}
+
 function runHeroHit(st: GameState, mult: number) {
   const e = st.run.enemy;
   if (!e) return;
@@ -1324,10 +1626,7 @@ function runHeroHit(st: GameState, mult: number) {
   if (isCrit) dmg *= rs.critDmg / 100;
   const d = Math.max(1, Math.round(dmg));
   st.run.enemy = { ...e, hp: e.hp - d };
-  if (rs.dotPct > 0 && st.run.enemy) {
-    st.run.dotDps = Math.max(st.run.dotDps, rs.dmg * rs.dotPct);
-    st.run.dotT = Math.max(st.run.dotT, 5);
-  }
+  if (rs.dotPct > 0 && st.run.enemy) poison(st.run, rs.dmg * rs.dotPct);
   if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + d * rs.lifesteal / 100);
   if (isCrit) st.totals.crits += 1;
   st.totals.dmgDealt += d;
@@ -1395,8 +1694,9 @@ function runKill(st: GameState) {
     // Портал Бездны: щедрый лут, сеты Бездны, шанс крови
     const ilvl = portalIlvl(st, st.run.wave, st.run.depth);
     if (wasBoss) {
-      st.uidSeq += 1;
-      giveItem(genAbyssItem(ilvl + 6, st.uidSeq, st.hero.classId, st.run.wave));
+      const piece = abyssPiece(st, ilvl + 6, st.run.wave);
+      if (piece) giveItem(piece);
+      else abyssDuplicate(st);
       if (Math.random() < 0.08) { gainBlood(st); toast(st, "Кровь Демона! Портал зовёт снова", "gem"); }
     } else if (Math.random() < 0.3) {
       st.uidSeq += 1;
@@ -1500,12 +1800,14 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     // победа в Портале: кристаллы + вещь Сета Бездны + шанс вещи сета Атласа
     const depth = st.run.depth;
     st.hero.gems += 12 + depth * 3;
-    st.uidSeq += 1;
-    const it = genAbyssItem(portalIlvl(st, reached, depth), st.uidSeq, st.hero.classId, reached);
-    st.totals.items += 1;
-    if (autoSellItem(st, it)) { /* автопродажа уже выдала золото */ }
-    else if (st.inv.length < INV_CAP) { st.inv = [...st.inv, it]; toast(st, `Награда Портала: ${it.name}`, "loot"); }
-    else { st.hero.gold += it.sell; st.totals.goldEarned += it.sell; }
+    const it = abyssPiece(st, portalIlvl(st, reached, depth), reached);
+    if (!it) abyssDuplicate(st);
+    else {
+      st.totals.items += 1;
+      if (autoSellItem(st, it)) { /* автопродажа уже выдала золото */ }
+      else if (st.inv.length < INV_CAP) { st.inv = [...st.inv, it]; toast(st, `Награда Портала: ${it.name}`, "loot"); }
+      else { st.hero.gold += it.sell; st.totals.goldEarned += it.sell; }
+    }
     // сет Атласа (шанс)
     if (Math.random() < 0.5) {
       const pool = allSetPool(depth);
@@ -1559,6 +1861,7 @@ function pushFx(st: GameState, text: string, kind: "dmg" | "crit" | "hurt" | "he
 function gainXp(st: GameState, xp: number, silent = false) {
   if (!Number.isFinite(xp) || xp <= 0) return;
   st.hero.xp += xp;
+  const beforeLevel = st.hero.level;
   let leveled = false;
   // Потолок проходов вместо голого while: сейв с неподъёмным опытом (или NaN в
   // множителе) иначе загоняет цикл в бесконечность и вешает вкладку навсегда.
@@ -1581,6 +1884,11 @@ function gainXp(st: GameState, xp: number, silent = false) {
       if (!st.modal) st.modal = { t: "levelup", level: st.hero.level };
       toast(st, `Уровень ${st.hero.level}! +1 очко навыков`, "gem");
       pushLog(st, `Уровень ${st.hero.level}. Мир содрогнулся (немного)`);
+      // Замок сам не виден: игрок листает «Ещё» ради известного, а не ради нового.
+      const opened = newFeatureUnlocks(beforeLevel, st.hero.level).filter(id => !st.campaign?.opened?.includes(id));
+      if (opened.length) {
+        toast(st, `Открылось: ${opened.map(id => FEATURE_NAMES[id] || id).join(", ")}`, "gem");
+      }
     }
   }
 }
@@ -1608,10 +1916,7 @@ function heroHit(st: GameState, stats: Stats, mult: number) {
   const d = Math.max(1, Math.round(dmg));
   st.battle.enemy = { ...e, hp: e.hp - d };
   if (stats.lifesteal > 0) st.hero.hp = Math.min(stats.maxHp, st.hero.hp + d * stats.lifesteal / 100);
-  if (stats.dotPct > 0 && st.battle.enemy) {
-    st.battle.dotDps = Math.max(st.battle.dotDps, stats.dmg * stats.dotPct);
-    st.battle.dotT = Math.max(st.battle.dotT, 5);
-  }
+  if (stats.dotPct > 0 && st.battle.enemy) poison(st.battle, stats.dmg * stats.dotPct);
   pushFx(st, fmt(d), isCrit ? "crit" : "dmg", 28 + Math.random() * 44, 22 + Math.random() * 30);
   if (isCrit) st.totals.crits += 1;
   st.totals.dmgDealt += d;
@@ -1670,7 +1975,9 @@ function rollPoolItem(st: GameState, zone: number, wave: number, boss: boolean, 
 }
 
 function dropItem(st: GameState, stats: Stats, boss: boolean) {
-  const ilvl = autoIlvl(st.battle.zone, st.battle.wave, boss);
+  // Тир похода поднимает айлвл дропа: это и есть причина уходить глубже, потому
+  // что золото за убийство растёт медленнее, чем длится бой.
+  const ilvl = autoIlvl(st.battle.zone, st.battle.wave, boss) + raidMods(raidTier(st)).ilvl;
   st.uidSeq += 1;
   // Кастомный предмет из админки (своим шансом drop_chance), если повезло.
   const customIt = getCustomItems().length ? rollCustomItem(st.uidSeq) : null;
@@ -1764,7 +2071,7 @@ function killEnemy(st: GameState, stats: Stats) {
   const replay = (st.zoneClears?.[st.battle.zone] || 0) >= ZONE_FULL_CLEARS ? ZONE_REPLAY_XP : 1;
   // Плюс доля за разницу уровней: свою зону герой перерастает за несколько
   // уровней, и дальше она качает лишь в остатке (пол — XP_LEVEL_FLOOR).
-  const cut = xpLevelCut(st.hero.level, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave));
+  const cut = xpLevelCut(st.hero.level, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave, raidTier(st)));
   gainXp(st, Math.max(1, Math.round(e.xp * (1 + stats.xpPct / 100) * replay * cut)));
 
   const b = getBalance();
@@ -1867,15 +2174,32 @@ function killEnemy(st: GameState, stats: Stats) {
       const clears = st.zoneClears?.[st.battle.zone] || 0;
       if (clears >= ZONE_UNLOCK_CLEARS) {
         st.zones = st.battle.zone + 2;
-        toast(st, `Открыта зона: ${ZONES[st.battle.zone + 1].name}!`, "gem");
+        const next = ZONES[st.battle.zone + 1];
+        toast(st, `Открыта зона: ${next.name}!`, "gem");
+        // Ритм похода: герой сам шагает вперёд, но только туда, где он ещё может
+        // драться (тот же запас, что и в cut по уровням). Иначе автобой уводил бы
+        // с рабочей фермы в стену, а игрок возвращался бы к разбитому доход.
+        if (mobLevel(st.battle.zone + 1, 1, raidTier(st)) <= st.hero.level + XP_LEVEL_GAP
+          && !(st.battle.zone + 1 === ABYSS_ZONE && abyssNeedsPass(st))) {
+          st.battle.zone += 1;
+          // Волна ставится в 0, а не в 1: хвост killEnemy сам делает +1 и спавнит
+          // противника уже новой зоны.
+          st.battle.wave = 0;
+          st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.dotDps = 0;
+          st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
+          st.battle.statuses = [];
+          st.battle.deathStreak = 0;
+          st.battle.deathWave = 0;
+          st.wall = { deaths: 0, bestSeen: 0 };
+          pushLog(st, `Поход продолжается: ${next.name}`);
+        }
+        syncCampaignReach(st);
       } else {
         toast(st, `Зона зачищена ${clears}/${ZONE_UNLOCK_CLEARS} — зачётный проход один в сутки`, "warn");
       }
     }
-    if (Math.random() < 0.65 && !st.modal) {
-      const ids = ["toad", "chest", "bard", "goblin"];
-      st.modal = { t: "event", id: ids[Math.floor(Math.random() * ids.length)] };
-    }
+    syncCampaignReach(st);
+    raidBossKill(st);
   }
 
   // Ферма — кольцо (FARM_LOOP_*): после верхнего края счётчик возвращается на
@@ -1893,7 +2217,7 @@ function killEnemy(st: GameState, stats: Stats) {
   st.battle.enemyT = 0;
   st.battle.dotT = 0;
   st.battle.dotDps = 0;
-  st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, { dps: stats.dps, hp: stats.maxHp });
+  st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, { dps: stats.dps, hp: stats.maxHp }, raidTier(st));
 }
 
 function enemyHit(st: GameState, stats: Stats) {
@@ -1904,7 +2228,7 @@ function enemyHit(st: GameState, stats: Stats) {
     return;
   }
   const taken = Math.max(1, Math.round(e.dmg * (0.9 + Math.random() * 0.2)
-    * (1 - mitigationVs(stats.armor, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave), e.pierce ?? 0))));
+    * (1 - mitigationVs(stats.armor, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave, raidTier(st)), e.pierce ?? 0))));
   st.hero.hp -= taken;
   pushFx(st, `-${fmt(taken)}`, "hurt", 18 + Math.random() * 24, 62 + Math.random() * 12);
   // Талант «Авто-зелье»: при падении ниже 30% HP — глоток из рюкзака.
@@ -1995,7 +2319,7 @@ export function newGame(): GameState {
     inv: [], skills: {}, passives: {},
     battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, dotDps: 0, dotT: 0, skillT: 4, cds: {}, fx: [], statuses: [], log: [], paused: false, respawnT: 0, bossLocked: false, combo: 0 },
     zones: 1, bossDone: ZONES.map(() => false),
-    totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, events: 0, questsDone: 0, partyWins: 0, setPieces: 0, runWins: 0, blood: 0 },
+    totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, questsDone: 0, partyWins: 0, setPieces: 0, runWins: 0, blood: 0 },
     journal: { claimed: [] },
     zoneClears: {},
     trophies: [],
@@ -2010,7 +2334,7 @@ export function newGame(): GameState {
     seasonal: { id: activeSeasonalEvent()?.id ?? "", points: 0, claimed: [] },
     run: newRun(),
     shards: 0,
-    meta: {},
+    meta: { unlockV: UNLOCK_SCHEMA },
     bestWave: 0,
     wall: { deaths: 0, bestSeen: 0 },
     blood: 0,
@@ -2027,6 +2351,7 @@ export function newGame(): GameState {
     runes: { gear: {}, inventory: [] },
     base: { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 },
     social: { referred: [] },
+    campaign: emptyCampaign(),
   };
 }
 
@@ -2092,7 +2417,45 @@ export function prestigeInfo(s: GameState) {
 }
 
 /* =============== reducer =============== */
+
+/**
+ * действие → система, из которой оно растёт. Вкладки уже рисуют замок, но
+ * dispatch живёт в консоли (и в чужом сейве) мимо интерфейса, поэтому редьюсер
+ * проверяет тот же featureUnlocked сам. Отказ отдаём тостом: молчаливый return
+ * выглядит как сломанная кнопка, а игрок идёт винить игру.
+ *
+ * сюда намеренно не входят «выйти/закрыть/снять» (ABANDON_RUN, DUEL_CLOSE,
+ * RUNE_REMOVE, UNEQUIP): заблокированная система не имеет права держать в заложниках
+ * то, что игрок в неё вложил.
+ */
+const ACTION_GATE: Record<string, string> = {
+  BUY_SHOP: "shop", BUY_VIP: "shop",
+  CLAIM_ACH: "ach",
+  DUEL_SEARCH: "duel", DUEL_RANK_CLAIM: "duel",
+  CLAIM_SEASON_TIER: "event",
+  BATTLE_PASS_CLAIM_FREE: "battlepass", BATTLE_PASS_CLAIM_PREMIUM: "battlepass", BATTLE_PASS_BUY_PREMIUM: "battlepass",
+  GUILD_BOSS_START: "guildboss", GUILD_BOSS_ATTACK: "guildboss", GUILD_BOSS_CLAIM: "guildboss",
+  TOURNAMENT_CLAIM_TIER: "tournament",
+  SOCIAL_INVITE_FRIEND: "social",
+  BESTIARY_CLAIM: "bestiary",
+  CRAFT: "craft", CRAFT_SLOT: "craft",
+  JOURNAL_CLAIM: "journal",
+  PARTY_START: "party",
+  START_RUN: "run",
+  ATLAS_UP: "atlas",
+  RUNE_INSERT: "runes", SOCKET_DRILL: "runes",
+  BASE_COLLECT: "base", BASE_UPGRADE_BUILDING: "base", BASE_ASSIGN_HERO: "base",
+  PET_UNLOCK: "pet", PET_EQUIP: "pet", PET_LEVEL_UP: "pet", PET_FEED: "pet", PET_STAR_UP: "pet",
+  PRESTIGE_DO: "prestige", PRESTIGE_BUY_BONUS: "prestige", PRESTIGE_BUY_TALENT: "prestige",
+};
+
 export function reducer(s: GameState, a: Action): GameState {
+  const gate = ACTION_GATE[a.type];
+  if (gate && !featureUnlocked(s, gate)) {
+    const st0 = { ...s };
+    toast(st0, `«${FEATURE_NAMES[gate] || gate}» ещё закрыта: ${featureLockLabel(s, gate)}`, "warn");
+    return st0;
+  }
   switch (a.type) {
     case "HYDRATE_STATE": return migrateState(a.state);
     case "INBOX_ADD": {
@@ -2124,13 +2487,23 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "SET_ZONE": {
       if (a.zone >= s.zones || a.zone === s.battle.zone) return s;
+      // Бездна — отдельный спуск, а не ещё одна зона по дороге: как только
+      // зачисток довольно для открытия следующей, вход туда стоит проходки.
+      if (a.zone === ABYSS_ZONE && abyssNeedsPass(s)) {
+        if ((s.campaign?.passes ?? 0) < 1) {
+          const st0 = { ...s };
+          toast(st0, "Вход в Бездну держит проходка: её роняет финальный босс похода", "warn");
+          return st0;
+        }
+        s = { ...s, campaign: { ...emptyCampaign(), ...s.campaign, passes: (s.campaign?.passes ?? 0) - 1 } };
+      }
       const st = { ...s, wall: { deaths: 0, bestSeen: 0 }, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], statuses: [], log: [...s.battle.log] } };
       st.battle.zone = a.zone;
       st.battle.wave = 1;
       st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
       st.battle.deathStreak = 0; st.battle.deathWave = 0; // другая зона — другая цена, память о «застревании» не переносим
-      st.battle.enemy = spawnEnemy(a.zone, 1);
-      pushLog(st, `Вы вошли в «${ZONES[a.zone].name}»`);
+      st.battle.enemy = spawnEnemy(a.zone, 1, false, undefined, raidTier(st));
+      pushLog(st, a.zone === ABYSS_ZONE ? `Проходка сгорела: вы спустились в «${ZONES[a.zone].name}»` : `Вы вошли в «${ZONES[a.zone].name}»`);
       return st;
     }
 
@@ -2149,7 +2522,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const hits = def.hits(lvl);
       for (let i = 0; i < hits; i++) heroHit(st, stats, def.mult(lvl));
       if (def.slow && st.battle.enemy) st.battle.enemyT = Math.max(0, st.battle.enemyT - 1);
-      if (def.dotPct && st.battle.enemy) { st.battle.dotDps = stats.dmg * def.dotPct(lvl); st.battle.dotT = 5; }
+      if (def.dotPct && st.battle.enemy) poison(st.battle, stats.dmg * def.dotPct(lvl));
       pushLog(st, `${def.name}!`);
       return st;
     }
@@ -2380,6 +2753,65 @@ export function reducer(s: GameState, a: Action): GameState {
       return st;
     }
 
+    case "CLAIM_ACT": {
+      const def = ACTS.find(x => x.id === a.id);
+      if (!def || !actClaimable(s, def)) return s;
+      const st = {
+        ...s,
+        hero: { ...s.hero },
+        totals: { ...s.totals },
+        campaign: { ...emptyCampaign(), ...s.campaign, claimed: [...(s.campaign?.claimed || []), def.id] },
+      };
+      const r = def.reward;
+      if (r.gold) { st.hero.gold += r.gold; st.totals.goldEarned += r.gold; }
+      if (r.gems) st.hero.gems += r.gems;
+      if (r.shards) st.shards += r.shards;
+      if (r.blood) st.blood += r.blood;
+      // Очки Бездны за акт: валюта эндгейма начинается не с нуля, иначе игрок
+      // доходит до Алтаря и Атласа с пустым кошельком.
+      st.campaign = { ...st.campaign, points: (st.campaign?.points ?? 0) + ACT_POINTS };
+      // Пол, а не «+N»: и ветеран на 60-м, и новичок на 18-м приходят к одному
+      // числу, и повторный CLAIM ничего не добавит (id уже в claimed).
+      const gained = actLevelGain(st, def);
+      if (gained > 0) {
+        st.hero.level += gained;
+        st.hero.skillPoints += gained;
+        st.hero.hp = getStats(st).maxHp;
+      }
+      // Акт, который открывает «Базу», включает и саму систему: флаг
+      // base.unlocked не выставлялся ниоткуда, и вкладка была мёртвой.
+      if (def.unlock.includes("base") && !st.base.unlocked) {
+        st.base = { ...st.base, unlocked: true, lastCollectTime: Date.now() };
+      }
+      toast(st, `Поход окончен: «${def.name}»` + (gained > 0 ? ` · уровень ${st.hero.level} (+${gained})` : ""), "gem");
+      // Сдача акта двигает вечный след: открытые походу системы остаются
+      // открытыми и после того, как престиж обнулит зачистки зон.
+      syncCampaignReach(st);
+      // Трон занят — кончается кампания и начинаются походы: тир 1 открывается,
+      // и дальше игрок сам выбирает, на какой глубине фермить.
+      if (def.id === ACTS.length && (st.campaign?.raidTop ?? 0) < 1) {
+        st.campaign = { ...st.campaign, raidTop: 1, raid: st.campaign?.raid || 1 };
+        toast(st, "Трон пуст. Дальше — походы: выбирайте тир на экране похода", "gem");
+      }
+      return st;
+    }
+
+    case "SET_RAID": {
+      const tier = Math.max(0, Math.min(RAID_MAX_TIER, Math.floor(a.tier) || 0));
+      const top = s.campaign?.raidTop ?? 0;
+      const st = { ...s, campaign: { ...emptyCampaign(), ...s.campaign } };
+      if (tier > top) {
+        toast(st, `Поход ${tier} ещё не открыт: доступен тир ${top}`, "warn");
+        return st;
+      }
+      if (st.campaign.raid === tier) return s;
+      // Смена тира обнуляет прогресс пробега: зачёт идёт тому тиру, который выбран.
+      st.campaign = { ...st.campaign, raid: tier, raidZoneKills: {} };
+      toast(st, tier ? `Поход ${tier}: тварь жирнее, злее и дроет шмот выше` : "Поход выключен — обычная ферма", tier ? "gem" : "warn");
+      st.battle = { ...st.battle, enemy: st.battle.enemy ? spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, undefined, tier) : null };
+      return st;
+    }
+
     case "CLAIM_QUEST": {
       const def = QUESTS.find(q => q.id === a.id);
       if (!def || s.questsClaimed.includes(a.id)) return s;
@@ -2429,8 +2861,6 @@ export function reducer(s: GameState, a: Action): GameState {
       toast(st, `Летопись: «${def.title}» — ${what}`, "gem");
       return st;
     }
-
-    case "CHOOSE_EVENT": return chooseEvent(s, a.idx);
 
     case "CLAIM_WEEKLY": {
       const def = WEEKLIES.find(q => q.id === a.id);
@@ -2482,6 +2912,11 @@ export function reducer(s: GameState, a: Action): GameState {
     case "START_RUN": {
       if (s.run.active) return s;
       const kind = a.kind;
+      if (kind === "portal" && !featureUnlocked(s, "portal")) {
+        const st0 = { ...s };
+        toast(st0, `Портал откроется в акте ${UNLOCK.portal}`, "warn");
+        return st0;
+      }
       if (kind === "portal" && s.blood < 1) {
         const st0 = { ...s };
         toast(st0, "Нужна Кровь Демона — выбивай боссов в Экспедиции", "warn");
@@ -2541,7 +2976,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const lvl = (s.skills[a.id] || 1) + rs.skillLvl;
       for (let i = 0; i < def.hits(lvl); i++) runHeroHit(st, def.mult(lvl));
       if (def.slow && st.run.enemy) st.run.enemyT = Math.max(0, st.run.enemyT - 1);
-      if (def.dotPct && st.run.enemy) { st.run.dotDps = rs.dmg * def.dotPct(lvl); st.run.dotT = 5; }
+      if (def.dotPct && st.run.enemy) poison(st.run, rs.dmg * def.dotPct(lvl));
       return st;
     }
 
@@ -2671,7 +3106,7 @@ export function reducer(s: GameState, a: Action): GameState {
         duelFx(st, fmt(d), isCrit ? "crit" : "dmg", 55 + Math.random() * 30, 25 + Math.random() * 30);
       }
       if (def.slow) st.duel.foeT = Math.max(0, st.duel.foeT - 1);
-      if (def.dotPct) { st.duel.dotDps = stats.dmg * def.dotPct(lvl); st.duel.dotT = 5; }
+      if (def.dotPct) poison(st.duel, stats.dmg * def.dotPct(lvl));
       st.duel.log = [`Ваш «${def.name}» попадает в цель!`, ...st.duel.log].slice(0, 5);
       if (st.duel.foe.hp <= 0) return duelFinish(st, true);
       return st;
@@ -2701,7 +3136,7 @@ export function reducer(s: GameState, a: Action): GameState {
       st.battle.heroT = 0;
       st.battle.enemyT = 0;
       const power = getStats(st);
-      st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, false, { dps: power.dps, hp: power.maxHp });
+      st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, false, { dps: power.dps, hp: power.maxHp }, raidTier(st));
       pushLog(st, "Босс призван! Он недоволен, что его разбудили");
       return st;
     }
@@ -2812,7 +3247,7 @@ export function reducer(s: GameState, a: Action): GameState {
     case "CLOSE_MODAL": return { ...s, modal: null };
     case "DISMISS_TOAST": return { ...s, toasts: s.toasts.filter(t => t.id !== a.id) };
     case "RESET": {
-      try { localStorage.removeItem(getSaveKey()); } catch { /* noop */ }
+      try { const k = getSaveKey(); if (k) localStorage.removeItem(k); } catch { /* noop */ }
       const fresh = newGame();
       // Явный сброс: помечаем, чтобы сервер разрешил пустой сейв перезаписать
       // существующий прогресс (обход защиты от случайного затирания).
@@ -3310,16 +3745,25 @@ export function reducer(s: GameState, a: Action): GameState {
       const now = Date.now();
       const hoursSinceCollect = (now - s.base.lastCollectTime) / (1000 * 60 * 60);
       const newResources = { ...s.base.resources };
+      const craft = { ...s.resources };
       for (const buildingId of Object.keys(s.base.buildings)) {
         const building = BASE_BUILDINGS.find(b => b.id === buildingId);
         if (!building) continue;
         const bData = s.base.buildings[buildingId];
         for (const [res, amount] of Object.entries(building.production)) {
-          newResources[res] = (newResources[res] || 0) + Math.floor(amount * bData.level * hoursSinceCollect);
+          const gain = Math.floor(amount * bData.level * hoursSinceCollect);
+          if (gain <= 0) continue;
+          newResources[res] = (newResources[res] || 0) + gain;
+          // База без потребителя — мёртвая вкладка (а добыча базы ни в чём не
+          // тратилась). Сборы уходят в тот же пул, из которого крафт варит
+          // зелья и камни заточки: рудник → руда, лесопилка → древесина,
+          // ферма → травы.
+          craft[res] = (craft[res] || 0) + gain;
         }
       }
       return {
         ...s,
+        resources: craft,
         base: { ...s.base, resources: newResources, lastCollectTime: now },
       };
     }
@@ -3384,7 +3828,7 @@ function runTick(s: GameState, dt: number): GameState {
   if (rs.regen > 0) R.hp = Math.min(rs.maxHp, R.hp + rs.maxHp * rs.regen / 100 * dt);
 
   if (R.dotT > 0 && R.enemy) {
-    R.dotT -= dt;
+    R.dotT = Math.max(0, R.dotT - dt);
     R.enemy = { ...R.enemy, hp: R.enemy.hp - R.dotDps * dt };
     // Смерть от яда — та же граница волны, что и убийство скилом: остаток тика
     // не должен добивать уже следующую волну.
@@ -3410,7 +3854,7 @@ function runTick(s: GameState, dt: number): GameState {
       const dmg = Math.max(1, Math.round(rs.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * (1 + rs.extraSkillDamagePct / 100)));
       R.enemy = { ...R.enemy, hp: R.enemy.hp - dmg };
       if (def.slow) R.enemyT = Math.max(0, R.enemyT - 1);
-      if (def.dotPct) { R.dotDps = rs.dmg * def.dotPct(lvl); R.dotT = 5; }
+      if (def.dotPct) poison(R, rs.dmg * def.dotPct(lvl));
       // Смерть цели — граница волны: runKill обнуляет heroT/enemyT, спавнит
       // следующего врага или открывает модалку дара. На последней волне он
       // оставляет R.enemy === null, и следующий каст этого же тика читал
@@ -3567,7 +4011,7 @@ function farmTick(s: GameState, dt: number): GameState {
       ...s,
       battle: {
         ...s.battle,
-        enemy: spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked, { dps: power.dps, hp: power.maxHp }),
+        enemy: spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked, { dps: power.dps, hp: power.maxHp }, raidTier(s)),
         heroT: 0,
         enemyT: 0,
       },
@@ -3626,7 +4070,7 @@ function farmTick(s: GameState, dt: number): GameState {
       const back = Math.max(1, Math.min(DEATH_WAVE_ROLLBACK, Math.ceil(B.wave * 0.15)));
       B.wave = Math.max(1, B.wave - back);
       const revived = getStats(st);
-      B.enemy = spawnEnemy(B.zone, B.wave, false, { dps: revived.dps, hp: revived.maxHp });
+      B.enemy = spawnEnemy(B.zone, B.wave, false, { dps: revived.dps, hp: revived.maxHp }, raidTier(st));
       st.hero.hp = revived.maxHp;
       noteWall(st, oldWave);
       if (B.wave < oldWave) {
@@ -3644,7 +4088,7 @@ function farmTick(s: GameState, dt: number): GameState {
   if (stats.regen > 0) st.hero.hp = Math.min(stats.maxHp, st.hero.hp + (stats.maxHp * stats.regen / 100) * dt);
 
   if (B.dotT > 0 && B.enemy) {
-    B.dotT -= dt;
+    B.dotT = Math.max(0, B.dotT - dt);
     B.enemy = { ...B.enemy, hp: B.enemy.hp - B.dotDps * dt };
     if (B.enemy.hp <= 0) killEnemy(st, stats);
   }
@@ -3670,7 +4114,7 @@ function farmTick(s: GameState, dt: number): GameState {
       const dmg = Math.max(1, Math.round(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * (1 + stats.extraSkillDamagePct / 100)));
       B.enemy = { ...B.enemy, hp: B.enemy.hp - dmg };
       if (def.slow && B.enemy) B.enemyT = Math.max(0, B.enemyT - 1);
-      if (def.dotPct && B.enemy) { B.dotDps = stats.dmg * def.dotPct(lvl); B.dotT = 5; }
+      if (def.dotPct && B.enemy) poison(B, stats.dmg * def.dotPct(lvl));
       pushLog(st, `«${def.name}» — ${fmt(dmg)} урона`);
       if (B.enemy.hp <= 0) { killEnemy(st, stats); break; }
     }
@@ -3678,78 +4122,13 @@ function farmTick(s: GameState, dt: number): GameState {
   return st;
 }
 
-/* =============== events =============== */
-function chooseEvent(s: GameState, idx: number): GameState {
-  if (!s.modal || s.modal.t !== "event") return s;
-  const id = s.modal.id;
-  const st: GameState = {
-    ...s, hero: { ...s.hero }, modal: null, buffs: [...s.buffs],
-    battle: { ...s.battle, fx: [...s.battle.fx], log: [...s.battle.log] },
-    totals: { ...s.totals, events: s.totals.events + 1 },
-  };
-  const stats = getStats(s);
-
-  if (id === "toad") {
-    if (idx === 0) {
-      if (Math.random() < 0.5) {
-        st.buffs.push({ id: "toad", label: "Поцелуй жабы", dmgMult: 1.3, t: 90 });
-        pushLog(st, "Жаба чмокнула в ответ. Урон +30% на 90 сек!");
-      } else {
-        st.hero.hp = stats.maxHp;
-        pushLog(st, "Жаба оказалась принцессой-целительницей. HP восстановлено");
-      }
-    } else {
-      st.hero.gold += 60; st.totals.goldEarned += 60;
-      pushLog(st, "Жаба вздохнула и отсыпала 60 золота на дорогу");
-    }
-  } else if (id === "chest") {
-    if (idx === 0) {
-      if (Math.random() < 0.6) {
-        const g = 120 + st.hero.level * 40;
-        st.hero.gold += g; st.totals.goldEarned += g;
-        toast(st, `В сундуке ${g} золота!`, "gold");
-      } else {
-        st.hero.hp = Math.max(1, st.hero.hp - stats.maxHp * 0.2);
-        pushLog(st, "ЭТО БЫЛ МИМИК! Откусил 20% HP и извинился");
-      }
-    } else {
-      gainXp(st, 40 + st.hero.level * 10);
-      pushLog(st, "Осторожность — тоже опыт. +XP");
-    }
-  } else if (id === "bard") {
-    if (idx === 0) {
-      gainXp(st, 60 + st.hero.level * 25);
-      pushLog(st, "Баллада была так себе, но душа наполнилась. +XP");
-    } else {
-      if (st.hero.gold >= 40) {
-        st.hero.gold -= 40;
-        st.buffs.push({ id: "karma", label: "Карма гоблина", luckAdd: 60, t: 120 });
-        pushLog(st, "Бард записал вас в «свои». Дроп +60% на 2 мин");
-      } else {
-        toast(st, "Не хватает 40 золота на барда", "warn");
-      }
-    }
-  } else if (id === "goblin") {
-    if (idx === 0) {
-      if (st.hero.gold >= 60) {
-        st.hero.gold -= 60;
-        givePotions(st, 1);
-        pushLog(st, "Зелье куплено у стажёра. Шеф будет доволен");
-      } else {
-        toast(st, "Не хватает 60 золота", "warn");
-      }
-    } else {
-      pushLog(st, "Гоблин ушёл в лес. Он там, кстати, работает");
-    }
-  }
-  return st;
-}
-
 /* =============== persistence =============== */
 export function saveGame(s: GameState, vkUserId?: number) {
+  const key = getSaveKey(vkUserId);
+  if (!key) return;
   try {
     const persistModal = s.modal?.t === "class" || s.modal?.t === "activity" ? s.modal : null;
-    localStorage.setItem(getSaveKey(vkUserId), JSON.stringify({ ...s, lastSeen: Date.now(), meta: { ...(s.meta || {}), savedAt: Date.now() }, toasts: [], modal: persistModal }));
+    localStorage.setItem(key, JSON.stringify({ ...s, lastSeen: Date.now(), meta: { ...(s.meta || {}), savedAt: Date.now() }, toasts: [], modal: persistModal }));
   } catch (e) {
     // Квота localStorage исчерпана или хранилище отключено (приватный режим):
     // молча терять прогресс нельзя — хотя бы логируем, а облачный синк продолжит работать.
@@ -3777,6 +4156,12 @@ export function migrateState(input: GameState): GameState {
   s.inv = s.inv.map(item => clampItemAffixes({ ...item, sell: itemSellValue(item) }));
   if (!s.skills) s.skills = {};
   if (!s.passives) s.passives = {};
+  // Ранг не выше PASSIVES[].max: getStats этот потолок держит, но в сейве иначе
+  // навсегда остаётся 1000, и любой подсчёт «сколько рангов вложено» врёт.
+  for (const id of Object.keys(s.passives)) {
+    s.passives[id] = Math.min(PASSIVE_RANK_MAX[id] ?? 0, Math.max(0, Math.round(Number(s.passives[id]) || 0)));
+    if (s.passives[id] <= 0) delete s.passives[id];
+  }
   if (!s.equip) s.equip = ref.equip;
   for (const slot of SLOTS) {
     const item = s.equip[slot];
@@ -3855,14 +4240,17 @@ export function migrateState(input: GameState): GameState {
   s.hero = {
     ...s.hero,
     // Потолок по высоте: сейв приходит с сервера, а раздувшийся уровень
-    // умножает все статы и дальше, и лечится только новым сбросом.
-    level: Math.min(10_000, Math.max(1, int(s.hero.level, 1))),
+    // умножает все статы и дальше, и лечится только новым сбросом. 80 — тот же
+    // потолок, что у gainXp, поэтому честный сейв им не задевает.
+    level: Math.min(MAX_HERO_LEVEL, Math.max(1, int(s.hero.level, 1))),
     xp: Math.max(0, int(s.hero.xp, 0)),
     gold: Math.max(0, int(s.hero.gold, 0)),
     gems: Math.max(0, int(s.hero.gems, 0)),
-    potions: Math.max(0, int(s.hero.potions, 0)),
+    potions: Math.min(POTION_CAP, Math.max(0, int(s.hero.potions, 0))),
     hp: num(s.hero.hp, 1),
-    skillPoints: Math.max(0, int(s.hero.skillPoints, 0)),
+    // Очки навыков дают по одному за уровень, значит больше 80 их быть не может —
+    // «skillPoints: 1e9» из сейва это просто читерство, а не запас.
+    skillPoints: Math.min(MAX_HERO_LEVEL, Math.max(0, int(s.hero.skillPoints, 0))),
   };
   s.zones = Math.min(ZONES.length, Math.max(1, int(s.zones, 1)));
   s.shards = Math.max(0, int(s.shards, 0));
@@ -3879,11 +4267,15 @@ export function migrateState(input: GameState): GameState {
   s.godstone = s.godstone == null ? null : Math.max(0, int(s.godstone, 0));
   s.lastSeen = num(s.lastSeen, Date.now());
   for (const k of Object.keys(s.totals) as (keyof typeof s.totals)[]) s.totals[k] = Math.max(0, int(s.totals[k], 0));
-  s.daily = { ...s.daily, kills: Math.max(0, int(s.daily.kills, 0)), bosses: Math.max(0, int(s.daily.bosses, 0)), gold: Math.max(0, int(s.daily.gold, 0)), resources: Math.max(0, int(s.daily.resources, 0)), tickets: Math.max(0, int(s.daily.tickets, PARTY_TICKETS_DAILY)), expRuns: Math.max(0, int(s.daily.expRuns, 0)) };
+  s.daily = { ...s.daily, kills: Math.max(0, int(s.daily.kills, 0)), bosses: Math.max(0, int(s.daily.bosses, 0)), gold: Math.max(0, int(s.daily.gold, 0)), resources: Math.max(0, int(s.daily.resources, 0)), tickets: Math.min(PARTY_TICKETS_DAILY, Math.max(0, int(s.daily.tickets, PARTY_TICKETS_DAILY))), expRuns: Math.max(0, int(s.daily.expRuns, 0)) };
   for (const k of Object.keys(s.resources)) s.resources[k] = Math.max(0, int(s.resources[k], 0));
   for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
-  for (const sl of SLOTS) s.slotLevel[sl] = Math.max(0, int(s.slotLevel[sl], 0));
-  s.battle = { ...s.battle, wave: Math.max(1, int(s.battle.wave, 1)), respawnT: Math.max(0, num(s.battle.respawnT, 0)),
+  for (const sl of SLOTS) s.slotLevel[sl] = Math.min(SLOT_UP_MAX, Math.max(0, int(s.slotLevel[sl], 0)));
+  // Зона боя сервер читает как данность и по ней считает потолок честного дохода
+  // (maxGains), поэтому «battle.zone: 9999» превращала кламп в печать: 7.3М золота
+  // и +31 уровень за один сейв (замер 06.12). zones выше уже порезан — теперь и эта.
+  s.battle = { ...s.battle, zone: Math.min(ZONES.length - 1, Math.max(0, int(s.battle.zone, 0))),
+    wave: Math.min(FARM_LOOP_END_ABYSS, Math.max(1, int(s.battle.wave, 1))), respawnT: Math.max(0, num(s.battle.respawnT, 0)),
     deathStreak: Math.max(0, int(s.battle.deathStreak ?? 0, 0)), deathWave: Math.max(0, int(s.battle.deathWave ?? 0, 0)) };
   const savedEnemy = s.battle.enemy;
   if (savedEnemy && !(num(savedEnemy.hp, NaN) > 0) && !(num(savedEnemy.maxHp, NaN) > 0)) {
@@ -3979,6 +4371,45 @@ export function migrateState(input: GameState): GameState {
   // Старые сейвы несли поля friends/gifts, которые никакая система не заполняла;
   // чистим их вместо переноса, чтобы в облаке не размножались мёртвые ключи.
   s.social = { referred: [...(s.social?.referred || [])] };
+  // Кампания: у старых сейвов поля нет вовсе. Прогресс зон уже лежит в
+  // zoneClears/bossDone, поэтому ничего не «теряется» — пройденные акты просто
+  // оказываются доступны для сдачи (ветеран получает свои уровни на экране
+  // похода одним нажатием).
+  normalizeCampaign(s);
+  // Ветеранские сейвы открывали системы по старым условиям (кровь, эссенция,
+  // вложения в Атлас). Потраченный прогресс назад не откатывается: если система
+  // уже использована, поднимаем вечный след до акта, который её открывает,
+  // иначе обновление закроет вкладку у игрока, который в ней качается.
+  const spentGates: Array<[string, boolean]> = [
+    ["run", (s.expeditionDepth ?? 1) > 1],
+    ["portal", (s.portalDepth ?? 1) > 1 || (s.totals?.blood ?? 0) > 0],
+    ["atlas", Object.keys(s.atlas ?? {}).length > 0 || s.path != null],
+    ["base", s.base?.unlocked === true],
+    ["prestige", (s.prestige?.count ?? 0) > 0],
+  ];
+  for (const [id, used] of spentGates) {
+    if (used) s.campaign.reached = Math.max(s.campaign.reached, UNLOCK[id] ?? 0);
+  }
+  // Уровень-полюс появился позже гильдии, лавки и дуэлей: сейв, написанный до
+  // него, уже сидел в этих вкладках. Открываем их навсегда — иначе обновление
+  // запер бы игрока уровня 9 вне его же гильдии.
+  if ((s.meta.unlockV ?? 0) < UNLOCK_SCHEMA) {
+    s.campaign.opened = [...new Set([...(s.campaign.opened || []), ...Object.keys(FEATURE_LEVELS)])];
+    s.meta.unlockV = UNLOCK_SCHEMA;
+  }
+  // У старых сейвов поля не было: вечный след догоняется по фактическим
+  // зачисткам, иначе ветерану пришлось бы проходить акт заново, чтобы вернуть
+  // уже открытые вкладки.
+  syncCampaignReach(s);
+  // Эндгейма в старых сейвах не было. Кто уже зачищал Бездну глубже, чем нужно
+  // для маршрута, тот не должен терять к ней доступ: гейт появился позже прогресса.
+  if ((s.zoneClears?.[ABYSS_ZONE] || 0) > ZONE_UNLOCK_CLEARS && s.campaign.passes < 1) {
+    s.campaign = { ...s.campaign, passes: 1 };
+  }
+  // Кто прошёл кампанию до появления тиров — встаёт в начало лестницы, а не в ноль.
+  if (s.campaign.reached >= ACTS.length && s.campaign.raidTop < 1) {
+    s.campaign = { ...s.campaign, raidTop: 1, raid: 1 };
+  }
   // Мёртвый выбор AFK-наград: ни одна система не заполняла options, а экран
   // обещал «x2 за рекламу» и вложенную кнопку. Работает только реальный доход за время отсутствия.
   delete (s as { afkRewards?: unknown }).afkRewards;
@@ -3987,9 +4418,11 @@ export function migrateState(input: GameState): GameState {
 }
 
 export function loadGame(vkUserId?: number): GameState {
+  const key = getSaveKey(vkUserId);
   let saved: GameState;
   try {
-    const raw = localStorage.getItem(getSaveKey(vkUserId));
+    if (!key) return newGame();
+    const raw = localStorage.getItem(key);
     if (!raw) return newGame();
     const parsed = JSON.parse(raw) as GameState | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return newGame();
@@ -4006,24 +4439,36 @@ export function loadGame(vkUserId?: number): GameState {
   rollBattlePassSeason(s);
   rollTournamentSeason(s);
   const elapsed = (Date.now() - (s.lastSeen || Date.now())) / 1000;
-  if (elapsed > OFFLINE_MIN_SEC && s.battle.enemy && !s.battle.paused) {
-    const stats = getStats(s);
-    const sec = Math.min(elapsed, OFFLINE_CAP_SEC);
-    const gold = Math.round(stats.offline * sec);
-    // Офлайн качает по тем же правилам, что и активная ферма: доля за разницу
-    // уровней и скидка за перефармленную зону. Без этого суточный возврат
-    // давал 5-6М опыта на 7-й день — больше, чем сутки активной игры (замер).
-    const replay = (s.zoneClears?.[s.battle.zone] || 0) >= ZONE_FULL_CLEARS ? ZONE_REPLAY_XP : 1;
-    const cut = xpLevelCut(s.hero.level, mobLevel(s.battle.zone, s.battle.wave));
-    const xp = Math.round((stats.dps / 18) * sec * (1 + stats.xpPct / 100) * replay * cut);
-    s.hero = { ...s.hero, gold: s.hero.gold + gold };
-    s.totals = { ...s.totals, goldEarned: s.totals.goldEarned + gold };
-    gainXp(s, xp, true);
-    s.modal = { t: "offline", gold, xp, sec };
-    // Вкладку «Офлайн» читает игрок уже после модалки, поэтому окно запоминаем:
-    // иначе экран показывал бы «0ч 0м» и обещал награды, которых не существует.
-    s.meta = { ...s.meta, lastOfflineAt: Date.now(), lastOfflineSec: sec, lastOfflineGold: gold, lastOfflineXp: xp };
-  }
+  // В VK офлайн начисляет провайдер после гидрации — по серверным часам.
+  // Локальный lastSeen пишет сам игрок, и перемотка его назад давала бы 8 часов
+  // награды на каждой перезагрузке.
+  if (!saveScope.inVk) accrueOffline(s, elapsed);
   s.lastSeen = Date.now();
+  return s;
+}
+
+/**
+ * Начислить доход за `sec` секунд отсутствия. Меньше OFFLINE_MIN_SEC — ничего
+ * не происходит (короткие сворачивания не считаются сном). Окно режется
+ * OFFLINE_CAP_SEC, поэтому даже честные сутки дают только 8 часов.
+ * Мутирует состояние (как это уже делал loadGame) и возвращает его же.
+ */
+export function accrueOffline(s: GameState, sec: number, now = Date.now()): GameState {
+  // Окно целое: доли секунды из Date.now()-вычитаний (или серверного EPOCH)
+  // попали бы и в модалку, и в meta, и в сравнения на стороне клиента.
+  const win = Math.min(Math.floor(sec), OFFLINE_CAP_SEC);
+  if (!Number.isFinite(win) || win < OFFLINE_MIN_SEC || !s.battle.enemy || s.battle.paused) return s;
+  // Офлайн качает по тем же правилам, что и активная ферма: доля притока
+  // текущего цикла, доля за разницу уровней и скидка за перефармленную зону.
+  const off = offlineRates(s);
+  const gold = Math.round(off.gold * win);
+  const xp = Math.round(off.xp * win);
+  s.hero = { ...s.hero, gold: s.hero.gold + gold };
+  s.totals = { ...s.totals, goldEarned: s.totals.goldEarned + gold };
+  gainXp(s, xp, true);
+  s.modal = { t: "offline", gold, xp, sec: win };
+  // Вкладку «Офлайн» читает игрок уже после модалки, поэтому окно запоминаем:
+  // иначе экран показывал бы «0ч 0м» и обещал награды, которых не существует.
+  s.meta = { ...s.meta, lastOfflineAt: now, lastOfflineSec: win, lastOfflineGold: gold, lastOfflineXp: xp };
   return s;
 }

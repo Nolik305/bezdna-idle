@@ -1,11 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Dispatch } from "react";
 import type { Action, GameState, Stats } from "./types";
-import { getStats, loadGame, newGame, reducer, saveGame } from "./logic";
+import { accrueOffline, getStats, loadGame, newGame, reducer, saveGame, setSaveScope } from "./logic";
 import { registerCustomContent } from "./customContent";
 import { loadBalanceConfig } from "./balanceConfig";
 import { useVk } from "../platform/vk";
 
 const Ctx = createContext<{ s: GameState; d: Dispatch<Action>; stats: Stats; cloudBooted: boolean; cloudUnreachable: boolean; playOffline: () => void } | null>(null);
+
+/** vk_user_id из launch-параметров: по нему привязывается локальный сейв. */
+function vkUserIdFrom(params?: string): number | undefined {
+  if (!params) return undefined;
+  try {
+    const p = new URLSearchParams(params.startsWith("#") ? params.slice(1) : params);
+    return Number(p.get("vk_user_id")) || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // Ключевые моменты — трата ресурсов / получение наград / изменение инвентаря / сброс.
 // При таких действиях пушем состояние в облако почти сразу (с дедупликацией), чтобы
@@ -29,8 +40,15 @@ const KEY_SYNC_ACTIONS = new Set<string>([
 ]);
 
 export function GameProvider({ children }: { children: ReactNode }) {
-  const [s, d] = useReducer(reducer, null, () => loadGame());
   const { inVk, launchParams, syncProfile, loadGameState, saveGameState, fetchCustomItems, claimInbox, fetchBalance, guildMine, guildProgress } = useVk();
+  const vkUserId = useMemo(() => vkUserIdFrom(launchParams), [launchParams]);
+  // Область локального сейва задаём до первого чтения: без этого старт в VK брал
+  // общий ключ, который на одном WebView принадлежит первому зашедшему аккаунту.
+  // Вызов в теле рендера намеренный — loadGame() исполняется ленивым инициализатором.
+  setSaveScope({ vkUserId, inVk });
+  const vkUserIdRef = useRef(vkUserId);
+  vkUserIdRef.current = vkUserId;
+  const [s, d] = useReducer(reducer, null, () => loadGame());
   const ref = useRef(s);
   // cloudBooted=true — облачный сейв либо загружен, либо подтверждено его отсутствие,
   // либо облако молчит после всех попыток. Пока false — показываем загрузку, чтобы не
@@ -53,6 +71,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const flushKey = (force: boolean) => {
     if (keySyncTimer.current) { clearTimeout(keySyncTimer.current); keySyncTimer.current = null; }
     const doPush = async () => {
+      // Локальное зеркало пишем и в VK: раньше при недоступном облаке кнопка
+      // «Играть офлайн» запускала игру, которая не сохранялась никуда, и прогресс
+      // умирал вместе с вкладкой. Ключ — только свой, по vk_user_id.
+      saveGame(ref.current, vkUserIdRef.current);
       if (inVk && cloudReady.current) {
         const ok = await saveGameState(ref.current);
         // Одна повторная попытка через 5 секунд: спасает от разовых сетевых
@@ -61,7 +83,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (!ok && cloudReady.current) {
           setTimeout(() => { if (cloudReady.current) void saveGameState(ref.current); }, 5000);
         }
-      } else if (!inVk) saveGame(ref.current);
+      }
     };
     if (force) void doPush();
     else keySyncTimer.current = window.setTimeout(() => void doPush(), 1200);
@@ -92,12 +114,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       d({ type: "TICK", dt });
     }, 100);
     const saver = setInterval(() => {
+      saveGame(ref.current, vkUserIdRef.current);
       if (inVk && cloudReady.current) void saveGameState(ref.current);
-      else if (!inVk) saveGame(ref.current);
     }, inVk ? 15_000 : 4_000);
     const onHide = () => {
+      saveGame(ref.current, vkUserIdRef.current);
       if (inVk && cloudReady.current) void saveGameState(ref.current);
-      else if (!inVk) saveGame(ref.current);
     };
     window.addEventListener("beforeunload", onHide);
     document.addEventListener("visibilitychange", onHide);
@@ -116,23 +138,27 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // быстро выходим в игру офлайн, а когда параметры появятся — подгружаем облако.
   useEffect(() => {
     if (!inVk) return;
+    setSaveScope({ vkUserId, inVk: true });
     let cancelled = false;
     const loadCloud = async (attempt = 0) => {
-      const vkUserId = launchParams ? (() => { try { const p = new URLSearchParams(launchParams.startsWith("#") ? launchParams.slice(1) : launchParams); return Number(p.get("vk_user_id")) || undefined; } catch { return undefined; } })() : undefined;
       const res = await loadGameState();
       if (cancelled) return;
       if (res.ok) {
         if (res.state?.v === 1 && res.state.hero && res.state.battle) {
-          const cloud = res.state;
-          // Состояние до получения launch-параметров загружено из общего
-          // offline-ключа и может принадлежать другому VK-аккаунту. В VK
-          // источником истины всегда является сейв текущего пользователя.
+          // Офлайн считаем по серверным часам: serverNow и saved_at оба пришли с
+          // сервера, поэтому перемотка локального времени награду не печатает.
+          // Раньше в VK офлайн не начислялся вовсе — локальное начисление из
+          // loadGame затиралось HYDRATE_STATE.
+          const cloud = accrueOffline(res.state, res.offlineSec ?? 0, res.serverNow ?? Date.now());
+          // В VK источником истины всегда является сейв текущего пользователя.
           ref.current = cloud;
           d({ type: "HYDRATE_STATE", state: cloud });
         } else if (!res.state) {
-          // Облако доступно, но сейва нет: не переносим общий offline-сейв
-          // предыдущего аккаунта в новый профиль.
-          const fresh = newGame();
+          // Облако пусто. Локальный сейв теперь всегда ключевой (свой аккаунт),
+          // поэтому если на нём уже есть прогресс — игрок играл, пока облако
+          // было недоступно, и терять его нельзя: продолжаем и выкладываем.
+          const local = ref.current;
+          const fresh = (local.hero?.level ?? 1) > 1 || (local.totals?.kills ?? 0) > 0 ? local : newGame();
           ref.current = fresh;
           d({ type: "HYDRATE_STATE", state: fresh });
           await saveGameState(fresh);
@@ -148,11 +174,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
       } else {
         // Облако недоступно (сеть/лимит). НЕ затираем его локальным состоянием — пробуем снова.
         cloudReady.current = false;
-        // Пока VK-сейв не получен, не показываем прогресс, который мог остаться
-        // от другого аккаунта в общем offline-ключе.
-        const fresh = newGame();
-        ref.current = fresh;
-        d({ type: "HYDRATE_STATE", state: fresh });
+        // Прогресс оставляем на своём ключевом сейве: общий offline-ключ больше
+        // не читается в VK, так что чужой профиль сюда попасть не может. Если
+        // своего сейва ещё нет (id не пришёл), loadGame вернул newGame().
         // Сразу показываем кнопку «Играть офлайн», чтобы игрок не ждал все попытки.
         if (!cancelled) setCloudUnreachable(true);
         if (attempt < 2) {
@@ -166,7 +190,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     };
     void loadCloud();
     return () => { cancelled = true; };
-  }, [inVk, launchParams]);
+  }, [inVk, launchParams, vkUserId]);
 
   const stats = useMemo(() => getStats(s), [s]);
   useEffect(() => {
@@ -199,7 +223,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!inVk) return;
     let alive = true;
-    guildMine().then(g => { if (alive) guildReport.current.inGuild = !!g; });
+    guildMine().then(res => { if (alive) guildReport.current.inGuild = !!res.guild; });
     return () => { alive = false; };
   }, [inVk, guildMine]);
 

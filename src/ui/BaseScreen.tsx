@@ -1,6 +1,7 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
-import { fmt } from "../game/logic";
+import { featureUnlocked, fmt } from "../game/logic";
+import { ACTS, UNLOCK } from "../game/data";
 
 export function BaseScreen() {
   const { s, d } = useGame();
@@ -23,7 +24,11 @@ export function BaseScreen() {
         <Icon n="home" className="w-16 h-16 text-dim mx-auto mb-4" />
         <h2 className="text-lg font-display text-fog">База</h2>
         <p className="text-[11px] text-dim mt-2">База ещё не открыта</p>
-        <p className="text-[10px] text-dim mt-1">Достигните 50 зоны для разблокировки</p>
+        <p className="text-[10px] text-dim mt-1">
+          {featureUnlocked(s, "base")
+            ? "Сдайте соответствующий акт на экране похода"
+            : `Откроется в акте ${UNLOCK.base}: «${ACTS.find(a => a.id === UNLOCK.base)?.name ?? ""}»`}
+        </p>
       </div>
     );
   }

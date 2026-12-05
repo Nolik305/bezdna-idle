@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON } from "../game/data";
-import { fmt, runStats } from "../game/logic";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK } from "../game/data";
+import { fmt, runStats, featureUnlocked } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
@@ -107,8 +107,8 @@ function ActiveRun() {
           tint={accent}
           height="h-48"
           vs="text-dim/25"
-          hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp }}
-          foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp }}
+          hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, classId: s.hero.classId, level: s.hero.level }}
+          foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, mobKey: e?.key, boss: e?.boss }}
         />
         <div className="relative px-4 pb-3">
           {e && (
@@ -177,6 +177,7 @@ function StartScreen() {
   const { s, d } = useGame();
   const [selectedDepth, setSelectedDepth] = useState(1);
   const hasBlood = s.blood > 0;
+  const portalOpen = featureUnlocked(s, "portal");
   const depth = Math.min(selectedDepth, s.portalDepth);
   // Этапы Экспедиции: открыты до expeditionDepth, ключ — руна нужного тира.
   const openTier = Math.min(Math.max(1, s.expeditionDepth ?? 1), EXPEDITION_MAX_TIER);
@@ -247,11 +248,11 @@ function StartScreen() {
       </div>
 
       {/* Портал Бездны */}
-      <div className="panel p-4 relative overflow-hidden" style={{ borderColor: hasBlood ? "#ff4d6d55" : undefined }}>
+      <div className="panel p-4 relative overflow-hidden" style={{ borderColor: portalOpen && hasBlood ? "#ff4d6d55" : undefined }}>
         <div className="absolute -top-16 -left-12 w-44 h-44 rounded-full blur-2xl pointer-events-none" style={{ background: "rgba(255,77,109,0.12)" }} />
         <div className="relative">
           <div className="flex items-center gap-2 mb-1">
-            <span className={hasBlood ? "anim-portal inline-flex" : "inline-flex"}><Icon n="gate" className="w-6 h-6" style={{ color: "#ff4d6d" } as never} /></span>
+            <span className={portalOpen && hasBlood ? "anim-portal inline-flex" : "inline-flex"}><Icon n="gate" className="w-6 h-6" style={{ color: "#ff4d6d" } as never} /></span>
             <h2 className="font-display text-xl text-fog text-outline">ПОРТАЛ БЕЗДНЫ</h2>
             {s.run.kind === "portal" && <span className="text-[9px] font-display text-[#ff4d6d] border border-[#ff4d6d55] rounded px-1">активен</span>}
           </div>
@@ -260,7 +261,18 @@ function StartScreen() {
             <b style={{ color: "#ff4d6d" }}> Сет Бездны</b> (редкость «Бездна») — 7 вещей с бонусом за комплект.
             Победа даёт <b className="text-mana">15 кристаллов</b> и ещё одну вещь сета.
           </p>
-          {hasBlood ? (
+          {!portalOpen ? (
+            // Гейт похода: Портал открывается актом IV, а не «когда накопал крови».
+            <div className="border border-[#ff4d6d33] rounded-xl p-3 text-center bg-[#ff4d6d0a]">
+              <div className="flex items-center justify-center gap-1.5 text-[#ff4d6d] font-display text-[13px] mb-1">
+                <Icon n="lock" className="w-4 h-4" />ПРОХОД ЕЩЁ НЕ НАЙДЕН
+              </div>
+              <p className="text-[10px] text-dim">
+                Портал открывается в акте {UNLOCK.portal} «{ACTS.find(a => a.id === UNLOCK.portal)?.name}» —
+                смотрите дорожную карту на вкладке «Поход».
+              </p>
+            </div>
+          ) : hasBlood ? (
             <>
               <div className="mb-2">
                 <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}/{PORTAL_MAX_DEPTH}</div>

@@ -1,6 +1,9 @@
 import "./HeroAnimations.css";
+import "./SpriteAnim.css";
 import { MOBS } from "../game/data";
-import { mobSprite } from "../game/sprites";
+import { mobSprite, zoneElem } from "../game/sprites";
+import { elemFilter, heroSheet, mobSheet } from "../game/spriteAnims";
+import { SpriteAnim, useSheetPreload, useSideAnim } from "./SpriteAnim";
 import type { ClassId, Slot, Item } from "../game/types";
 
 /* ============ MONSTERS ============ */
@@ -169,8 +172,23 @@ function Art({ k, c1, c2 }: { k: string; c1: string; c2: string }) {
   }
 }
 
-export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full" }: { k: string; boss?: boolean; zone?: number; className?: string }) {
+export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full", side = "foe" }: {
+  k: string; boss?: boolean; zone?: number; className?: string;
+  /** Сторона сцены: анимация берётся из того, что сейчас играет у этой стороны. */
+  side?: "hero" | "foe";
+}) {
   const m = MOBS[k] ?? MOBS.slime;
+  const sheet = mobSheet(k, !!boss);
+  const act = useSideAnim(side);
+  useSheetPreload(sheet);
+  if (sheet) {
+    return (
+      <div className={`relative ${className}`}>
+        <SpriteAnim set={sheet} anim={act.name} seq={act.seq} side={side} title={m.n}
+          filter={elemFilter(zoneElem(zone))} />
+      </div>
+    );
+  }
   const sprite = mobSprite(k, !!boss, zone);
   if (sprite) {
     return (
@@ -201,9 +219,14 @@ function Sparkle({ x, y, c }: { x: number; y: number; c: string }) {
   return <path d={`M${x} ${y - 4} L${x + 1.6} ${y - 1.2} L${x + 4} ${y} L${x + 1.6} ${y + 1.2} L${x} ${y + 4} L${x - 1.6} ${y + 1.2} L${x - 4} ${y} L${x - 1.6} ${y - 1.2} Z`} fill={c} opacity="0.95" />;
 }
 
-export function HeroArt({ classId, equip, className = "w-full h-full" }: {
+export function HeroArt({ classId, equip, className = "w-full h-full", side = "hero" }: {
   classId: ClassId; equip?: Partial<Record<Slot, Item | null>>; className?: string;
+  /** В дуэли противник — тоже герой: лента берётся из стороны, а не из «героя». */
+  side?: "hero" | "foe";
 }) {
+  const sheet = heroSheet(classId);
+  const act = useSideAnim(side);
+  useSheetPreload(sheet);
   const has = (s: Slot) => !!equip?.[s];
   const item = (s: Slot) => equip?.[s];
   const legendary = Object.values(equip ?? {}).some(i => i && i.rarity === 4);
@@ -236,6 +259,19 @@ export function HeroArt({ classId, equip, className = "w-full h-full" }: {
   };
 
   const staffGlow = isMage && weaponItem;
+
+  // Спрайт не рисует шмот — чтобы экипировка не исчезла из кадра, редкость
+  // остаётся подсветкой вокруг силуэта: эпик золотой, легенда алеет.
+  if (sheet) {
+    const aura = legendary
+      ? "drop-shadow(0 0 10px rgba(255,77,109,.55))"
+      : rare ? "drop-shadow(0 0 8px rgba(251,191,36,.5))" : undefined;
+    return (
+      <div className={`relative ${className}`} style={aura ? { filter: aura } : undefined}>
+        <SpriteAnim set={sheet} anim={act.name} seq={act.seq} side={side} title="Герой" />
+      </div>
+    );
+  }
 
   return (
     <svg viewBox="0 0 100 130" className={`${className} hero-breathe`} aria-hidden>

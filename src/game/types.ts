@@ -122,7 +122,6 @@ export interface TotalsS {
   deaths: number;
   casts: number;
   potions: number;
-  events: number;
   questsDone: number;
   partyWins: number; // победы в пати-подземельях
   setPieces: number; // добыто сетовых вещей
@@ -279,7 +278,6 @@ export interface RunS {
 export type Modal =
   | { t: "class" }
   | { t: "offline"; gold: number; xp: number; sec: number }
-  | { t: "event"; id: string }
   | { t: "levelup"; level: number }
   | { t: "activity" }
   | { t: "runpick"; options: string[] }
@@ -448,6 +446,44 @@ export interface SocialS {
   referred: string[]; // vk_id приглашённых, за которых сервер заплатил
 }
 
+/**
+ * Кампания-поход. Акт считается закрытым по данным прогрессии (zoneClears +
+ * bossDone), а не по этому списку — список хранит только выданные награды,
+ * чтобы их нельзя было получить дважды.
+ *
+ * `reached` — наивысший акт, до которого игрок дошёл когда-либо. Он нужен,
+ * потому что престиж сбрасывает bossDone и zoneClears: без вечного следователя
+ * открытые системы (Атлас, Бездна, Портал, ветвления престижа) заперлись бы
+ * обратно ровно в тот момент, когда игрок решил сброситься.
+ */
+export interface CampaignS {
+  claimed: number[]; // id акт, чья награда забрана
+  reached: number; // акт-максимум: гейты вкладок считаются от него
+  /**
+   * Системы, открытые до появления уровня-полюса (см. FEATURE_LEVELS).
+   * РATCHET: назад не закрываются — игрок, уже сидящий в гильдии, не должен
+   * потерять вкладку после обновления. Денег не дают, поэтому серверу всё равно.
+   */
+  opened: string[];
+
+  /* ---- эндгейм: тир похода (см. raidMods) ---- */
+  /** Активный тир: 0 = игрок фармит без модификаторов. */
+  raid: number;
+  /** Высший открытый тир: 0 = Трон ещё не занят. */
+  raidTop: number;
+  /** Боссы зон, снятые в активном тире (зона → счёт). */
+  raidZoneKills: Record<number, number>;
+  /** Тиры, за которые уже заплачено: повторное прохождение очков не даёт. */
+  raidPaid: number[];
+  /** Очки Бездны — валюта Алтаря и Атласа (этап 3). */
+  points: number;
+  /** Проходки в Бездну на складе. */
+  passes: number;
+  /** Суточный лимит дропа проходок: дата окна и счётчик. */
+  passDate?: string;
+  passToday: number;
+}
+
 export interface GameState {
   v: number;
   hero: HeroS;
@@ -509,6 +545,7 @@ export interface GameState {
   runes: RunesS; // руны/самоцветы
   base: BaseS; // idle-ферма/база
   social: SocialS; // социальные функции
+  campaign: CampaignS; // поход: какие акты уже сданы
 }
 
 export interface Stats {
@@ -554,11 +591,13 @@ export type Action =
   | { type: "LEVEL_SKILL"; id: string }
   | { type: "LEVEL_PASSIVE"; id: string }
   | { type: "CLAIM_QUEST"; id: string }
+  | { type: "CLAIM_ACT"; id: number }
+  /** Выбрать тир похода (0 = обычная ферма без модификаторов). */
+  | { type: "SET_RAID"; tier: number }
   | { type: "CLAIM_DAILY"; id: string }
   | { type: "CLAIM_WEEKLY"; id: string }
   | { type: "CLAIM_ACH"; id: string }
   | { type: "JOURNAL_CLAIM"; id: string }
-  | { type: "CHOOSE_EVENT"; idx: number }
   | { type: "UPGRADE_SLOT"; slot: Slot; stone: number }
   | { type: "BUY_VIP" }
   | { type: "START_RUN"; kind: "exp" | "portal"; depth?: number }

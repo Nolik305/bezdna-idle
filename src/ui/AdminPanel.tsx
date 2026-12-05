@@ -153,10 +153,12 @@ function ChatAdminTab() {
   const [banDays, setBanDays] = useState(1);
   const [banReason, setBanReason] = useState("");
 
-  const load = () => { void fetchChatMessages().then(list => { setMsgs(list); setLoading(false); }); };
+  // null — запрос не прошёл: список остаётся прежний, иначе админ увидел бы
+  // пустой чат на любой сетевой заминке.
+  const load = () => { void fetchChatMessages().then(list => { if (list) setMsgs(list); setLoading(false); }); };
   const loadBans = () => { void adminListBans().then(setBans); };
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [fetchChatMessages]);
-  useEffect(() => { loadBans(); }, [adminListBans]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [fetchChatMessages]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadBans(); }, [adminListBans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remove = async (id: number) => {
     if (!confirm("Удалить сообщение?")) return;

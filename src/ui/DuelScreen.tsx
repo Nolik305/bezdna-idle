@@ -161,8 +161,8 @@ export function DuelScreen() {
             tint="#e5484d"
             height="h-44"
             vs="text-blood/40"
-            hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as }}
-            foe={{ node: foe ? <HeroArt classId={foe.classId} /> : null, className: "w-26 h-32", as: foe?.as }}
+            hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as, classId: s.hero.classId }}
+            foe={{ node: foe ? <HeroArt classId={foe.classId} side="foe" /> : null, className: "w-26 h-32", as: foe?.as, classId: foe?.classId }}
             fx={D.fx}
           />
           <div className="relative px-4 pb-3 space-y-2">

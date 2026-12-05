@@ -31,6 +31,8 @@ const SEED = Number(process.env.SIM_SEED || 7);
 const HOURS_LOG = process.env.SIM_HOURS === "1";
 /** Индекс зоны, на которой симулятор останавливается и фармит кольцо; -1 = ходит вперёд. */
 const HOLD_ZONE = process.env.SIM_HOLD_ZONE === undefined ? -1 : Number(process.env.SIM_HOLD_ZONE);
+/** SIM_NO_JOURNAL=1 — не забирать записи Летописи: замер, сколько в кривой ДПС именно её. */
+const NO_JOURNAL = process.env.SIM_NO_JOURNAL === "1";
 const DT = 0.5;
 
 // Детерминированный Math.random: иначе прогоны несравнимы между собой.
@@ -115,6 +117,11 @@ function report(s: GameState, day: number, hours: number) {
     sockets: SLOTS.reduce((n, sl) => n + (s.equip[sl]?.sockets ?? 0), 0),
     gearRunes: Object.values(s.runes?.gear || {}).reduce(
       (n: number, g) => n + ((g?.runes || []).filter((r) => !!r.runeId).length), 0),
+    // Вещи Сета Бездны (красные) и заполненность рюкзака: Портал дарил случайный
+    // слот на каждом боссе, и без этой колонки не увидеть, что инвентарь
+    // превращается в склад одинаковых «Когтей Пожирателя».
+    abyss: [...SLOTS.map((sl) => s.equip[sl]), ...s.inv].filter((it) => !!it?.abyss).length,
+    inv: s.inv.length,
   };
 }
 
@@ -126,8 +133,6 @@ function applyPolicy(s: GameState, t: number): GameState {
     if (options.length) s = act(s, { type: "RUN_PICK", id: options[Math.floor(rnd() * options.length)] });
   } else if (s.modal?.t === "runover") {
     s = act(s, { type: "RUN_CLOSE" });
-  } else if (s.modal?.t === "event") {
-    s = act(s, { type: "CHOOSE_EVENT", idx: Math.floor(rnd() * 3) });
   } else if (s.modal && s.modal.t !== "class") {
     s = act(s, { type: "CLOSE_MODAL" });
   }
@@ -170,7 +175,7 @@ function applyPolicy(s: GameState, t: number): GameState {
     for (const q of DAILIES) s = act(s, { type: "CLAIM_DAILY", id: q.id });
     for (const q of WEEKLIES) s = act(s, { type: "CLAIM_WEEKLY", id: q.id });
     for (const q of ACHS) s = act(s, { type: "CLAIM_ACH", id: q.id });
-    for (const q of JOURNAL) s = act(s, { type: "JOURNAL_CLAIM", id: q.id });
+    if (!NO_JOURNAL) for (const q of JOURNAL) s = act(s, { type: "JOURNAL_CLAIM", id: q.id });
     s = act(s, { type: "CLAIM_ACTIVITY" });
     s = act(s, { type: "BESTIARY_CLAIM" });
   }
@@ -391,7 +396,7 @@ function simulate(seed: number, verbose: boolean) {
           ` · боссов +${r.bosses - prev.bosses} · смертей +${r.deaths - prev.deaths} · осколки ${r.shards} · алтарь ${r.altar}` +
           ` · атлас ${r.atlas} · летопись ${r.journal} (путь ${r.pathLvl}, опыта +${((r.pathXp - prev.pathXp) / 1000).toFixed(0)}к, убийств +${r.kills - prev.kills}) · тир ${r.tier} · портал ${r.portal} · престиж ${r.prestige}` +
           ` · реген ${r.regen}%/с (сыр ${r.regenRaw}) вамп ${r.lifesteal}% броня -${Math.round((r.mit as number) * 100)}% зелий ${r.pots} (выпито +${r.potUse - prev.potUse}/сут)` +
-          ` · заточка ${r.slots} ступ. (${r.stones} камней, ${Math.round(r.gold)}к золота, шмот ${r.eq}) · руны ${r.runeInv} в ${r.sockets} гнёздах` +
+          ` · заточка ${r.slots} ступ. (${r.stones} камней, ${Math.round(r.gold)}к золота, шмот ${r.eq}) · руны ${r.runeInv} в ${r.sockets} гнёздах · красных ${r.abyss} (рюкзак ${r.inv}/40)` +
           ` · dps ${r.dps} · hp ${r.hp} · крит ${r.crit}% [${r.critPool}] · as ${r.as} (+${r.asPct}%) · пассивки ${r.passives}`,
         );
       }

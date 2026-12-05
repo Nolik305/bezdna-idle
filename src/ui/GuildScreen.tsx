@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
-import { useGame } from "../game/useGame";
+import { useEffect, useRef, useState } from "react";
 import { useVk, type GuildInfo, type GuildMember, type ChatMessage } from "../platform/vk";
 import { fmt } from "../game/logic";
-import { Bar, Icon, SectionTitle } from "./bits";
+import { Avatar, Bar, Icon, SectionTitle } from "./bits";
+
+const POLL_CHAT_MS = 5000;
+const STICK_PX = 40;
 
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -15,36 +17,104 @@ function relTime(ts: number): string {
 const ROLE_NAMES: Record<string, string> = { owner: "👑 Владелец", officer: "Офицер", member: "Участник" };
 
 function GuildChat({ guildId }: { guildId: number }) {
-  const { fetchGuildChat, sendGuildChat, deleteGuildChatMessage, isAdmin } = useVk();
+  const vk = useVk();
+  const { isAdmin } = vk;
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const msgsRef = useRef<ChatMessage[]>([]);
+  // Методы провайдера пересоздаются каждый рендер: в deps эффекта они превращали
+  // опрос в бесконечный цикл пересоздания интервала.
+  const apiRef = useRef(vk);
+  apiRef.current = vk;
 
-  const load = () => { void fetchGuildChat().then(setMsgs); };
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [guildId, fetchGuildChat]);
+  const applyList = (next: ChatMessage[]) => {
+    msgsRef.current = next;
+    setMsgs(next);
+  };
+
+  useEffect(() => {
+    applyList([]);
+    setStale(false);
+    let alive = true;
+    const load = async () => {
+      const list = await apiRef.current.fetchGuildChat();
+      if (!alive) return;
+      if (!list) { setStale(true); return; }
+      setStale(false);
+      const ids = new Set(list.map(m => m.id));
+      const pending = msgsRef.current.filter(m => m.me && !ids.has(m.id) && Date.now() - m.ts < 60_000);
+      applyList(pending.length ? [...list, ...pending] : list);
+    };
+    load();
+    const t = setInterval(load, POLL_CHAT_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [guildId]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const send = async () => {
     const text = input.trim();
     if (!text || sending) return;
     setSending(true);
-    const msg = await sendGuildChat(text);
-    if (msg) { setMsgs(prev => [...prev, msg]); setInput(""); }
+    setNotice(null);
+    const res = await apiRef.current.sendGuildChat(text);
+    if (res.ok && res.msg) {
+      applyList([...msgsRef.current, res.msg]);
+      stickRef.current = true;
+      setInput("");
+    }
+    // Ошибки показываем: раньше sendGuildChat возвращал null, и забаненный или
+    // затормозивший на кулдауне игрок просто видел молчание.
+    else if (res.error === "banned") {
+      setNotice(res.bannedUntil == null ? "Вы забанены в чате." : `Бан чата ещё на ${Math.max(1, Math.ceil((res.bannedUntil - Date.now()) / 60000))} мин.`);
+    } else if (res.error === "too_fast") setNotice("Слишком часто! Подожди пару секунд.");
+    else if (res.error === "hourly_limit") setNotice("Лимит сообщений на час исчерпан.");
+    else if (res.error === "not_in_guild") setNotice("Ты больше не в этой гильдии.");
+    else setNotice("Не удалось отправить.");
     setSending(false);
   };
 
   const remove = async (id: number) => {
-    if (await deleteGuildChatMessage(id)) setMsgs(prev => prev.filter(m => m.id !== id));
+    if (await apiRef.current.deleteGuildChatMessage(id)) applyList(msgsRef.current.filter(m => m.id !== id));
   };
 
   return (
     <div>
-      <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto scroll-slim mb-2">
-        {msgs.length === 0 && <div className="text-center text-[11px] text-dim/70 py-3">Обсудите что-нибудь стратегическое…</div>}
+      <div
+        ref={listRef}
+        onScroll={e => {
+          const el = e.currentTarget;
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+        }}
+        className="flex flex-col gap-1.5 max-h-48 overflow-y-auto scroll-slim mb-2"
+      >
+        {msgs.length === 0 && (
+          <div className="text-center text-[11px] text-dim/70 py-3">
+            {stale ? "Сообщения не загрузились." : "Обсудите что-нибудь стратегическое…"}
+          </div>
+        )}
         {msgs.map(m => (
           <div key={m.id} className={`flex flex-col ${m.me ? "items-end" : "items-start"}`}>
             <div className={`max-w-[88%] rounded-xl px-2.5 py-1.5 border ${m.me ? "bg-arc/12 border-arc/40" : "bg-abyss/60 border-line/60"}`}>
               <div className="flex items-center gap-1.5 mb-0.5">
-                <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>{m.me ? "ты" : m.userName}</span>
+                <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
+                <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>
+                  {m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName}
+                </span>
                 <span className="text-[9px] text-dim/70">{relTime(m.ts)}</span>
                 {(m.me || isAdmin) && (
                   <button onClick={() => remove(m.id)} className="text-[10px] text-dim/60 hover:text-ember leading-none" title="Удалить">✕</button>
@@ -59,53 +129,87 @@ function GuildChat({ guildId }: { guildId: number }) {
         <input
           value={input}
           onChange={e => setInput(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") send(); }}
+          onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) send(); }}
           maxLength={200}
           placeholder="Своим…"
           className="flex-1 bg-black/30 border border-line/60 rounded-lg px-2.5 py-1.5 text-[12px] text-fog placeholder-dim focus:outline-none focus:border-arc/60"
         />
-        <button onClick={send} disabled={!input.trim() || sending} className="btn btn-arc px-3 py-1.5 text-[12px]">➤</button>
+        <button onClick={send} disabled={!input.trim() || sending} className="btn btn-arc px-3 py-1.5 text-[12px]">{sending ? "…" : "➤"}</button>
       </div>
+      {notice && <div className="mt-1 text-[10px] text-ember">{notice}</div>}
     </div>
   );
 }
 
-function MemberRow({ m, me }: { m: GuildMember; me: boolean }) {
+function MemberRow({ m, me, canKick, onKick }: { m: GuildMember; me: boolean; canKick: boolean; onKick: () => void }) {
   return (
     <div className="flex items-center gap-2 bg-abyss/40 border border-line/50 rounded-lg px-2.5 py-1.5">
-      {m.avatar_url
-        ? <img src={m.avatar_url} alt="" className="w-6 h-6 rounded-full border border-line/60 object-cover" />
-        : <div className="w-6 h-6 rounded-full bg-panel2 border border-line/60 grid place-items-center text-[10px] text-dim">?</div>}
+      <Avatar src={m.avatar_url} name={m.name} size="w-6 h-6" text="text-[10px]" />
       <div className="flex-1 min-w-0">
         <div className="text-[11px] text-fog truncate">{m.name} {me && <span className="text-arc">(ты)</span>}</div>
         <div className="text-[9px] text-dim">{ROLE_NAMES[m.role] ?? m.role} · ур. {m.level}</div>
       </div>
+      {canKick && !me && (
+        <button onClick={onKick} className="text-[10px] text-dim/60 hover:text-ember px-1" title="Исключить">исключить</button>
+      )}
     </div>
   );
 }
 
 function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) {
-  const { user, guildLeave, guildGoalClaim, guildGoalSet } = useVk();
+  const vk = useVk();
+  const { user } = vk;
+  const apiRef = useRef(vk);
+  apiRef.current = vk;
   const [tab, setTab] = useState<"goal" | "members" | "chat">("goal");
   const [newGoalKey, setNewGoalKey] = useState<"kills" | "gold">("kills");
   const [newGoalTarget, setNewGoalTarget] = useState(500);
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [busy, setBusy] = useState(false);
 
+  // Окно для XP-бара: уровень L стоит 40·(L-1)² опыта, до следующего нужно
+  // 40·L². Раньше в bar клали весь накопленный опыт при ширине окна одного
+  // уровня, поэтому полоса была налита до краёв начиная со второго уровня.
+  const xpFloor = 40 * (guild.level - 1) ** 2;
+  const xpWindow = Math.max(40 * guild.level ** 2 - xpFloor, 40);
   const goalMet = guild.goalTarget > 0 && guild.goalValue >= guild.goalTarget;
   const isOwner = guild.myRole === "owner";
 
+  useEffect(() => {
+    if (!msg) return;
+    const t = setTimeout(() => setMsg(null), 4000);
+    return () => clearTimeout(t);
+  }, [msg]);
+
   const setGoal = async () => {
-    if (await guildGoalSet(newGoalKey, newGoalTarget)) reload();
+    if (await apiRef.current.guildGoalSet(newGoalKey, newGoalTarget)) { setMsg({ text: "Цель обновлена" }); reload(); }
+    else setMsg({ text: "Не удалось: цель до 100 000, менять можно раз в сутки", bad: true });
   };
 
   const claim = async () => {
-    const res = await guildGoalClaim();
-    if (res.ok) reload();
+    setBusy(true);
+    const res = await apiRef.current.guildGoalClaim();
+    setBusy(false);
+    if (res.ok) { setMsg({ text: `Награда: ${fmt(res.gold ?? 0)} зол. и ${res.gems ?? 0} крист. — в почте` }); reload(); }
+    else setMsg({ text: res.error === "already_claimed" ? "Ты уже забрал награду" : res.error === "goal_not_met" ? "Цель ещё не достигнута" : "Награда не получена", bad: true });
+  };
+
+  const kick = async (vkUserId: number) => {
+    const res = await apiRef.current.guildKick(vkUserId);
+    if (res.ok) { setMsg({ text: "Участник исключён" }); reload(); }
+    else setMsg({ text: "Не удалось исключить", bad: true });
   };
 
   const leave = async () => {
-    if (!confirm("Покинуть гильдию?")) return;
-    const res = await guildLeave();
-    if (res.ok) { if (res.disbanded) alert("Ты был владельцем — гильдия распущена."); reload(); }
+    setBusy(true);
+    const res = await apiRef.current.guildLeave();
+    setBusy(false);
+    setConfirmLeave(false);
+    if (res.ok) {
+      setMsg({ text: res.disbanded ? "Гильдия распущена" : "Ты покинул гильдию" });
+      reload();
+    } else setMsg({ text: "Не получилось выйти — попробуй ещё раз", bad: true });
   };
 
   const pct = guild.goalTarget > 0 ? Math.min(100, Math.round((guild.goalValue / guild.goalTarget) * 100)) : 0;
@@ -118,7 +222,7 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
           {guild.name.toUpperCase()}{guild.tag ? ` · ${guild.tag}` : ""}
         </SectionTitle>
         <div className="text-[10px] text-dim mb-1">Опыт гильдии: {fmt(guild.xp)} · участников: {guild.members.length}</div>
-        <Bar v={guild.xp} max={Math.max(40 * (guild.level + 1) ** 2 - 40 * guild.level ** 2, 40)} color="#f0b429" h="h-1.5" className="w-full" />
+        <Bar v={Math.max(0, guild.xp - xpFloor)} max={xpWindow} color="#f0b429" h="h-1.5" className="w-full" />
         <div className="mt-2.5 flex items-center justify-between text-[11px]">
           <span className="text-fog">Цель: {guild.goalKey === "gold" ? "золото" : "убийства"}</span>
           {guild.goalTarget > 0 ? (
@@ -145,6 +249,10 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
         ))}
       </div>
 
+      {msg && (
+        <div className={`text-[10px] text-center ${msg.bad ? "text-ember" : "text-arc"}`}>{msg.text}</div>
+      )}
+
       {/* вкладка: цель */}
       {tab === "goal" && (
         <div className="panel p-3">
@@ -158,7 +266,7 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
               {goalMet ? (
                 guild.goalClaimed
                   ? <div className="text-[10px] text-dim text-center">Награда цели получена. Жди новую цель!</div>
-                  : <button onClick={claim} className="btn btn-gold w-full py-2.5 text-[11px]">ЗАБРАТЬ НАГРАДУ ГИЛЬДИИ</button>
+                  : <button onClick={claim} disabled={busy} className="btn btn-gold w-full py-2.5 text-[11px]">ЗАБРАТЬ НАГРАДУ ГИЛЬДИИ</button>
               ) : (
                 <div className="text-[10px] text-dim text-center">Фарми — вклад в общую копилку идёт автоматически.</div>
               )}
@@ -177,7 +285,7 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
                   <option value="kills">Убийства</option>
                   <option value="gold">Золото</option>
                 </select>
-                <input type="number" min={1} value={newGoalTarget} onChange={e => setNewGoalTarget(Math.max(1, Number(e.target.value)))} className="admin-input w-24 text-center" />
+                <input type="number" min={1} max={100000} value={newGoalTarget} onChange={e => setNewGoalTarget(Math.min(100000, Math.max(1, Math.floor(Number(e.target.value) || 1))))} className="admin-input w-24 text-center" />
                 <button onClick={setGoal} className="btn btn-dark px-3 py-1.5 text-[11px]">Цель</button>
               </div>
             </div>
@@ -190,7 +298,15 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
         <div className="panel p-3">
           <SectionTitle icon="user" right={<span className="text-[10px] text-dim">{guild.members.length} чел.</span>}>УЧАСТНИКИ</SectionTitle>
           <div className="flex flex-col gap-1.5">
-            {guild.members.map(m => <MemberRow key={m.vk_user_id} m={m} me={Number(m.vk_user_id) === Number(user?.id)} />)}
+            {guild.members.map(m => (
+              <MemberRow
+                key={m.vk_user_id}
+                m={m}
+                me={Number(m.vk_user_id) === Number(user?.id)}
+                canKick={isOwner}
+                onKick={() => kick(Number(m.vk_user_id))}
+              />
+            ))}
           </div>
         </div>
       )}
@@ -203,35 +319,55 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
         </div>
       )}
 
-      <button onClick={leave} className="btn btn-dark w-full py-2 text-[11px] text-ember">ПОКИНУТЬ ГИЛЬДИЮ</button>
+      {confirmLeave ? (
+        <div className="flex gap-1.5">
+          <button onClick={leave} disabled={busy} className="btn btn-dark flex-1 py-2 text-[11px] text-ember">ТОЧНО ПОКИНУТЬ</button>
+          <button onClick={() => setConfirmLeave(false)} className="btn btn-dark px-3 py-2 text-[11px]">Отмена</button>
+        </div>
+      ) : (
+        // window.confirm/alert в VK WebView работают через раз и молча отменяют
+        // действие, поэтому подтверждение живёт внутри вкладки.
+        <button onClick={() => setConfirmLeave(true)} className="btn btn-dark w-full py-2 text-[11px] text-ember">ПОКИНУТЬ ГИЛЬДИЮ</button>
+      )}
       <div className="text-[9px] text-dim text-center">Владелец, уходя, передаёт гильдию старейшему участнику (или распускает её).</div>
     </div>
   );
 }
 
 function NoGuild({ reload }: { reload: () => void }) {
-  const { guildCreate, guildJoin, guildSearch, user } = useVk();
+  const vk = useVk();
+  const apiRef = useRef(vk);
+  apiRef.current = vk;
   const [name, setName] = useState("");
   const [tag, setTag] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ id: number; name: string; tag: string; level: number; members: number }[]>([]);
+  const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const create = async () => {
     setError("");
     if (name.trim().length < 2) { setError("Имя слишком короткое (мин. 2 символа)"); return; }
-    const res = await guildCreate(name.trim(), tag.trim());
+    setBusy(true);
+    const res = await apiRef.current.guildCreate(name.trim(), tag.trim());
+    setBusy(false);
     if (!res.ok) { setError({ name_taken: "Имя занято", already_in_guild: "Ты уже в гильдии" }[res.error ?? ""] ?? "Ошибка создания"); return; }
     reload();
   };
 
   const doSearch = async () => {
-    if (query.trim().length < 2) return;
-    setResults(await guildSearch(query.trim()));
+    const q = query.trim();
+    if (q.length < 2) { setResults([]); setSearched(false); return; }
+    setBusy(true);
+    const found = await apiRef.current.guildSearch(q);
+    setBusy(false);
+    setResults(found);
+    setSearched(true);
   };
 
   const join = async (id: number) => {
-    const res = await guildJoin(id);
+    const res = await apiRef.current.guildJoin(id);
     if (res.ok) reload();
     else setError(res.error === "already_in_guild" ? "Ты уже в гильдии" : "Не удалось вступить");
   };
@@ -248,7 +384,7 @@ function NoGuild({ reload }: { reload: () => void }) {
           <input value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="Название гильдии (мин. 2 символа)" className="admin-input w-full" />
           <div className="flex gap-1.5">
             <input value={tag} onChange={e => setTag(e.target.value)} maxLength={6} placeholder="Тег (опц.)" className="admin-input w-28" />
-            <button onClick={create} className="btn btn-gold flex-1 py-2 text-[11px]">СОЗДАТЬ ГИЛЬДИЮ</button>
+            <button onClick={create} disabled={busy} className="btn btn-gold flex-1 py-2 text-[11px]">СОЗДАТЬ ГИЛЬДИЮ</button>
           </div>
         </div>
         {error && <div className="text-[11px] text-ember mt-2">{error}</div>}
@@ -257,11 +393,15 @@ function NoGuild({ reload }: { reload: () => void }) {
       <div className="panel p-3">
         <SectionTitle icon="search">НАЙТИ ГИЛЬДИЮ</SectionTitle>
         <div className="flex gap-1.5 mb-2">
-          <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") doSearch(); }} maxLength={30} placeholder="Название…" className="admin-input flex-1" />
-          <button onClick={doSearch} className="btn btn-dark px-3 py-1.5 text-[11px]">Поиск</button>
+          <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) doSearch(); }} maxLength={30} placeholder="Название…" className="admin-input flex-1" />
+          <button onClick={doSearch} disabled={busy} className="btn btn-dark px-3 py-1.5 text-[11px]">Поиск</button>
         </div>
         <div className="flex flex-col gap-1.5">
-          {results.length === 0 && <div className="text-[10px] text-dim text-center py-2">Введи название, чтобы найти гильдию.</div>}
+          {results.length === 0 && (
+            <div className="text-[10px] text-dim text-center py-2">
+              {busy ? "Ищем…" : searched ? "Ничего не нашлось. Создай свою!" : "Введи название, чтобы найти гильдию."}
+            </div>
+          )}
           {results.map(r => (
             <div key={r.id} className="flex items-center gap-2 bg-abyss/40 border border-line/50 rounded-lg px-2.5 py-2">
               <div className="flex-1 min-w-0">
@@ -278,16 +418,36 @@ function NoGuild({ reload }: { reload: () => void }) {
 }
 
 export function GuildSeg() {
-  const { guildMine } = useVk();
+  const vk = useVk();
+  const apiRef = useRef(vk);
+  apiRef.current = vk;
   const [guild, setGuild] = useState<GuildInfo | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey(x => x + 1);
 
   useEffect(() => {
     let alive = true;
-    guildMine().then(g => { if (alive) setGuild(g); });
+    apiRef.current.guildMine().then(res => {
+      if (!alive) return;
+      // ok=false — запрос не прошёл. Это не «нет гильдии»: форма создания
+      // показывалась при любой сетевой заминке, и игрок мог завести дубль.
+      setFailed(!res.ok);
+      setGuild(res.ok ? res.guild : null);
+    });
     return () => { alive = false; };
-  }, [guildMine, reloadKey]);
+  }, [reloadKey]);
+
+  if (failed) {
+    return (
+      <div className="flex flex-col gap-2.5 anim-rise">
+        <div className="panel p-6 text-center flex flex-col gap-2">
+          <div className="text-[11px] text-dim">Гильдию не удалось загрузить — нет соединения.</div>
+          <button onClick={reload} className="btn btn-dark w-full py-2 text-[11px]">ПОПРОБОВАТЬ СНОВА</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2.5 anim-rise">

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { GameProvider, useGame } from "./game/useGame";
-import { fmt, xpNeed } from "./game/logic";
-import { CLASSES, VIP_LEVELS } from "./game/data";
+import { fmt, xpNeed, actClaimable, featureLockLabel, featureUnlocked } from "./game/logic";
+import { ACTS, CLASSES, VIP_LEVELS } from "./game/data";
 import { Icon } from "./ui/bits";
 import { BattleScreen } from "./ui/BattleScreen";
 import { HeroTab, InventoryTab } from "./ui/HeroScreens";
@@ -27,6 +27,7 @@ const TournamentScreen = lazy(() => import("./ui/TournamentScreen").then(m => ({
 const RunesScreen = lazy(() => import("./ui/RunesScreen").then(m => ({ default: m.RunesScreen })));
 const BaseScreen = lazy(() => import("./ui/BaseScreen").then(m => ({ default: m.BaseScreen })));
 const SocialScreen = lazy(() => import("./ui/SocialScreen").then(m => ({ default: m.SocialScreen })));
+const CampaignScreen = lazy(() => import("./ui/CampaignScreen").then(m => ({ default: m.CampaignScreen })));
 
 function ScreenFallback() {
   return (
@@ -36,7 +37,7 @@ function ScreenFallback() {
   );
 }
 
-type Tab = "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
+type Tab = "campaign" | "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
 type ActiveScreen = Tab | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social";
 
 function CloudBadge({ onOpen }: { onOpen: () => void }) {
@@ -113,7 +114,12 @@ function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
               {fmt(Math.max(0, s.hero.hp))} / {fmt(stats.maxHp)}
             </span>
           </div>
-          {poisonT > 0 && <div className="text-[9px] text-[#ff6b8d] mt-0.5">Яд: {Math.ceil(poisonT)}с</div>}
+          {/* Строка яда всегда занимает своё место: без reserve она появляется и
+              исчезает, и весь HUD подпрыгивает на 13 px при каждом вешании DoT. */}
+          <div className="mt-0.5 h-[13px] leading-[13px] text-[9px] text-[#ff6b8d] tabular-nums transition-opacity duration-200"
+            style={{ opacity: poisonT > 0 ? 1 : 0 }}>
+            Яд: {Math.ceil(poisonT)}с
+          </div>
         </div>
         <div className="shrink-0 text-right space-y-0.5">
           <div className="flex items-center gap-1 justify-end text-gold font-bold text-[13px] tabular-nums">
@@ -177,8 +183,10 @@ function Toasts() {
 
 function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => void }) {
   const { s } = useGame();
+  const claimReady = ACTS.some(a => actClaimable(s, a));
   const items: { id: ActiveScreen; n: string; i: string; badge?: boolean }[] = [
-    { id: "battle", n: "Поход", i: "sword" },
+    { id: "campaign", n: "Поход", i: "map", badge: claimReady },
+    { id: "battle", n: "Бой", i: "sword" },
     { id: "run", n: "Рогалик", i: "route", badge: (s.shards > 0 || s.blood > 0) && !s.run.active },
     { id: "duel", n: "Дуэли", i: "crossed", badge: s.duel.tokens > 0 && s.duel.state === "idle" },
     { id: "party", n: "Пати", i: "users", badge: !!s.party },
@@ -188,15 +196,19 @@ function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => 
     { id: "more", n: "Ещё", i: "dots" },
   ];
   return (
-    <div className="panel mx-3 mb-2 safe-b px-1 py-1.5 grid grid-cols-8 gap-0.5 relative z-10">
+    <div className="panel mx-3 mb-2 safe-b px-1 py-1.5 grid grid-cols-9 gap-0.5 relative z-10">
       {items.map(it => {
         const active = tab === it.id;
+        // Вкладка акта ещё не пройдена: показываем замок вместо мёртвой кнопки.
+        const locked = !featureUnlocked(s, it.id);
+        const hint = locked ? featureLockLabel(s, it.id) : null;
         return (
-          <button key={it.id} onClick={() => setTab(it.id)}
-            className={`relative py-1.5 rounded-xl flex flex-col items-center gap-0.5 transition-all duration-150 ${active ? "text-gold bg-gold/12 border border-gold/30" : "text-dim border border-transparent"}`}>
-            <Icon n={it.i} className="w-4.5 h-4.5" />
-            <span className="text-[8px] font-display tracking-wide leading-none">{it.n}</span>
-            {it.badge && !active && <span className="absolute top-1 right-1/4 w-1.5 h-1.5 rounded-full bg-arc shadow-[0_0_6px_#3fd0b6]" />}
+          <button key={it.id} disabled={locked} onClick={() => setTab(it.id)}
+            title={hint ? `${it.n} — откроется: ${hint}` : it.n}
+            className={`relative py-1.5 rounded-xl flex flex-col items-center gap-0.5 transition-all duration-150 ${active ? "text-gold bg-gold/12 border border-gold/30" : "text-dim border border-transparent"} ${locked ? "opacity-45" : ""}`}>
+            <Icon n={locked ? "lock" : it.i} className="w-4 h-4" />
+            <span className="text-[7.5px] font-display tracking-wide leading-none">{it.n}</span>
+            {it.badge && !active && !locked && <span className="absolute top-1 right-1/4 w-1.5 h-1.5 rounded-full bg-arc shadow-[0_0_6px_#3fd0b6]" />}
           </button>
         );
       })}
@@ -281,6 +293,7 @@ function Shell() {
         <main className="flex-1 overflow-y-auto scroll-slim overscroll-contain px-3 py-3">
           <div key={activeScreen} className="anim-rise">
             <Suspense fallback={<ScreenFallback />}>
+            {activeScreen === "campaign" && <CampaignScreen onGoToBattle={() => setActiveScreen("battle")} />}
             {activeScreen === "battle" && <BattleScreen />}
             {activeScreen === "run" && <RunScreen />}
             {activeScreen === "duel" && <DuelScreen />}

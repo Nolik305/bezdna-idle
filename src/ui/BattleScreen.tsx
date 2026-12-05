@@ -1,6 +1,6 @@
 import { useGame } from "../game/useGame";
-import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES } from "../game/data";
-import { fmt, xpNeed, mobLevel, xpLevelCut } from "../game/logic";
+import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS } from "../game/data";
+import { fmt, mobLevel, xpLevelCut, raidTier, abyssNeedsPass } from "../game/logic";
 import { Icon } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
@@ -15,6 +15,9 @@ export function BattleScreen() {
   const skills = SKILLS.filter(k => k.classId === s.hero.classId);
   const toBoss = B.wave % 10 === 0 ? 0 : 10 - (B.wave % 10);
   const skillsUsed = s.hero.skillPoints > 0;
+  const tier = raidTier(s);
+  const foeLevel = mobLevel(B.zone, B.wave, tier);
+  const xpCut = xpLevelCut(s.hero.level, foeLevel);
 
   return (
     <div className="flex flex-col gap-3">
@@ -32,6 +35,7 @@ export function BattleScreen() {
         {ZONES.map((z, i) => {
           const locked = i >= s.zones;
           const active = i === B.zone;
+          const needsTicket = i === ABYSS_ZONE && abyssNeedsPass(s) && (s.campaign?.passes ?? 0) < 1;
           return (
             <button key={i} disabled={locked} onClick={() => d({ type: "SET_ZONE", zone: i })}
               className={`shrink-0 px-3 py-1.5 rounded-xl border text-[12px] font-display tracking-wide transition-all duration-150 flex items-center gap-1.5
@@ -39,6 +43,7 @@ export function BattleScreen() {
               style={active ? { background: `linear-gradient(180deg, ${z.tint}, ${z.tint}bb)`, borderColor: z.tint, boxShadow: `0 0 14px ${z.tint}55` } : undefined}>
               {locked && <Icon n="lock" className="w-3.5 h-3.5" />}
               {s.bossDone[i] && <Icon n="check" className="w-3.5 h-3.5" />}
+              {needsTicket && <Icon n="ticket" className="w-3.5 h-3.5 text-gold" />}
               {z.name}
             </button>
           );
@@ -49,8 +54,13 @@ export function BattleScreen() {
       <div className="panel relative overflow-hidden">
         <div className="relative px-4 pt-3">
           <div className="flex items-center justify-between">
-            <div className="font-display text-[13px] tracking-wide" style={{ color: zone.tint }}>
+            <div className="font-display text-[13px] tracking-wide flex items-center gap-1.5" style={{ color: zone.tint }}>
               {zone.name.toUpperCase()}
+              {tier > 0 && (
+                <span className="text-[9px] px-1.5 py-0.5 rounded-md border border-arc/50 text-arc">
+                  ПОХОД {tier}
+                </span>
+              )}
             </div>
             <div className="text-[11px] text-dim flex items-center gap-1">
               <Icon n="wave" className="w-3.5 h-3.5" />Волна <b className="text-fog">{B.wave}</b>
@@ -61,11 +71,17 @@ export function BattleScreen() {
               зелья держатся на поясе — без этого игрок считает фарм бесконечным. */}
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-dim">
             <span>
-              Моб ур. {mobLevel(B.zone, B.wave)}
-              {xpLevelCut(s.hero.level, mobLevel(B.zone, B.wave)) < 1 && (
-                <> · опыт ×{xpLevelCut(s.hero.level, mobLevel(B.zone, B.wave)).toFixed(2)}</>
-              )}
+              Моб ур. {foeLevel}
+              {xpCut < 1 && <> · опыт ×{xpCut.toFixed(2)}</>}
             </span>
+            {tier > 0 && (
+              <>
+                <span className="text-dim/60">·</span>
+                <span title="Тир похода: тварь жирнее и злее, зато шмот дроет дороже">
+                  зачёт похода {Math.min(s.campaign?.raidZoneKills?.[B.zone] || 0, RAID_ZONE_CLEARS)}/{RAID_ZONE_CLEARS}
+                </span>
+              </>
+            )}
             {!!e?.pierce && (
               <>
                 <span className="text-dim/60">·</span>
@@ -91,16 +107,17 @@ export function BattleScreen() {
       {/* arena: герой против твари */}
       <BattleStage
         tint={zone.tint}
-        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32" }}
-        foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32" }}
+        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", classId: s.hero.classId, level: s.hero.level }}
+        foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss }}
         fx={B.fx}
       >
-        {/* poison indicator */}
-        {B.dotT > 0 && (
-          <div className="absolute top-2 left-3 flex items-center gap-1 text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40">
-            <Icon n="venom" className="w-3 h-3" />ЯД {Math.ceil(B.dotT)}с
-          </div>
-        )}
+        {/* Индикатор яда живёт всегда, просто пустой: mont/unmount плюс скачок
+            ширины на смене цифры и есть то «дерганье», которое видно на ферме. */}
+        <div
+          className="absolute top-2 left-3 flex items-center gap-1 min-w-[62px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
+          style={{ opacity: B.dotT > 0 ? 1 : 0 }}>
+          <Icon n="venom" className="w-3 h-3" />ЯД {Math.ceil(B.dotT)}с
+        </div>
       </BattleStage>
 
         <div className="relative px-4 pb-3">
@@ -231,18 +248,14 @@ export function BattleScreen() {
         ))}
       </div>
 
-      {/* hero xp line */}
-      <div className="panel px-3 py-2.5">
-        <div className="flex justify-between text-[10px] text-dim mb-1">
-          <span>{s.hero.name} · {s.hero.level} ур.</span>
-          <span className="tabular-nums">{fmt(s.hero.xp)} / {fmt(xpNeed(s.hero.level))} XP</span>
+      {/* Полоса опыта живёт в шапке (HUD) вместе с именем и уровнем героя: вторая
+          копия под боём только удваивала строку и скрывала главное — очки навыков. */}
+      {skillsUsed && (
+        <div className="panel px-3 py-2 flex items-center gap-2 text-[10px] text-gold">
+          <Icon n="spark" className="w-3.5 h-3.5 shrink-0" />
+          <span>Очков навыков: {s.hero.skillPoints} — загляни в «Скилы»</span>
         </div>
-        <div className="relative h-2 rounded-full bg-black/50 overflow-hidden anim-xp">
-          <div className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#3fd0b6] to-[#7ee8d6] transition-[width] duration-300"
-            style={{ width: Math.min(100, (s.hero.xp / xpNeed(s.hero.level)) * 100) + "%" }} />
-        </div>
-        {skillsUsed && <div className="text-[9px] text-gold/80 mt-1">Очков навыков: {s.hero.skillPoints} — загляни в «Скилы»</div>}
-      </div>
+      )}
     </div>
   );
 }

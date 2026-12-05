@@ -1,15 +1,14 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
-import { fmt } from "../game/logic";
-import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../game/data";
+import { fmt, offlineRates } from "../game/logic";
+import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC, OFFLINE_SHARE } from "../game/data";
 
 const hrs = (sec: number) => `${Math.floor(sec / 3600)}ч ${Math.floor((sec % 3600) / 60)}м`;
 
 export function AFKRewardsScreen() {
   const { s, stats } = useGame();
   const meta = s.meta || {};
-  const goldPerSec = stats.offline;
-  const xpPerSec = (stats.dps / 18) * (1 + stats.xpPct / 100);
+  const { gold: goldPerSec, xp: xpPerSec } = offlineRates(s, stats);
   const sessionSec = Math.max(0, (Date.now() - (s.lastSeen || Date.now())) / 1000);
   const lastSec = meta.lastOfflineSec || 0;
   const lastAgeSec = meta.lastOfflineAt ? (Date.now() - meta.lastOfflineAt) / 1000 : -1;
@@ -40,7 +39,8 @@ export function AFKRewardsScreen() {
           </div>
         </div>
         <p className="text-[8px] text-dim mt-2">
-          Скорость растёт с уроном в бою, пассивкой «Казна» и VIP — офлайн зарабатывает тот, кто фармит.
+          За один час отсутствия уходит {Math.round(OFFLINE_SHARE * 100)}% того, что приносит ваша ферма на этой
+          глубине, — поэтому рост идёт с зоной и волной, пассивкой «Казна» и VIP, а не с уроном.
         </p>
       </div>
 

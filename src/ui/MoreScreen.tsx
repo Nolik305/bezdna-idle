@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useGame } from "../game/useGame";
 import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, RARITY, shopCost, VIP_LEVELS, type QuestDef } from "../game/data";
-import { fmt, getMetric, saveGame } from "../game/logic";
+import { featureLockLabel, featureUnlocked, fmt, getMetric, saveGame } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { useVk, API_URL } from "../platform/vk";
 import { BUILD_VERSION, BUILD_DATE } from "../buildInfo";
@@ -344,13 +344,14 @@ function OptSeg() {
       </button>
       <div className="text-center text-[10px] text-dim/60">
         «Бездна Idle» · сборка {BUILD_VERSION} · {BUILD_DATE}
-        <div className="mt-1">Убийств: {fmt(s.totals.kills)} · Боссов: {fmt(s.totals.bosses)} · Событий пережито: {s.totals.events}</div>
+        <div className="mt-1">Убийств: {fmt(s.totals.kills)} · Боссов: {fmt(s.totals.bosses)}</div>
       </div>
     </div>
   );
 }
 
 export function MoreScreen() {
+  const { s } = useGame();
   const { isAdmin } = useVk();
   const [seg, setSeg] = useState<Seg>("quests");
   const tabs: { id: Seg; n: string; i: string }[] = [
@@ -378,13 +379,18 @@ export function MoreScreen() {
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-4 gap-1.5 p-1.5 panel">
-        {tabs.map(t => (
-          <button key={t.id} onClick={() => setSeg(t.id)}
-            className={`py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all duration-150 ${seg === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"}`}>
-            <Icon n={t.i} className="w-4.5 h-4.5" />
+        {tabs.map(t => {
+          const locked = !featureUnlocked(s, t.id);
+          const hint = locked ? featureLockLabel(s, t.id) : null;
+          return (
+          <button key={t.id} disabled={locked} onClick={() => setSeg(t.id)} title={hint ? `Откроется: ${hint}` : undefined}
+            className={`relative py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all duration-150 ${seg === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"} ${locked ? "opacity-45" : ""}`}>
+            <Icon n={locked ? "lock" : t.i} className="w-4.5 h-4.5" />
             <span className="text-[9px] font-display tracking-wide">{t.n}</span>
+            {hint && <span className="text-[7px] text-dim leading-none">{hint}</span>}
           </button>
-        ))}
+          );
+        })}
       </div>
       {seg === "quests" && <QuestsSeg />}
       {seg === "shop" && <ShopSeg />}

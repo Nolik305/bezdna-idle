@@ -22,6 +22,8 @@ export interface VkLeaderboardItem {
   mmr: number;
   wins: number;
   losses: number;
+  /** Одноразовый пропуск на результат от /api/duel/opponent, в сейв не пишется. */
+  ticket?: string;
 }
 
 export interface VkServerProfile {
@@ -93,7 +95,7 @@ interface VkContextValue {
   initStage: string;
   showRewardedAd: (rewardKind: string) => Promise<RewardGrant | null>;
   syncProfile: (profile: { classId: ClassId; level: number; power: number }) => Promise<void>;
-  loadGameState: () => Promise<{ ok: boolean; state: GameState | null; revision?: number }>;
+  loadGameState: () => Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }>;
   saveGameState: (state: GameState) => Promise<boolean>;
   claimActivity: () => Promise<ActivityClaimResult>;
   getPartyBots: (tier: number) => Promise<PartyBotProfile[]>;
@@ -109,11 +111,13 @@ interface VkContextValue {
   fetchBalance: () => Promise<Record<string, unknown> | null>; // публичный конфиг баланса
   adminGetBalance: () => Promise<Record<string, unknown> | null>;
   adminSaveBalance: (config: Record<string, unknown>) => Promise<boolean>;
-  fetchChatMessages: () => Promise<ChatMessage[]>;
+  // null — запрос не удался (пустой массив — что сообщений действительно нет).
+  // Без этого различия панель на сетевой ошибке чистила историю.
+  fetchChatMessages: () => Promise<ChatMessage[] | null>;
   sendChatMessage: (text: string) => Promise<ChatSendResult>;
   deleteChatMessage: (id: number) => Promise<boolean>;
   // Гильдии
-  guildMine: () => Promise<GuildInfo | null>;
+  guildMine: () => Promise<{ ok: boolean; guild: GuildInfo | null }>;
   guildSearch: (q: string) => Promise<GuildSummary[]>;
   guildCreate: (name: string, tag: string) => Promise<{ ok: boolean; error?: string }>;
   guildJoin: (guildId: number) => Promise<{ ok: boolean; error?: string }>;
@@ -121,9 +125,10 @@ interface VkContextValue {
   guildProgress: (kills: number, gold: number) => Promise<boolean>;
   guildGoalSet: (goalKey: "kills" | "gold", target: number) => Promise<boolean>;
   guildGoalClaim: () => Promise<{ ok: boolean; gold?: number; gems?: number; error?: string }>;
-  fetchGuildChat: () => Promise<ChatMessage[]>;
-  sendGuildChat: (text: string) => Promise<ChatMessage | null>;
+  fetchGuildChat: () => Promise<ChatMessage[] | null>;
+  sendGuildChat: (text: string) => Promise<ChatSendResult>;
   deleteGuildChatMessage: (id: number) => Promise<boolean>;
+  guildKick: (vkUserId: number) => Promise<{ ok: boolean; error?: string }>;
   // Дуэли: сезон и награды
   duelSeasonCheck: () => Promise<{ seasonChanged: boolean; reward?: { rank: string; gold: number; gems: number } | null; mmr: number; season: string; best: number } | null>;
   duelRankReward: () => Promise<{ ok: boolean; rank?: string; gold?: number; gems?: number; error?: string } | null>;
@@ -147,6 +152,8 @@ export interface ChatMessage {
   id: number;
   userId: number;
   userName: string;
+  /** Аватар из профиля players: в чате без лиц сообщения неотличимы. */
+  avatar?: string | null;
   text: string;
   ts: number;
   me: boolean;
@@ -195,6 +202,71 @@ export interface GuildSummary {
 const VkContext = createContext<VkContextValue | null>(null);
 // Единая точка конфигурации API-URL (и для серверных вызовов, и для отображения в UI).
 export const API_URL = import.meta.env.VITE_API_URL || "https://195.208.93.20.nip.io";
+
+/*---- Сессионный токен ----
+   Подпись VK живёт сутки и повторяется в каждом запросе, поэтому её копирование
+   (логи, история ссылок) даёт доступ к аккаунту до конца срока и отозвать её
+   нельзя. Сервер в ответе отдаёт x-session-token — наш, коротко живущий и
+   отзываемый. Держим в sessionStorage: перезагрузка страницы внутри VK токен
+   сохраняет, а закрытие приложения — нет.
+*/
+const SESSION_KEY = "bezdna-session-token";
+let sessionToken = "";
+try {
+  sessionToken = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SESSION_KEY) || "" : "";
+} catch {
+  sessionToken = "";
+}
+
+// Подпись для перевыпуска токена: в памяти, не в storage — она и так живёт в URL
+// приложения, а лишний раз класть credential на диск незачем.
+let knownLaunchParams = "";
+
+async function sendApi(url: string, init?: RequestInit): Promise<Response> {
+  const headers = { ...(init?.headers as Record<string, string> | undefined) };
+  if (sessionToken) headers["x-session-token"] = sessionToken;
+  const lp = headers["x-vk-launch-params"];
+  if (lp) knownLaunchParams = lp;
+  return fetch(url, { ...init, headers });
+}
+
+function takeSessionToken(response: Response) {
+  const issued = response.headers.get("x-session-token");
+  if (issued && issued !== sessionToken) {
+    sessionToken = issued;
+    try { sessionStorage.setItem(SESSION_KEY, issued); } catch { /* storage может быть заблокирован WebView */ }
+  }
+}
+
+/** Любой запрос к API уходит с токеном, а новый токен забирается из ответа.*/
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const response = await sendApi(url, init);
+  takeSessionToken(response);
+  if (response.status === 401) {
+    const code = await response.clone().json().catch(() => null) as { error?: string } | null;
+    if (code?.error === "session_required") {
+      // Токен истёк или его отозвали: берём новый по подписи VK и повторяем
+      // исходный запрос ровно один раз.
+      sessionToken = "";
+      try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+      takeSessionToken(await sendApi(`${API_URL}/api/session`, {
+        method: "POST",
+        headers: { "x-vk-launch-params": knownLaunchParams || launchParamsFromUrl() },
+      }).catch(() => response));
+      return sendApi(url, init);
+    }
+  }
+  return response;
+}
+
+// Сервер принимает event_id только в форме UUID (8-4-4-4-12), а crypto.randomUUID
+// существует лишь в защищённом контексте. Вне его (http без TLS) вызов падал, и
+// отчёт прогресса гильдии умирал молча — генерируем формат сами.
+function eventId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${"89ab"[Math.floor(Math.random() * 4)]}${hex(3)}-${hex(12)}`;
+}
 
 // VK передаёт launch-параметры в URL: #vk_app_id=...&vk_user_id=...&sign=...
 // (в части webview — в query-string, в нативном клиенте — во фрагменте). VKWebAppGetLaunchParams
@@ -272,6 +344,8 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // cloudReset — одноразовая инструкция серверу, она не должна оседать в состоянии
   // игрока: иначе защита от записи пустого/отставшего сейва выключается навсегда.
   const forceReset = useRef(false);
+  // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
+  const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
   const ADMIN_VK_ID = Number(import.meta.env.VITE_ADMIN_VK_ID || 835693694);
   const isAdmin = Boolean(user && user.id === ADMIN_VK_ID);
@@ -364,7 +438,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
             setCloudDetail("проверка /health не пройдена");
             return;
           }
-          const authResponse = await withTimeout(fetch(`${API_URL}/api/auth/vk`, {
+          const authResponse = await withTimeout(apiFetch(`${API_URL}/api/auth/vk`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-vk-launch-params": lp },
             body: JSON.stringify({
@@ -378,7 +452,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
             const account = await authResponse.json() as { mmr?: number; state?: { profile?: VkServerProfile } };
             if (typeof account.mmr === "number") setServerMmr(account.mmr);
             if (account.state?.profile) setServerProfile(account.state.profile);
-            const leaderboardResponse = await withTimeout(fetch(`${API_URL}/api/leaderboard`, {
+            const leaderboardResponse = await withTimeout(apiFetch(`${API_URL}/api/leaderboard`, {
               headers: { "x-vk-launch-params": lp },
             }), 6000).catch(() => null);
             if (leaderboardResponse?.ok) {
@@ -482,7 +556,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     const result = await bridge.send("VKWebAppShowNativeAds", { ad_format: "reward" }).catch(() => null);
     if (!result) return null;
     const eventId = crypto.randomUUID();
-    const claim = await fetch(`${API_URL}/api/rewards/claim`, {
+    const claim = await apiFetch(`${API_URL}/api/rewards/claim`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ event_id: eventId, reward_kind: rewardKind }),
@@ -494,7 +568,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const syncProfile = async (profile: { classId: ClassId; level: number; power: number }) => {
     if (!inVk || !launchParams) return;
-    const response = await fetch(`${API_URL}/api/profile/sync`, {
+    const response = await apiFetch(`${API_URL}/api/profile/sync`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ class_id: profile.classId, level: profile.level, power: profile.power }),
@@ -507,7 +581,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const getPartyBots = async (tier: number): Promise<PartyBotProfile[]> => {
     if (!inVk || !launchParams) return [];
-    const response = await withTimeout(fetch(`${API_URL}/api/party/bots?tier=${encodeURIComponent(tier)}`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/party/bots?tier=${encodeURIComponent(tier)}`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
     if (!response?.ok) return [];
@@ -515,15 +589,23 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return payload?.bots ?? [];
   };
 
-  const loadGameState = async (): Promise<{ ok: boolean; state: GameState | null; revision?: number }> => {
+  const loadGameState = async (): Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }> => {
     if (!inVk || !launchParams) return { ok: false, state: null };
-    const response = await withTimeout(fetch(`${API_URL}/api/state`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
     if (!response?.ok) return { ok: false, state: null };
-    const payload = await response.json().catch(() => null) as { state?: GameState | null; revision?: number } | null;
+    const payload = await response.json().catch(() => null) as
+      { state?: GameState | null; revision?: number; server_now?: number; saved_at?: number | null } | null;
     stateRevision.current = Number.isSafeInteger(payload?.revision) ? Number(payload?.revision) : 0;
-    return { ok: true, state: payload?.state ?? null, revision: stateRevision.current };
+    // Офлайн-окно считается по серверным часам: server_now и saved_at оба приходят
+    // с сервера, поэтому локальное время игрока на награду не влияет.
+    const serverNow = Number(payload?.server_now);
+    const savedAt = payload?.saved_at == null ? NaN : Number(payload.saved_at);
+    const offline = Number.isFinite(serverNow) && Number.isFinite(savedAt)
+      ? { offlineSec: Math.max(0, (serverNow - savedAt) / 1000), serverNow }
+      : {};
+    return { ok: true, state: payload?.state ?? null, revision: stateRevision.current, ...offline };
   };
 
   const performSave = async (state: GameState): Promise<boolean> => {
@@ -536,7 +618,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     };
     const resetAttempt = forceReset.current;
     forceReset.current = false;
-    const response = await withTimeout(fetch(`${API_URL}/api/state`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
       method: "PUT",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ state: stamped, baseRevision: stateRevision.current }),
@@ -593,9 +675,11 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return res.state;
   };
 
-  // Разрешение конфликта «в пользу этого устройства»: одна запись с cloudReset
-  // обходит серверную защиту. Ревизию берём из облака прямо перед записью —
-  // иначе PUT упрётся в 409 «устаревшая ревизия», и выбор игрока молча пропадёт.
+  // Разрешение конфликта «в пользу этого устройства». cloudReset больше не
+  // обходит клампы: сервер разрешает ему только ОТКАТ (уровень, счётчики, пустой
+  // сейв), а ресурсы и структуру всё равно сверяет с часами сервера. Ревизию
+  // берём из облака прямо перед записью — иначе PUT упрётся в 409 «устаревшая
+  // ревизия», и выбор игрока молча пропадёт.
   const pushLocalOverCloud = async (state: GameState): Promise<boolean> => {
     const wasConflict = conflictRef.current;
     const head = await loadGameState();
@@ -644,7 +728,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const claimActivity = async (): Promise<ActivityClaimResult> => {
     if (!inVk || !launchParams) return { state: null, error: "vk_unavailable" };
-    const response = await withTimeout(fetch(`${API_URL}/api/activity/claim`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/activity/claim`, {
       method: "POST",
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
@@ -658,21 +742,27 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const getDuelOpponent = async (mmr: number): Promise<DuelOpponent | null> => {
     if (!inVk || !launchParams) return null;
-    const response = await withTimeout(fetch(`${API_URL}/api/duel/opponent?mmr=${encodeURIComponent(mmr)}`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/duel/opponent?mmr=${encodeURIComponent(mmr)}`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 7000).catch(() => null);
     if (!response?.ok) return null;
     const payload = await response.json().catch(() => null) as { opponent?: DuelOpponent | null } | null;
-    return payload?.opponent ?? null;
+    const opp = payload?.opponent ?? null;
+    // Сервер выдаёт вместе с соперником одноразовый билет на результат; в сейв он
+    // не попадает — держим до отчёта в памяти вкладки.
+    duelTicket.current = opp?.id ? { foe: Number(opp.id), token: (opp as { ticket?: string }).ticket || "" } : null;
+    return opp;
   };
 
   const reportDuelResult = async (opponentId: number, win: boolean): Promise<DuelResultReport | null> => {
     if (!inVk || !launchParams) return null;
-    const response = await withTimeout(fetch(`${API_URL}/api/duel/result`, {
+    const ticket = duelTicket.current?.foe === Number(opponentId) ? duelTicket.current.token : "";
+    const response = await withTimeout(apiFetch(`${API_URL}/api/duel/result`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
-      body: JSON.stringify({ opponent_id: opponentId, win }),
+      body: JSON.stringify({ opponent_id: opponentId, win, ticket }),
     }), 8000).catch(() => null);
+    if (response?.ok) duelTicket.current = null;
     if (!response?.ok) return null;
     const payload = await response.json().catch(() => null) as DuelResultReport | null;
     return payload;
@@ -680,7 +770,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   // Публичный кастомный контент (для пула дропа игры)
   const fetchCustomItems = async (): Promise<AdminContent[]> => {
-    const response = await withTimeout(fetch(`${API_URL}/api/custom/items`), 8000).catch(() => null);
+    const response = await withTimeout(apiFetch(`${API_URL}/api/custom/items`), 8000).catch(() => null);
     if (!response?.ok) return [];
     const payload = await response.json().catch(() => null) as { items?: AdminContent[] } | null;
     return payload?.items ?? [];
@@ -689,7 +779,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // Выданные игроку предметы
   const fetchInbox = async (): Promise<Item[]> => {
     if (!inVk || !launchParams) return [];
-    const response = await withTimeout(fetch(`${API_URL}/api/inbox`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/inbox`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
     if (!response?.ok) return [];
@@ -699,7 +789,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const claimInbox = async (): Promise<Item[]> => {
     if (!inVk || !launchParams) return [];
-    const response = await withTimeout(fetch(`${API_URL}/api/inbox/claim`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/inbox/claim`, {
       method: "POST",
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
@@ -710,7 +800,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   // Публичный конфиг баланса (клиент качает при старте)
   const fetchBalance = async (): Promise<Record<string, unknown> | null> => {
-    const response = await withTimeout(fetch(`${API_URL}/api/balance`), 8000).catch(() => null);
+    const response = await withTimeout(apiFetch(`${API_URL}/api/balance`), 8000).catch(() => null);
     if (!response?.ok) return null;
     const payload = await response.json().catch(() => null) as { config?: Record<string, unknown> } | null;
     return payload?.config ?? null;
@@ -718,7 +808,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const adminGetBalance = async (): Promise<Record<string, unknown> | null> => {
     if (!isAdmin || !launchParams) return null;
-    const response = await withTimeout(fetch(`${API_URL}/api/admin/balance`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/admin/balance`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
     if (!response?.ok) return null;
@@ -728,7 +818,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const adminSaveBalance = async (config: Record<string, unknown>): Promise<boolean> => {
     if (!isAdmin || !launchParams) return false;
-    const response = await withTimeout(fetch(`${API_URL}/api/admin/balance`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/admin/balance`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ config }),
@@ -737,19 +827,19 @@ export function VkProvider({ children }: { children: ReactNode }) {
   };
 
   // ---- Чат ----
-  const fetchChatMessages = async (): Promise<ChatMessage[]> => {
-    if (!launchParams) return [];
-    const response = await withTimeout(fetch(`${API_URL}/api/chat/messages`, {
+  const fetchChatMessages = async (): Promise<ChatMessage[] | null> => {
+    if (!launchParams) return null;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/chat/messages`, {
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
-    if (!response?.ok) return [];
+    if (!response?.ok) return null;
     const payload = await response.json().catch(() => null) as { messages?: ChatMessage[] } | null;
     return payload?.messages ?? [];
   };
 
   const sendChatMessage = async (text: string): Promise<ChatSendResult> => {
     if (!launchParams) return { ok: false, error: "offline" };
-    const response = await withTimeout(fetch(`${API_URL}/api/chat/send`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/chat/send`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ text }),
@@ -764,7 +854,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const deleteChatMessage = async (id: number): Promise<boolean> => {
     if (!launchParams) return false;
-    const response = await withTimeout(fetch(`${API_URL}/api/chat/message?id=${id}`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/chat/message?id=${id}`, {
       method: "DELETE",
       headers: { "x-vk-launch-params": launchParams },
     }), 8000).catch(() => null);
@@ -774,17 +864,20 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // ---- Гильдии ----
   const guildReq = async (path: string, init?: RequestInit): Promise<Response | null> => {
     if (!inVk || !launchParams) return null;
-    return withTimeout(fetch(`${API_URL}${path}`, {
+    return withTimeout(apiFetch(`${API_URL}${path}`, {
       ...init,
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams, ...(init?.headers ?? {}) },
     }), 8000).catch(() => null);
   };
 
-  const guildMine = async (): Promise<GuildInfo | null> => {
+  // ok=false означает «запрос не удался», а не «игрок без гильдии»: раньше эти
+  // два случая путались, и при сетевой ошибке вкладка предлагала создать вторую
+  // гильдию вместо того чтобы просто повторить запрос.
+  const guildMine = async (): Promise<{ ok: boolean; guild: GuildInfo | null }> => {
     const response = await guildReq("/api/guild/mine");
-    if (!response?.ok) return null;
+    if (!response?.ok) return { ok: false, guild: null };
     const payload = await response.json().catch(() => null) as { guild?: GuildInfo | null } | null;
-    return payload?.guild ?? null;
+    return { ok: true, guild: payload?.guild ?? null };
   };
 
   const guildSearch = async (q: string): Promise<GuildSummary[]> => {
@@ -813,8 +906,17 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, disbanded: payload?.disbanded };
   };
 
+  const guildKick = async (vkUserId: number): Promise<{ ok: boolean; error?: string }> => {
+    const response = await guildReq("/api/guild/kick", { method: "POST", body: JSON.stringify({ vkUserId }) });
+    if (!response?.ok) {
+      const p = await response?.json().catch(() => null) as { error?: string } | null;
+      return { ok: false, error: p?.error };
+    }
+    return { ok: true };
+  };
+
   const guildProgress = async (kills: number, gold: number): Promise<boolean> => {
-    const response = await guildReq("/api/guild/progress", { method: "POST", body: JSON.stringify({ kills, gold, event_id: crypto.randomUUID() }) });
+    const response = await guildReq("/api/guild/progress", { method: "POST", body: JSON.stringify({ kills, gold, event_id: eventId() }) });
     return Boolean(response?.ok);
   };
 
@@ -830,18 +932,21 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gold: payload?.gold, gems: payload?.gems };
   };
 
-  const fetchGuildChat = async (): Promise<ChatMessage[]> => {
+  const fetchGuildChat = async (): Promise<ChatMessage[] | null> => {
     const response = await guildReq("/api/guild/chat/messages");
-    if (!response?.ok) return [];
+    if (!response?.ok) return null;
     const payload = await response.json().catch(() => null) as { messages?: ChatMessage[] } | null;
     return payload?.messages ?? [];
   };
 
-  const sendGuildChat = async (text: string): Promise<ChatMessage | null> => {
+  const sendGuildChat = async (text: string): Promise<ChatSendResult> => {
     const response = await guildReq("/api/guild/chat/send", { method: "POST", body: JSON.stringify({ text }) });
-    if (!response?.ok) return null;
+    if (!response?.ok) {
+      const payload = await response?.json().catch(() => null) as { error?: string; until?: number | null } | null;
+      return { ok: false, error: payload?.error ?? (response ? "error" : "offline"), bannedUntil: payload?.until ?? null };
+    }
     const payload = await response.json().catch(() => null) as ChatMessage | null;
-    return payload?.id ? payload : null;
+    return payload?.id ? { ok: true, msg: payload } : { ok: false, error: "error" };
   };
 
   const deleteGuildChatMessage = async (id: number): Promise<boolean> => {
@@ -904,7 +1009,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

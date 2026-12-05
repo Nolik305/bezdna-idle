@@ -1,5 +1,5 @@
 import type { BaseSlot, ClassId, Item, Rarity, StatKey } from "./types";
-import { rarityWeight, rarityMult, statValue, statRoll } from "./balanceConfig";
+import { rarityWeight, rarityMult, statValue, statRoll, getBalance } from "./balanceConfig";
 
 /* ================= CLASSES ================= */
 export const CLASSES: Record<ClassId, {
@@ -186,6 +186,13 @@ export const ABYSS_SET: Partial<Record<BaseSlot, { name: string; stats: Partial<
   ring: { name: "Печатка Отродья", stats: { critDmg: 45, luck: 14, dmgPct: 14, goldPct: 12 } },
 };
 export const ABYSS_SET_BONUS = 3; // % урона и HP за каждую надетую вещь сета
+/**
+ * Цена повтора вещи Сета Бездны. Портал дарил случайный слот на каждом боссе,
+ * то есть до пяти красных предметов за забег при семи слотах сета — рюкзак на
+ * 40 ячеек заполнялся одинаковыми «Когтями Пожирателя». Дубль теперь идёт в
+ * осколки: они и есть валюта Бездны, а не мусор на продажу.
+ */
+export const ABYSS_DUP_SHARDS = 12;
 
 export const SLOT_INFO: Record<BaseSlot, { n: string; icon: string }> = {
   weapon: { n: "Оружие", icon: "sword" },
@@ -303,25 +310,77 @@ export const AFFIX_CAP: Partial<Record<StatKey, number>> = {
   goldPct: 32, xpPct: 32, luck: 16, regen: 0.4,
 };
 
+/**
+ * Потолок привязан к редкости. Без этого rarityMult работает только на флэте:
+ * на полном ilvl синь, фиол и легенда упирались в одну и ту же цифру по всем
+ * процентным строкам, и «выпал легендарный» не значило ничего (замер: dmgPct 30
+ * и у редкой, и у легендарной пушки). За базу взят «Редкий» — его множитель 1,
+ * то есть AFFIX_CAP выше — это числа редкости 2.
+ */
+export const AFFIX_CAP_RARITY: Record<Rarity, number> = { 0: 0.6, 1: 0.75, 2: 1, 3: 1.2, 4: 1.45, 5: 1.7 };
+
 /** На нулевом ilvl разрешена половина потолка, полный — к 160: апгрейд остаётся виден. */
-export function affixCapAt(key: StatKey, ilvl: number): number {
+export function affixCapAt(key: StatKey, ilvl: number, rarity: Rarity = 2): number {
   const cap = AFFIX_CAP[key];
   if (cap === undefined) return Infinity;
-  return Math.round(cap * (0.5 + 0.5 * Math.min(1, Math.max(0, ilvl) / 160)) * 10) / 10;
+  const perRarity = AFFIX_CAP_RARITY[rarity] ?? 1;
+  return Math.round(cap * perRarity * (0.5 + 0.5 * Math.min(1, Math.max(0, ilvl) / 160)) * 10) / 10;
 }
 
-/** Режет аффиксы предмета по потолку. Применяется и к новым дропам, и к сейвам. */
+/**
+ * Флэт (dmg/hp/armor) тоже нужен потолок: «шкала ilvl» — это про кривую, а не про
+ * «сколько игрок впишет в сейв». Берём ту же формулу, что рождает предмет
+ * (statValue × rarityMult × худший ролл × бонус оружия), и множим на запас — так
+ * честный дроп никогда не режется, а `dmg: 1e12` из подделанного сейва
+ * превращается в обычную легенду (замер 06.12: дпс 3.06e16 на одном предмете).
+ */
+export const MAX_ITEM_ILVL = 400;
+const FLAT_KEYS = new Set<StatKey>(["dmg", "hp", "armor"]);
+export const FLAT_CAP_MARGIN = 2.5;
+
+export function flatCapAt(key: StatKey, ilvl: number, rarity: Rarity = 2): number {
+  if (!FLAT_KEYS.has(key)) return Infinity;
+  const b = getBalance();
+  const rollMax = Math.max(b.statRollMin ?? 1, b.statRollMax ?? 1);
+  const weaponMult = key === "dmg" ? 1.25 : 1;
+  const base = statValue(key, Math.max(0, Math.min(ilvl, MAX_ITEM_ILVL)));
+  return Math.ceil(base * rarityMult(rarity) * rollMax * weaponMult * FLAT_CAP_MARGIN);
+}
+
+/** Цена продажи считается из редкости и ilvl; поле `sell` в сейве игрок пишет сам. */
+export function sellCeiling(rarity: number, ilvl: number): number {
+  const r = Math.max(0, Math.min(5, Math.floor(Number(rarity) || 0)));
+  const l = Math.max(0, Math.min(MAX_ITEM_ILVL, Number(ilvl) || 0));
+  return Math.ceil((Math.pow(r + 1, 2.1) * 9 + l * 1.4) * FLAT_CAP_MARGIN);
+}
+
+/** Всё, что обязано быть в рамках у предмета из чужого сейва. */
 export function clampItemAffixes(it: Item): Item {
   const stats: Partial<Record<StatKey, number>> = {};
   let changed = false;
+  const rarity = (Math.max(0, Math.min(5, Math.floor(Number(it.rarity) || 0))) as Rarity);
+  const ilvl = Math.max(0, Math.min(MAX_ITEM_ILVL, Math.floor(Number(it.ilvl) || 0)));
+  if (rarity !== it.rarity || ilvl !== it.ilvl) changed = true;
+  const sockets = Math.max(0, Math.min(GEAR_SOCKET_SLOTS, Math.floor(Number(it.sockets) || 0)));
+  if (sockets !== (it.sockets || 0)) changed = true;
+  const sellCap = sellCeiling(rarity, ilvl);
+  const sell = Math.min(Math.max(0, Math.floor(Number(it.sell) || 0)), sellCap);
+  if (it.sell != null && sell !== it.sell) changed = true;
   for (const [key, raw] of Object.entries(it.stats)) {
     const v = Number(raw) || 0;
-    const cap = affixCapAt(key as StatKey, it.ilvl);
-    const cut = v > cap ? cap : v;
+    const cap = affixCapAt(key as StatKey, ilvl, rarity);
+    const flat = flatCapAt(key as StatKey, ilvl, rarity);
+    // Множители и флэт живут в разных наборах ключей, поэтому у каждого
+      // ключа второй потолок = Infinity: min даёт нужный без лишних веток.
+      const ceiling = Math.min(cap, flat);
+    const cut = v > ceiling ? ceiling : v;
     if (cut !== v) changed = true;
     stats[key as StatKey] = cut;
   }
-  return changed ? { ...it, stats } : it;
+  if (!changed) return it;
+  const next: Item = { ...it, rarity, ilvl, stats, sell: it.sell == null ? it.sell : sell };
+  if (it.sockets != null) next.sockets = sockets;
+  return next;
 }
 
 export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck: number, uid: number, forceBase?: BaseSlot): Item {
@@ -707,14 +766,14 @@ export const JOURNAL: JournalDef[] = [
     mods: { goldPct: 20, xpPct: 20 }, flavor: "Втроем и умирать веселее." },
 
   // — Книга IV: портал и престиж, третья неделя —
-  { id: "j41", book: 4, title: "Капля за каплей", desc: "Добудь 10 крови демона", metric: "blood", target: 10,
+  { id: "j41", book: 4, title: "Капля за каплей", desc: "Добудь 60 крови демона", metric: "blood", target: 60,
     mods: { dmgPct: 18 }, flavor: "Кровь демона пахнет серой и дорогим лутом." },
-  { id: "j42", book: 4, title: "Портал открыт", desc: "Пройди 2 глубины Портала", metric: "portal", target: 2,
+  { id: "j42", book: 4, title: "Портал открыт", desc: "Пройди 10 глубин Портала", metric: "portal", target: 10,
     mods: { hpPct: 20, armor: 25 }, flavor: "За порталом никто не вежлив." },
   { id: "j43", book: 4, title: "Первый сброс", desc: "Соверши 1 престиж", metric: "prestige", target: 1,
     mods: { dmgPct: 10, hpPct: 10, xpPct: 25 }, flavor: "Начать заново — но уже с эссенцией в кармане." },
-  { id: "j44", book: 4, title: "Сет из Бездны", desc: "Добудь 4 предмета сета", metric: "setPieces", target: 4,
-    mods: { critDmg: 30 }, flavor: "Четыре части. Пятая где-то там, в темноте." },
+  { id: "j44", book: 4, title: "Сет из Бездны", desc: "Добудь 25 предметов сета", metric: "setPieces", target: 25,
+    mods: { critDmg: 30 }, flavor: "Двадцать пять штук. Девятая всё ещё там, в темноте." },
   { id: "j45", book: 4, title: "Пятеро ушедших", desc: "5 сбросов прогресса", metric: "prestige", target: 5,
     mods: { dmgPct: 20, as: 15 }, flavor: "Каждый сброс оставляет сверху тоньше слой." },
 
@@ -723,11 +782,11 @@ export const JOURNAL: JournalDef[] = [
     mods: { dmgPct: 25, crit: 10 }, flavor: "Выше только потолок." },
   { id: "j52", book: 5, title: "Дно", desc: `Пройди Портал до дна — ${PORTAL_MAX_DEPTH} глубин`, metric: "portal", target: PORTAL_MAX_DEPTH - 1,
     mods: { hpPct: 25, critDmg: 35 }, flavor: "На этой глубине свет не нужен: там всё равно ничего нет." },
-  { id: "j53", book: 5, title: "Камень Бога", desc: "Пробуди и прокачай Камень Бога до 10", metric: "godstone", target: 10,
+  { id: "j53", book: 5, title: "Камень Бога", desc: "Пробуди и прокачай Камень Бога до 40", metric: "godstone", target: 40,
     mods: { dmgPct: 20, luck: 25 }, flavor: "Камень спорит с богами и понемногу выигрывает." },
   { id: "j54", book: 5, title: "Бестиарий закрыт", desc: "Отметь 15 уникальных монстров", metric: "bestiary", target: 15,
     mods: { crit: 8, xpPct: 25 }, flavor: "Теперь про них можно писать книги. Мы уже пишем." },
-  { id: "j55", book: 5, title: "Трон", desc: "Зачисти Трон Пустоты", metric: "clears", target: 12,
+  { id: "j55", book: 5, title: "Трон", desc: "Зачисти Трон Пустоты", metric: "clears", target: 24,
     mods: { dmgPct: 30, hpPct: 30, as: 20 }, flavor: "Трон был занят. Теперь свободен. Недолго." },
 ];
 
@@ -754,8 +813,8 @@ export const FARM_LOOP_END_ABYSS = 40;
 
 /**
  * Стартовый уровень мобов зоны; волна добавляет свой номер −1. Девять зон на
- * 60-м потолке героя — это шаг в шесть уровней, а кольцо фермы (до 19-й волны,
- * в Бездне до 40-й) даёт внутри зоны ещё столько же запаса.
+ * 80-м потолке героя — это шаг в шесть уровней плюс кольцо фермы (до 19-й волны,
+ * в Бездне до 40-й), а после Трона опыт всё равно уходит в Путь.
  */
 export const ZONE_MOB_LEVEL = [1, 7, 13, 19, 25, 31, 37, 43, 49];
 
@@ -772,9 +831,231 @@ export const XP_LEVEL_GAP = 2;
 export const XP_LEVEL_CUT = 0.1;
 /** Пол: перерощенная зона всё ещё даёт лут, золото и осколки. */
 export const XP_LEVEL_FLOOR = 0.08;
+/**
+ * Пол на потолке уровней. Кампания доводит героя до 80-го, а самая глубокая
+ * зона стоит на 49-м — без этой поправки «перерост» резал бы опыт до 8% ровно
+ * там, где единственная оставшаяся лестница (Вечный Путь → очки Атласа) и должна
+ * расти: замер 2.3 опыта с убийства вместо 14 на капе 60.
+ */
+export const PATH_XP_KEEP = 0.5;
 
-/** Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). */
-export const MAX_HERO_LEVEL = 60;
+/**
+ * Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). Поднят с 60 до
+ * 80 вместе с кампанией, и уровень до потолка выдаёт именно кампания (см. ACTS),
+ * а не фарм: до 60-го нужно 27.6M опыта, до 80-го — 97.9M, при честном доходе
+ * ~0.25M в сутки (замер: Трон Пустоты даёт 17 опыта/с, 6 часов фермы + 8 часов
+ * офлайна = 0.25M). Опытом восемьдесят не достижим в принципе.
+ */
+export const MAX_HERO_LEVEL = 80;
+
+/* ================= КАМПАНИЯ: ПОХОД =================
+ * Хребет прогрессии. Акт закрывается, когда каждая его зона зачищена
+ * ACT_DONE_CLEARS раз; закрытие выдаёт награду и ПОЛ уровня — не «+N», а
+ * именно «не ниже X», поэтому и ветеран с 60-м, и новичок с 18-го получают
+ * один и тот же темп, а авторизованная выдача не фармится повторным CLAIM.
+ *
+ * Отдельный источник правды для всего остального: вкладки и экраны смотрят в
+ * UNLOCK, а не разбросаны по `if (level > N)`. Игрок видит четыре экрана в
+ * первом акте и получает по одному новому за поход — это и есть то, чего
+ * не хватало, когда все 19 сегментов «Ещё» были открыты с первой минуты.
+ */
+export interface ActDef {
+  id: number;
+  name: string;
+  flavor: string;
+  icon: string;
+  /** Индексы зон акта. */
+  zones: number[];
+  /** Авторизованный пол уровня после сдачи акта. */
+  levelFloor: number;
+  reward: { gold?: number; gems?: number; shards?: number; blood?: number };
+  /** id фич (вкладки nav и сегменты «Ещё»), которые открывает этот акт. */
+  unlock: string[];
+}
+
+export const ACT_DONE_CLEARS = 2;
+
+export const ACTS: ActDef[] = [
+  {
+    id: 1, name: "Прелый лес и Костяные пещеры", icon: "tree",
+    flavor: "Грибы, слизни и первая могила. Классика жанра",
+    zones: [0, 1], levelFloor: 8,
+    reward: { gold: 1500, gems: 20 },
+    unlock: ["bestiary", "craft"],
+  },
+  {
+    // Рогалик переехал сюда: до этого он открывался на 12-е сутки (акт IV), а
+    // Экспедиция — главный источник осколков, то есть топ-система первой недели.
+    id: 2, name: "Логово разбойников", icon: "bag",
+    flavor: "Вход бесплатный. Выход — по тарифу",
+    zones: [2], levelFloor: 15,
+    reward: { gold: 6000, gems: 30, shards: 200 },
+    unlock: ["pet", "journal", "run"],
+  },
+  {
+    id: 3, name: "Цитадель Пустоты", icon: "gate",
+    flavor: "Здесь даже эхо говорит шёпотом",
+    zones: [3], levelFloor: 22,
+    reward: { gold: 20_000, gems: 40, shards: 400 },
+    unlock: ["atlas", "party"],
+  },
+  {
+    id: 4, name: "Бездна и Разлом Эха", icon: "abyss",
+    flavor: "Лифт не предусмотрен. И не будет",
+    zones: [4, 5], levelFloor: 30,
+    // Кровь в награде: у Портала вход — капля, и открываться он должен вместе с
+    // первой каплей, а не «когда-нибудь потом, если повезёт со стражей».
+    reward: { gold: 60_000, gems: 60, shards: 800, blood: 2 },
+    unlock: ["portal", "runes"],
+  },
+  {
+    id: 5, name: "Сад Костей и Город Цепей", icon: "skeleton",
+    flavor: "Цветёт всё. К сожалению. И каждый жилец на цепи",
+    zones: [6, 7], levelFloor: 48,
+    reward: { gold: 180_000, gems: 90, shards: 1500, blood: 1 },
+    unlock: ["base"],
+  },
+  {
+    id: 6, name: "Трон Пустоты", icon: "crown",
+    flavor: "Трон занят. Давно. Навсегда. Придётся освободить",
+    zones: [8], levelFloor: MAX_HERO_LEVEL,
+    reward: { gold: 500_000, gems: 150, shards: 3000, blood: 3 },
+    unlock: ["prestige"],
+  },
+];
+
+/**
+ * Что и когда открывается. 0 = доступно сразу. Остальное открывает закрытие
+ * акта с соответствующим id. Часть «вечных» систем упирается ещё и в уровень
+ * (см. FEATURE_LEVELS): держать их открытыми с первой минуты — значит показать
+ * новичку девятнадцать вкладок вместо игры.
+ */
+export const ALWAYS_UNLOCKED = [
+  "campaign", "battle", "hero", "inv", "skills", "more",
+  "quests", "shop", "guild", "chat", "duel", "social", "afk", "opt",
+  "battlepass", "tournament", "guildboss", "event",
+];
+
+/** Римские для номеров актов — одна на весь интерфейс, чтобы «акт IV» везде совпадал. */
+export const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+
+/**
+ * Версия схемы разблокировок в meta сейва. Миграция дописывает открытые вкладки
+ * только сейвам со старой версией: иначе новый аккаунт получал бы всё сразу.
+ */
+export const UNLOCK_SCHEMA = 2;
+
+/**
+ * Второй полюс разблокировки — уровень героя. Работает независимо от актов:
+ * система открыта, когда пройдены оба условия. Актные фичи здесь не перечислены
+ * намеренно: их пол (8/15/22/30/48/80) уже лежит в ACTS, и второй замок только
+ * ломал бы обещание «сдал акт — получил фичу».
+ *
+ * Порядок подсказки: сначала деньги (лавка), потом свои (гильдия — на том же
+ * полу, что и свершения: к акту I игрок уже знает, зачем ему чужой чат), затем
+ * смысл (дуэли, пропуск) и только потом — чужие головы (ГВ, турнир).
+ */
+export const FEATURE_LEVELS: Record<string, number> = {
+  shop: 5,        // до пятого уровня золото негде тратить, а зелье стоит 90
+  ach: 8,         // свершения: до пола первого акта там нечего показывать
+  guild: 8,       // гильдия = чат и свои боссы; к восьмому ур. игрок уже хочет, с кем поделиться лутом
+  duel: 10,       // токены капают с дейликов, но без билта дуэль — лотерея
+  event: 10,
+  battlepass: 10,
+  social: 16,
+  guildboss: 24,  // требует гильдию и хоть какой-то урон
+  tournament: 28, // рейтинг без экипировки = список тех, кто тебя бьёт
+};
+
+/** id вкладки/сегмента → номер акта, закрытие которого её открывает (0 — всегда). */
+export const UNLOCK: Record<string, number> = (() => {
+  const map: Record<string, number> = {};
+  for (const id of ALWAYS_UNLOCKED) map[id] = 0;
+  for (const act of ACTS) for (const f of act.unlock) if (map[f] == null) map[f] = act.id;
+  return map;
+})();
+
+/** Как называть открываемую систему на экране похода и в замке на вкладке. */
+export const FEATURE_NAMES: Record<string, string> = {
+  bestiary: "Бестиарий", craft: "Крафт", pet: "Питомец", journal: "Летопись",
+  atlas: "Атлас", party: "Пати", run: "Рогалик", portal: "Портал",
+  runes: "Руны", prestige: "Престиж", base: "База",
+  quests: "Квесты", shop: "Лавка", ach: "Свершения", event: "Ивенты",
+  duel: "Дуэли", guild: "Гильдия", guildboss: "Босс ГВ", battlepass: "Боевой пропуск",
+  tournament: "Турнир", social: "Соцсети", afk: "Офлайн", chat: "Чат", opt: "Настройки",
+};
+
+/* ================= ЭНДГЕЙМ: ПОХОДЫ TIERS =================
+ * За Троном Пустоты поход не кончается, а повторяется тирами: тот же проход зон
+ * 1→9, то же кольцо фермы, только тварь жирнее и злее, а лут дороже. Это рефрейм
+ * уже существующего цикла, а не новый режим: вторая лестница спорит с первой за то
+ * же время игрока, и «ферма ради золота» остаётся единственной причиной сидеть.
+ */
+export const RAID_MAX_TIER = 20;
+/** Сколько боссов зоны надо снять, чтобы зона засчиталась в текущем тире. */
+export const RAID_ZONE_CLEARS = 3;
+/**
+ * Сложность растёт быстрее награды, и это честно: здоровье моба на ферме
+ * считается от ДПС героя, значит ×1.25 здоровья — это ×1.25 времени на убийство.
+ * Поэтому золото/опыт за убийство растут лишь на ×1.12 (потолок ×2 — половина
+ * потерь времени), а настоящая плата тира — уровень вещи: +4 айлвла за тир
+ * (см. RAID_ILVL_STEP) и очки Бездны за первое прохождение.
+ */
+export const RAID_HP_MULT = 1.25;
+export const RAID_DMG_MULT = 1.15;
+export const RAID_GOLD_MULT = 1.12;
+export const RAID_GOLD_CAP = 2;
+/** Айлвл дропа растёт с тиром: шмот — единственная лестница, у которой нет потолка. */
+export const RAID_ILVL_STEP = 4;
+/**
+ * Уровень моба поднимается на 4 за тир. Это не украшение: на капе героя зона
+ * стоит на 49-м уровне, и без шага тира единственное, что растёт в эндгейме,
+ * оставался множитель награды (см. PATH_XP_KEEP).
+ */
+export const RAID_LEVEL_STEP = 4;
+/** Очки Бездны за ПЕРВОЕ прохождение тира. */
+export const RAID_POINTS = 1;
+/** Очки Бездны за сдачу акта: валюта эндгейма не должна начинаться с нуля. */
+export const ACT_POINTS = 4;
+/**
+ * Тиры, которые игрок имеет право открыть за сутки. Сервер сверяет это с
+ * возрастом аккаунта: без ограничения «поход» превращается в кнопку, а вместе с
+ * ней и множитель лута.
+ */
+export const RAID_TIERS_PER_DAY = 1;
+
+/** Индекс Бездны — единственная `endless` зона; дальше дороги её нет. */
+export const ABYSS_ZONE = ZONES.findIndex(z => z.endless);
+
+/**
+ * Проходка в Бездну. Бездна была просто ещё одной зоной с самым длинным кольцом,
+ * то есть лучший фарм в игре, доступный бесплатно; теперь спуск покупается проходкой,
+ * которую роняет финальный босс похода. Тир 1 её не роняет — сначала надо
+ * дойти до второго.
+ */
+export const ABYSS_PASS_MIN_TIER = 2;
+export const ABYSS_PASS_CHANCE = 0.08;
+export const ABYSS_PASS_PER_TIER = 0.03;
+export const ABYSS_PASS_DAILY_CAP = 2;
+
+/** Множители тира: тир 0 = никаких (обычная кампания/ферма), тир 1 = база. */
+export function raidMods(tier: number): { hp: number; dmg: number; gold: number; lvl: number; ilvl: number } {
+  const t = Math.max(0, Math.floor(tier) - 1);
+  if (t <= 0) return { hp: 1, dmg: 1, gold: 1, lvl: 0, ilvl: 0 };
+  return {
+    hp: Math.pow(RAID_HP_MULT, t),
+    dmg: Math.pow(RAID_DMG_MULT, t),
+    gold: Math.min(RAID_GOLD_CAP, Math.pow(RAID_GOLD_MULT, t)),
+    lvl: t * RAID_LEVEL_STEP,
+    ilvl: t * RAID_ILVL_STEP,
+  };
+}
+
+/** Шанс проходки с финального босса тира: 0 до второго тира, дальше 8% + 3%/тир. */
+export function abyssPassChance(tier: number): number {
+  if (tier < ABYSS_PASS_MIN_TIER) return 0;
+  return Math.min(0.4, ABYSS_PASS_CHANCE + ABYSS_PASS_PER_TIER * tier);
+}
 
 /**
  * Шанс найти каплю Крови Демона на повторном убийстве зонного босса и суточный
@@ -794,6 +1075,12 @@ export const BLOOD_DAILY_CAP = 3;
 export const POTION_CAP = 40;
 /** Осколки со второй и последующих зачисток зоны — суточный потолок. */
 export const FARM_SHARD_DAILY_CAP = 600;
+/**
+ * Сколько секунд тварь отравлена. Яд вешается один раз на моба и не продлевается
+ * ударами: иначе индикатор «ЯД Nс» никогда не гаснет и показывает не остаток, а
+ * вечность, а DoT становится скрытым множителем урона вместо отдельной ставки.
+ */
+export const POISON_T = 5;
 
 /**
  * Подпись мода Летописи. Крит и крит.урон здесь — «% увеличено» от базы оружия,
@@ -830,46 +1117,6 @@ export const ACHS: QuestDef[] = [
   { id: "a10", title: "Глубоководье", desc: "Волна 50 (Бездна, волна 10)", metric: "maxWave", target: 50, reward: { gems: 15 }, flavor: "" },
   { id: "a11", title: "Аптечка", desc: "Выпей 10 зелий", metric: "potionsUsed", target: 10, reward: { gems: 5 }, flavor: "" },
   { id: "a12", title: "Бывалый", desc: "Умри хотя бы раз", metric: "deaths", target: 1, reward: { gems: 5 }, flavor: "" },
-];
-
-/* ================= EVENTS ================= */
-export interface EventDef {
-  id: string; icon: string; title: string; text: string;
-  options: { label: string; hint: string }[];
-}
-export const EVENTS: EventDef[] = [
-  {
-    id: "toad", icon: "toad", title: "Целующаяся жаба",
-    text: "Огромная жаба в короне преграждает путь и томно хлопает ресницами. «Поцелуй меня, герой, не пожалеешь... наверное».",
-    options: [
-      { label: "Поцеловать", hint: "???" },
-      { label: "Вежливо отказаться", hint: "+60 золота на дорожные расходы" },
-    ],
-  },
-  {
-    id: "chest", icon: "chest", title: "Подозрительный сундук",
-    text: "Посреди коридора стоит сундук. Слишком красивый. Из щелей доносится тихое хихиканье.",
-    options: [
-      { label: "Открыть", hint: "60% — золото, 40% — мимик" },
-      { label: "Обойти", hint: "+40 опыта за осторожность" },
-    ],
-  },
-  {
-    id: "bard", icon: "ghost", title: "Призрак барда",
-    text: "Полупрозрачный бард настраивает лютню: «О, герой! Баллада о твоих подвигах? Оплата — по настроению».",
-    options: [
-      { label: "Послушать балладу", hint: "Опыт и лёгкая грусть" },
-      { label: "Кинуть 40 золота", hint: "Карма гоблина: +60% дропа на 2 мин" },
-    ],
-  },
-  {
-    id: "goblin", icon: "goblin", title: "Гоблин-стажёр",
-    text: "«Здрасьте, я гоблин-стажёр из лавки. Шеф послал торговать в поле. Зелье будете? Почти не кусается».",
-    options: [
-      { label: "Купить зелье (60 зол.)", hint: "+1 зелье" },
-      { label: "Послать в лес", hint: "Он и так знает дорогу" },
-    ],
-  },
 ];
 
 /* ================= SHOP ================= */
@@ -1507,7 +1754,9 @@ export const RUNE_SETS = [
 export const BASE_BUILDINGS = [
   { id: "mine", name: "Шахта", icon: "pickaxe", baseCost: 1000, upgradeMult: 1.5, production: { ore: 100 } },
   { id: "lumber", name: "Лесопилка", icon: "tree", baseCost: 800, upgradeMult: 1.4, production: { wood: 120 } },
-  { id: "farm", name: "Ферма", icon: "wheat", baseCost: 600, upgradeMult: 1.3, production: { food: 150 } },
+  // «Еда» ни в одном рецепте не участвовала, а травы — участвуют (зелья, руны,
+  // крафт), поэтому ферма кормит именно кладовую крафта, а не мёртвый счётчик.
+  { id: "farm", name: "Ферма", icon: "wheat", baseCost: 600, upgradeMult: 1.3, production: { herb: 150 } },
   { id: "barracks", name: "Казарма", icon: "shield", baseCost: 2000, upgradeMult: 1.6, production: {} },
   { id: "vault", name: "Хранилище", icon: "chest", baseCost: 1500, upgradeMult: 1.4, production: {} },
 ];
@@ -1534,6 +1783,12 @@ export const TOURNAMENT_TIERS = [
 // Предел и порог — отсюда же, чтобы вкладка «Офлайн» не врала про другие цифры.
 export const OFFLINE_MIN_SEC = 90;
 export const OFFLINE_CAP_SEC = 8 * 3600;
+// Доля притока фермы, которую игрок получает, пока его нет. Раньше офлайн
+// считался из DPS (dps/10 золота в секунду), и это ломало масштаб: DPS растёт
+// со шмотом, а кран фермы ограничен полосой из десяти волн, поэтому час
+// отсутствия на 2.4к дпс приносил 867к золота против ~130к у той же стойки в
+// бою. С долей в 0.35 час сна = 21 минута игры на любой глубине.
+export const OFFLINE_SHARE = 0.35;
 
 /* ================= GUILD BOSS ================= */
 export const GUILD_BOSS_CONFIG = {

@@ -16,6 +16,11 @@ const itemPath = (n: number) => `${SPRITE_BASE}sprites/items/item_${pad(n)}.png`
 const ZONE_ELEM = ["nature", "bone", "fire", "void", "abyss", "echo", "bone", "fire", "void"] as const;
 type Elem = (typeof ZONE_ELEM)[number];
 
+/** Элемент зоны — он же тонировка анимированного спрайта. */
+export function zoneElem(zone: number): Elem {
+  return ZONE_ELEM[zone] ?? "nature";
+}
+
 /* Для каждого моба игры — номер спрайта по элементу. Пропущенные элементы
    повторяют ближайший вариант (fallback). */
 const MOB_ELEM: Record<string, Partial<Record<Elem, number>>> = {

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, EVENTS, LOGIN_REWARDS, RELICS } from "../game/data";
+import { CLASSES, LOGIN_REWARDS, RELICS } from "../game/data";
 import type { RelicDef } from "../game/data";
 import { fmtTime } from "../game/logic";
 import { fmt } from "../game/logic";
@@ -105,41 +105,6 @@ function OfflineModal({ gold, xp, sec }: { gold: number; xp: number; sec: number
           </button>
         )}
         <button onClick={() => d({ type: "CLOSE_MODAL" })} className="btn btn-arc w-full py-3.5 text-[15px]">ЗАБРАТЬ ДОБЫЧУ</button>
-      </div>
-    </Shell>
-  );
-}
-
-function EventModal({ id }: { id: string }) {
-  const { s, d } = useGame();
-  const ev = EVENTS.find(e => e.id === id);
-  if (!ev) return null;
-  const iconColor: Record<string, string> = { toad: "#4ade80", chest: "#f0b429", bard: "#c084fc", goblin: "#ff6b3d" };
-  const c = iconColor[id] ?? "#f0b429";
-  const canAfford = (need: number) => s.hero.gold >= need;
-  return (
-    <Shell>
-      <div className="text-center">
-        <div className="w-16 h-16 mx-auto mb-3 rounded-full grid place-items-center anim-float"
-          style={{ background: `${c}22`, border: `1px solid ${c}66`, color: c }}>
-          <Icon n={ev.icon} className="w-9 h-9" />
-        </div>
-        <div className="font-display text-[10px] tracking-[0.25em] text-dim mb-1">СЛУЧАЙНАЯ ВСТРЕЧА</div>
-        <h2 className="font-display text-xl text-fog text-outline mb-2">{ev.title.toUpperCase()}</h2>
-        <p className="text-[13px] text-fog/85 leading-relaxed mb-5">{ev.text}</p>
-        <div className="space-y-2.5">
-          {ev.options.map((o, i) => {
-            const need = ev.id === "bard" && i === 1 ? 40 : ev.id === "goblin" && i === 0 ? 60 : 0;
-            const disabled = need > 0 && !canAfford(need);
-            return (
-              <button key={i} disabled={disabled} onClick={() => d({ type: "CHOOSE_EVENT", idx: i })}
-                className="btn btn-dark w-full py-3 px-4 text-left">
-                <div className="text-[14px]">{o.label}</div>
-                <div className="text-[10px] text-dim font-body font-normal tracking-normal">{disabled ? "Не хватает золота" : o.hint}</div>
-              </button>
-            );
-          })}
-        </div>
       </div>
     </Shell>
   );
@@ -289,7 +254,6 @@ export function Modals() {
   if (!m) return null;
   if (m.t === "class") return <ClassModal />;
   if (m.t === "offline") return <OfflineModal gold={m.gold} xp={m.xp} sec={m.sec} />;
-  if (m.t === "event") return <EventModal id={m.id} />;
   if (m.t === "levelup") return <LevelUpModal level={m.level} />;
   if (m.t === "activity") return <ActivityModal />;
   if (m.t === "runpick") return <RunPickModal options={m.options} />;

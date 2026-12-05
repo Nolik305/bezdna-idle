@@ -10,6 +10,9 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 function raid(level = 60): GameState {
   let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
   s = reducer(s, { type: "CLAIM_ACTIVITY" });
+  // Предмет этих тестов — механика рейда, а не его гейт (24-й уровень):
+  // открываем систему флагом, чтобы слабый герой оставался слабым.
+  s = { ...s, campaign: { ...s.campaign, opened: [...(s.campaign.opened || []), "guildboss"] } };
   s = { ...s, hero: { ...s.hero, level } };
   return reducer(s, { type: "GUILD_BOSS_START" });
 }
@@ -106,6 +109,8 @@ describe("run: выбор дара бездны", () => {
     // Забираем ежедневную награду: иначе модалка «новый день» ставит бой на паузу.
     s = reducer(s, { type: "CLAIM_ACTIVITY" });
     s = { ...s, hero: { ...s.hero, level: 40 } };
+    // Гейт «Рогалик» (акт II) здесь не предмет теста — открываем флагом.
+    s = { ...s, campaign: { ...s.campaign, opened: [...(s.campaign.opened || []), "run"] } };
     s = reducer(s, { type: "START_RUN", kind: "exp" });
     // Ставим боссовую волну и слабого босса: первый же удар его добивает.
     const bossWave = 5;

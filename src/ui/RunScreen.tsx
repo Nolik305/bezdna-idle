@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useGame } from "../game/useGame";
 import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK } from "../game/data";
 import { fmt, runStats, featureUnlocked } from "../game/logic";
-import { Icon, Bar, SectionTitle } from "./bits";
+import { Icon, Bar, SectionTitle, Overlay } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
 
@@ -14,7 +14,7 @@ function RunOverModal() {
   const portal = s.run.kind === "portal";
   const c = m.win ? "#f0b429" : "#e5484d";
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-4 bg-black/80 backdrop-blur-[3px]">
+    <Overlay className="z-50 grid place-items-center p-4 bg-black/80 backdrop-blur-[3px]">
       <div className="panel anim-pop w-full max-w-sm p-5 text-center relative overflow-hidden">
         <div className="absolute -top-14 inset-x-0 h-32 blur-2xl pointer-events-none" style={{ background: c + "26" }} />
         <div className="relative">
@@ -53,7 +53,7 @@ function RunOverModal() {
           </p>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
 

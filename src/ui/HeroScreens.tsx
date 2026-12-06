@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useGame } from "../game/useGame";
 import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP } from "../game/data";
 import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta } from "../game/logic";
-import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar } from "./bits";
+import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar, Overlay } from "./bits";
 import { itemSprite } from "../game/sprites";
 import { HeroArt } from "./art";
 import type { Slot } from "../game/types";
@@ -53,7 +53,7 @@ function ItemPopup({ slot, onClose }: { slot: Slot; onClose: () => void }) {
   if (!it) return null;
   const c = rarColor(it.rarity);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-4" style={{ background: "rgba(0,0,0,0.62)" }} onClick={onClose}>
+    <Overlay className="z-50 grid place-items-center p-4" style={{ background: "rgba(0,0,0,0.62)" }} onClick={onClose}>
       <div className="panel p-4 w-full max-w-xs" onClick={e => e.stopPropagation()}>
         <div className="w-16 h-16 mx-auto mb-2 rounded-xl grid place-items-center overflow-hidden border"
           style={{ background: `linear-gradient(160deg, ${c}22, ${c}08)`, borderColor: c + "55", boxShadow: it.rarity >= 3 ? `0 0 16px ${c}44` : undefined }}>
@@ -77,7 +77,7 @@ function ItemPopup({ slot, onClose }: { slot: Slot; onClose: () => void }) {
           <button onClick={onClose} className="btn btn-arc flex-1 py-2 text-[11px]">Закрыть</button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }
 

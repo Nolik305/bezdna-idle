@@ -3,7 +3,7 @@ import { GuildBossBattleScene } from "./GuildBossBattleScene";
 import { useGame } from "../game/useGame";
 import type { Dispatch } from "react";
 import type { Action, GuildBossS, Stats } from "../game/types";
-import { Icon } from "./bits";
+import { Icon, Overlay } from "./bits";
 import { fmt } from "../game/logic";
 import { GUILD_BOSS_CONFIG_UPDATED } from "../game/data";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -34,8 +34,8 @@ function DamageNumber({ dmg, y, opacity }: { dmg: number; y: number; opacity: nu
 function ScreenFlash({ color, duration }: { color: string; duration: number }) {
   if (!color || duration <= 0) return null;
   return (
-    <div
-      className="fixed inset-0 pointer-events-none z-[90]"
+    <Overlay
+      className="pointer-events-none z-[90]"
       style={{
         background: color,
         opacity: 0.35,
@@ -48,7 +48,7 @@ function ScreenFlash({ color, duration }: { color: string; duration: number }) {
 // --- Вспомогательный компонент: оверлей победы/поражения ---
 function BossResultOverlay({ type }: { type: "victory" | "defeat" }) {
   return (
-    <div className="fixed inset-0 flex items-center justify-center z-[95] pointer-events-none">
+    <Overlay className="flex items-center justify-center z-[95] pointer-events-none">
       <div style={{ animation: "gb-fade-in 1.2s ease-out" }}>
         <div className="text-7xl mb-4">{type === "victory" ? "🏆" : "💀"}</div>
         <h2 className="text-4xl font-display font-bold tracking-widest"
@@ -65,7 +65,7 @@ function BossResultOverlay({ type }: { type: "victory" | "defeat" }) {
             : "Попробуйте вернуться позже"}
         </p>
       </div>
-    </div>
+    </Overlay>
   );
 }
 
@@ -238,9 +238,9 @@ function ActiveGuildBoss({ gb, d, stats }: { gb: GuildBossS; d: Dispatch<Action>
 
       {/* Удар босса — индикатор */}
       {bossAttacking && (
-        <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[85]">
+        <Overlay className="flex items-center justify-center pointer-events-none z-[85]">
           <div className="text-7xl" style={{ animation: "gb-boss-swing 0.6s ease-out", filter: "drop-shadow(0 0 40px #ff0000aa)" }}>⚔️</div>
-        </div>
+        </Overlay>
       )}
 
       {/* Результат: поражение */}

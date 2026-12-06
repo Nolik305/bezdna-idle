@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
 import { RARITY, STAT_LABEL, SLOT_INFO } from "../game/data";
 import { itemSprite } from "../game/sprites";
@@ -244,4 +245,23 @@ export function Avatar({ src, name, size = "w-5 h-5", text = "text-[9px]" }: {
   return src
     ? <img src={src} alt="" loading="lazy" className={`${size} rounded-full border border-line/60 object-cover shrink-0`} />
     : <span className={`${size} ${text} rounded-full bg-panel2 border border-line/60 grid place-items-center text-dim shrink-0`}>{letter}</span>;
+}
+
+/* ================= OVERLAY ================= */
+/**
+ * Полноэкранный слой — порталом на body. У экрана стоит anim-rise, а transform у
+ * предка делает его containing block для position:fixed: без портала подложка
+ * накрывала не экран, а всю простыню контента, и карточка центрировалась на
+ * отметке ~1486px при высоте окна 1145 — модалка «уезжала вниз».
+ */
+export function Overlay({ children, className = "", style, onClick }: {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+  onClick?: () => void;
+}) {
+  return createPortal(
+    <div className={`fixed inset-0 ${className}`} style={style} onClick={onClick}>{children}</div>,
+    document.body,
+  );
 }

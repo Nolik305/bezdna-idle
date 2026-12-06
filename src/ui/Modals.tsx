@@ -4,19 +4,19 @@ import { CLASSES, LOGIN_REWARDS, RELICS } from "../game/data";
 import type { RelicDef } from "../game/data";
 import { fmtTime } from "../game/logic";
 import { fmt } from "../game/logic";
-import { Icon } from "./bits";
+import { Icon, Overlay } from "./bits";
 import { HeroArt } from "./art";
 import type { ClassId } from "../game/types";
 import { useVk } from "../platform/vk";
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-4 bg-black/75 backdrop-blur-[3px]">
+    <Overlay className="z-50 grid place-items-center p-4 bg-black/75 backdrop-blur-[3px]">
       <div className="panel anim-pop w-full max-w-sm p-5 relative overflow-hidden">
         <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full bg-gold/10 blur-2xl pointer-events-none" />
         {children}
       </div>
-    </div>
+    </Overlay>
   );
 }
 

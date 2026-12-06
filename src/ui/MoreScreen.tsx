@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
 import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, RARITY, shopCost, VIP_LEVELS, type QuestDef } from "../game/data";
 import { featureLockLabel, featureUnlocked, fmt, getMetric, saveGame } from "../game/logic";
@@ -228,6 +228,25 @@ function OptSeg() {
   const { inVk, launchParams, initStage, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, saveGameState } = useVk();
   const [confirmReset, setConfirmReset] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Версия сервера: без неё «мы запушили» и «у игрока новый сервер» — разные
+  // утверждения. Спрашиваем один раз при открытии опций, а не на каждом буте.
+  const [serverVer, setServerVer] = useState<{ commit: string; dirty?: boolean; commitDate?: string; uptimeSec?: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(`${API_URL}/api/version`, { cache: "no-store" })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => { if (alive && v?.commit) setServerVer(v); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const serverStamp = serverVer ? `${serverVer.commit}${serverVer.dirty ? "-dirty" : ""}` : null;
+  const uptime = !serverVer?.uptimeSec
+    ? ""
+    : serverVer.uptimeSec < 3600
+      ? `${Math.max(1, Math.round(serverVer.uptimeSec / 60))} мин`
+      : serverVer.uptimeSec < 86400
+        ? `${Math.round(serverVer.uptimeSec / 3600)} ч`
+        : `${Math.round(serverVer.uptimeSec / 86400)} сут`;
   return (
     <div className="panel p-3 flex flex-col gap-3">
       <SectionTitle icon="gear">ОПЦИИ</SectionTitle>
@@ -283,6 +302,18 @@ function OptSeg() {
           <div className="flex items-center justify-between">
             <span>API:</span>
             <span className="text-fog truncate max-w-[180px]">{API_URL}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>этот клиент:</span>
+            <span className="text-fog" title={`собран ${__BUILD__.builtAt}`}>{BUILD_VERSION} · {BUILD_DATE}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>сервер:</span>
+            {/* Расхождение — не ошибка, а недожатый деплой: Pages обновляется пушем,
+                сервер на VDS пересобираем вручную. */}
+            <span className={serverStamp ? (serverStamp === BUILD_VERSION ? "text-mana" : "text-gold") : "text-dim"}>
+              {serverStamp ? `${serverStamp}${uptime ? ` · живёт ${uptime}` : ""}` : "не отвечает"}
+            </span>
           </div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">

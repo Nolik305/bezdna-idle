@@ -3,6 +3,8 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+# Артефакт оттиска сборки: пишется перед `vite build`, в git не нужен
+build-info.json
 
 # Логи и временные файлы
 *.log

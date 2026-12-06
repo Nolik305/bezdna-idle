@@ -4,9 +4,15 @@ import fs from "node:fs";
 import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
-import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
+import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { clientIpOf } from "./client-ip.ts";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
+import { readBuildInfo } from "../tools/build-info.mjs";
+
+// Оттиск того, что реально крутится под PM2: по нему с телефона видно, долетел
+// деплой до сервера или игрок всё ещё играет на прошлой сборке.
+const BUILD = readBuildInfo();
+const STARTED_AT = Date.now();
 
 // Load .env into process.env so the server does not depend on pm2/process manager env_file.
 try {
@@ -611,6 +617,11 @@ const server = http.createServer(async (req, res) => {
   (res as any)._corsOrigin = req.headers.origin;
   if (req.method === "OPTIONS") return json(res, 204, {});
   if (req.method === "GET" && req.url === "/health") return json(res, 200, { ok: true });
+  // Публичный: какая сборка сейчас на сервере. Держим рядом с /health — до
+  // лимитера и до БД, чтобы версию было видно даже когда всё остальное лежит.
+  if (req.method === "GET" && req.url === "/api/version") {
+    return json(res, 200, { ...BUILD, uptimeSec: Math.round((Date.now() - STARTED_AT) / 1000) });
+  }
   if (req.url?.startsWith("/api/") && !allowedRequest(clientIp(req))) {
     return json(res, 429, { error: "rate_limited" });
   }
@@ -738,15 +749,18 @@ const server = http.createServer(async (req, res) => {
       // 2) Потолок приростов по СЕРВЕРНЫМ часам. Доход считает клиент, и метки
       //    времени в сейве (lastSeen, meta.savedAt) он же и пишет: без этой
       //    отсечки перемотка «сна» печатала золото на каждой перезагрузке, а
-      //    PUT с ручным телом — вообще без перемотки. Ограничение привязано к
-      //    времени, прошедшему с прошлого принятого сейва, поэтому частые
-      //    сохранения его не увеличивают. Явный сброс не клампим: там прогресс
-      //    обнуляется намеренно.
+      //    PUT с ручным телом — вообще без перемотки.
       const corrections: string[] = [];
-      // Окно = серверные часы с прошлого ПРИНЯТОГО сейва. Если сейва в облаке ещё
-      // нет, берём возраст аккаунта: игрок мог играть локально, но время всё равно
-      // ограничено сверху тем, сколько жива запись.
-      const windowSec = prevGame ? elapsedSec() : Math.max(0, ageSec);
+      // Окно = серверные часы с прошлого ПРИНЯТОГО сейва, поэтому автосейв каждые
+      // 15 секунд сам потолок не разгоняет. Первый сейв в облако и явный сброс —
+      // это перенос локального прогресса неизвестной давности: там окно равно
+      // возрасту аккаунта, иначе ветеран потерял бы банк на первом же синхроне.
+      const windowSec = saveWindowSec({
+        hasCloud: Boolean(prevGame),
+        explicitReset,
+        elapsedSec: elapsedSec(),
+        ageSec,
+      });
       // Явный сброс обнуляет прошлое, но не даёт печатать ресурсы: с этого места
       // cloudReset разрешает только ОТКАТ вниз (isProgressSafe), а клампы работают.
       const basis = explicitReset ? null : prevGame;
@@ -765,7 +779,25 @@ const server = http.createServer(async (req, res) => {
       // (сданный впервые и подтверждённый возрастом аккаунта). Без второй части
       // кламп срезал бы сдачу «Трона Пустоты» до +10 уровней.
       const prevLevel = Number(basis?.hero?.level) || 1;
-      const levelMax = Math.max(prevLevel + caps.levels * anchor, campaignLevelGrant(basis, game, ageSec));
+      // Уровни в maxGains считаются ОТ состояния-опоры. При переносе (облака нет
+      // или явный сброс) опорой оказывался сам присланный сейв, и потолок
+      // превращался в «1 + сколько уровней даётся выше 30-го» — локального
+      // ветерана сбрасывало до 13-го уровня вместо переноса. Для переноса считаем
+      // бюджет от новичка: тогда потолок = уровень, которого аккаунт этого
+      // возраста мог достичь за свою жизнь.
+      const levelBudget = basis
+        ? caps.levels
+        : maxGains(game, windowSec, { ...game, hero: { ...game.hero, level: 1 } }).levels;
+      const levelMax = Math.max(prevLevel + levelBudget * anchor, campaignLevelGrant(basis, game, ageSec));
+      // Уровень — единственное поле, которое кламп опускает НИЖЕ того, что клиент
+      // честным образом пришлёт и в следующий раз: опыт капает на каждом автосейве.
+      // Отсекать сейв с «лишним» уровнем нельзя — устройство раз за разом ловило бы
+      // «в облаке больше прогресса», и окно конфликта появлялось бы по кругу.
+      // Поэтому режем до потолка здесь, а isProgressSafe смотрит уже на почищенное.
+      if (Number(game.hero.level) > levelMax) {
+        corrections.push(`level ${game.hero.level}→${Math.max(1, Math.floor(levelMax))}`);
+        game.hero.level = Math.max(1, Math.floor(levelMax));
+      }
       // Откат уровня/счётчиков вниз — единственное, что даёт cloudReset; выше по
       // прошлому принятому сейву он не поднимает ничего.
       if (!isProgressSafe(game, basis, levelMax) && !explicitReset) {
@@ -788,7 +820,6 @@ const server = http.createServer(async (req, res) => {
         const prevEarned = (Number(basis?.totals?.goldEarned) || 0) + caps.gold * anchor;
         if (over(game.hero.gold, prevGold)) { corrections.push(`gold ${Math.round(game.hero.gold)}→${Math.round(prevGold)}`); game.hero.gold = Math.floor(prevGold); }
         if (over(game.hero.gems, prevGems)) { corrections.push(`gems ${Math.round(game.hero.gems)}→${Math.round(prevGems)}`); game.hero.gems = Math.floor(prevGems); }
-        if (over(game.hero.level, levelMax)) { corrections.push(`level ${game.hero.level}→${Math.floor(levelMax)}`); game.hero.level = Math.floor(levelMax); }
         if (over(game.totals?.goldEarned, prevEarned)) { corrections.push(`goldEarned→${Math.round(prevEarned)}`); game.totals.goldEarned = Math.floor(prevEarned); }
         // Эндгейм-тиры, Очки Бездны и проходки пишет клиент — их тоже сверяем
         // с прошлым принятым сейвом, иначе «Поход 20» станет множителем лута.
@@ -1950,6 +1981,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`Abyss API listening on 127.0.0.1:${port}`);
+  console.log(`[api] сборка ${BUILD.commit}${BUILD.dirty ? "-dirty" : ""} · ${BUILD.branch} · коммит от ${BUILD.commitDate || "?"}`);
   // Порт слушает только localhost, поэтому X-Forwarded-For приходит от nginx и
   // доверять ему можно. Если сервер когда-нибудь выедет наружу без прокси,
   // TRUST_PROXY=0 обязан быть в окружении — иначе лимит 600 запросов/мин

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settleState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
+import { settleState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { newGame, reducer, getStats, farmRates } from "../src/game/logic.ts";
 import { ACTS, ACT_DONE_CLEARS, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
 import type { GameState } from "../src/game/types.ts";
@@ -82,6 +82,87 @@ describe("isProgressSafe", () => {
     const previous = { ...base, hero: { ...base.hero, level: 5 } };
     const current = { ...base, hero: { ...base.hero, level: 100 } };
     expect(isProgressSafe(current, previous)).toBe(false);
+  });
+});
+
+describe("saveWindowSec: перенос сейва не должен спорить с облаком по кругу", () => {
+  const AGE = 3 * 86400;
+
+  it("обычный автосейв ограничен временем с прошлого принятого сейва", () => {
+    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 15, ageSec: AGE })).toBe(15);
+  });
+
+  it("первый сейв и явный сброс берут возраст аккаунта", () => {
+    expect(saveWindowSec({ hasCloud: false, explicitReset: false, elapsedSec: 2, ageSec: AGE })).toBe(AGE);
+    expect(saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE })).toBe(AGE);
+  });
+
+  it("отрицательное время не превращается в награду", () => {
+    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: -50, ageSec: 10 })).toBe(0);
+    expect(saveWindowSec({ hasCloud: false, explicitReset: false, elapsedSec: 5, ageSec: -1 })).toBe(0);
+  });
+
+  it("лишний уровень режет кламп, а не отклонение сейва", () => {
+    // Замер 07.12: облако на 1-м уровне, автосейв каждые 2 секунды. Догон по
+    // такому окну — ноль уровней, и «лишний» уровень означал 400
+    // invalid_progress_delta: игрок жал любую кнопку, а через 15 секунд окно
+    // «облако или устройство» всплывало снова.
+    const cloud = initState();
+    cloud.hero.level = 1;
+    const device = { ...cloud, hero: { ...cloud.hero, level: 2 } };
+    const caps = maxGains(device, saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE }), cloud);
+    const levelMax = cloud.hero.level + caps.levels;
+    expect(isProgressSafe(device, cloud, levelMax)).toBe(false);
+    // Сервер теперь сперва отрезает уровень до потолка, и сейв проходит.
+    const stored = { ...device, hero: { ...device.hero, level: Math.max(1, Math.floor(levelMax)) } };
+    expect(isProgressSafe(stored, cloud, levelMax)).toBe(true);
+  });
+
+  it("явный сброс переносит прокачанный локальный сейв без обрезания", () => {
+    const cloud = initState();
+    cloud.hero.level = 1;
+    const device = { ...cloud, hero: { ...cloud.hero, level: 30 }, battle: { ...cloud.battle, zone: 3 } };
+    const windowSec = saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE });
+    const anchor = Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
+    // Формула сервера при переносе: бюджет опыта от новичка, растянутый на возраст
+    // аккаунта. Старая (уровни от самого сейва) резала 30-й уровень до 13-го.
+    const levelMax = 1 + maxGains(device, windowSec, { ...device, hero: { ...device.hero, level: 1 } }).levels * anchor;
+    expect(levelMax).toBeGreaterThanOrEqual(30);
+    expect(isProgressSafe(device, null, levelMax)).toBe(true);
+    // Без окна по возрасту аккаунта тот же сейв упёрся бы в двухсекундный догон.
+    const trickle = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE });
+    expect(1 + maxGains(device, trickle, cloud).levels).toBeLessThan(30);
+  });
+
+  it("сейв из замера 07.12 после сброса прилетает в облако целиком", () => {
+    // 905 ревизий подряд облако жило на 19к золота и 157 осколках: догон
+    // считался от 10-секундного окна автосейва, поэтому каждая поправка опускала
+    // базу всё ниже, а следующий автосейв приносил те же самые цифры.
+    const cloud = initState();
+    cloud.hero.level = 1;
+    cloud.hero.gold = 18_929;
+    cloud.shards = 157;
+    cloud.totals.goldEarned = 18_929;
+    cloud.totals.kills = 629;
+    const device = structuredClone(cloud) as GameState;
+    device.hero.level = 2;
+    device.hero.gold = 44_486;
+    device.shards = 368;
+    device.totals.goldEarned = 44_486;
+
+    const trickle = structuredClone(device) as GameState;
+    expect(auditProgress(trickle, cloud, saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 10, ageSec: AGE }))
+      .some(c => c.startsWith("shards 368→"))).toBe(true);
+    expect(trickle.shards).toBeLessThan(368);
+
+    const reset = structuredClone(device) as GameState;
+    const windowSec = saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 10, ageSec: AGE });
+    expect(auditProgress(reset, null, windowSec)).toEqual([]);
+    expect(reset.shards).toBe(368);
+    expect(reset.hero.gold).toBe(44_486);
+    const anchor = Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
+    expect(44_486).toBeLessThanOrEqual(maxGains(reset, windowSec, reset).gold * anchor);
+    expect(isProgressSafe(reset, null, 1 + maxGains(reset, windowSec, { ...reset, hero: { ...reset.hero, level: 1 } }).levels * anchor)).toBe(true);
   });
 });
 

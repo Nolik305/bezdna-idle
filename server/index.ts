@@ -5,6 +5,7 @@ import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
 import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
+import { clientIpOf } from "./client-ip.ts";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
 
 // Load .env into process.env so the server does not depend on pm2/process manager env_file.
@@ -36,16 +37,7 @@ const rateBuckets = new Map();
 // доступе к порту без прокси — иначе клиент подделает себе лимит).
 const TRUST_PROXY = (process.env.TRUST_PROXY || "1") !== "0";
 function clientIp(req): string {
-  if (TRUST_PROXY) {
-    const fwd = req.headers["x-forwarded-for"];
-    if (typeof fwd === "string" && fwd.length) {
-      const first = fwd.split(",")[0]?.trim();
-      if (first) return first;
-    }
-    const real = req.headers["x-real-ip"];
-    if (typeof real === "string" && real.trim()) return real.trim();
-  }
-  return req.socket.remoteAddress || "unknown";
+  return clientIpOf(req.headers, req.socket.remoteAddress, TRUST_PROXY);
 }
 const lastDuelAt = new Map(); // vk_user_id -> timestamp последнего отчёта дуэли (анти-фарм MMR)
 const DUEL_MIN_INTERVAL_MS = 10_000;
@@ -477,6 +469,12 @@ const SESSION_HEADER = "x-session-token";
 const SESSION_TTL_MS = 12 * 3600_000;
 const REQUIRE_SESSION_TOKEN = process.env.REQUIRE_SESSION_TOKEN === "1";
 const sessionTokens = new Map(); // token -> { userId, expiresAt }
+const liveTokenByUser = new Map(); // userId -> token
+
+function dropSession(token: string, user: number) {
+  sessionTokens.delete(token);
+  if (liveTokenByUser.get(user) === token) liveTokenByUser.delete(user);
+}
 
 function sessionSecret(): string | null {
   return process.env.SESSION_SECRET || process.env.VK_APP_SECRET || null;
@@ -486,12 +484,29 @@ function issueSessionToken(user: number): string | null {
   const secret = sessionSecret();
   if (!secret) return null;
   const now = Date.now();
+  // Один живой токен на игрока, а не на запрос: выметаются только просроченные,
+  // а живут они 12 часов, так что каждый «запрос по подписи без заголовка» иначе
+  // оседает в памяти новой записью. Продление заодно обновляет окно.
+  const held = liveTokenByUser.get(user);
+  if (held) {
+    const entry = sessionTokens.get(held) as { expiresAt: number } | undefined;
+    if (entry && entry.expiresAt > now) {
+      entry.expiresAt = now + SESSION_TTL_MS;
+      return held;
+    }
+    sessionTokens.delete(held);
+    liveTokenByUser.delete(user);
+  }
   if (sessionTokens.size > 20_000) {
-    for (const [token, entry] of sessionTokens) { if ((entry as { expiresAt: number }).expiresAt < now) sessionTokens.delete(token); }
+    for (const [token, entry] of sessionTokens) {
+      const rec = entry as { expiresAt: number; userId: number };
+      if (rec.expiresAt < now) dropSession(token, rec.userId);
+    }
   }
   const payload = Buffer.from(`${user}|${now}|${crypto.randomBytes(12).toString("hex")}`).toString("base64url");
   const token = `${payload}.${crypto.createHmac("sha256", secret).update(payload).digest("base64url")}`;
   sessionTokens.set(token, { userId: user, expiresAt: now + SESSION_TTL_MS });
+  liveTokenByUser.set(user, token);
   return token;
 }
 
@@ -505,7 +520,7 @@ function verifySessionToken(token: unknown): number | null {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   const entry = sessionTokens.get(token) as { userId: number; expiresAt: number } | undefined;
   if (!entry) return null;
-  if (entry.expiresAt < Date.now()) { sessionTokens.delete(token); return null; }
+  if (entry.expiresAt < Date.now()) { dropSession(token, entry.userId); return null; }
   entry.expiresAt = Date.now() + SESSION_TTL_MS;
   return entry.userId;
 }
@@ -1734,8 +1749,9 @@ const server = http.createServer(async (req, res) => {
         const target = Number(body?.vk_user_id) || id;
         let revoked = 0;
         for (const [token, entry] of sessionTokens) {
-          if ((entry as { userId: number }).userId === target) { sessionTokens.delete(token); revoked++; }
+          if ((entry as { userId: number }).userId === target) { dropSession(token, target); revoked++; }
         }
+        liveTokenByUser.delete(target);
         console.warn(`[admin] sessions revoked admin=${id} target=${target} count=${revoked}`);
         return json(res, 200, { ok: true, revoked });
       }
@@ -1957,7 +1973,8 @@ setInterval(() => {
     if (now - bucket.startedAt > 120_000) rateBuckets.delete(key);
   }
   for (const [token, entry] of sessionTokens) {
-    if (now - (entry as { expiresAt: number }).expiresAt > 0) sessionTokens.delete(token);
+    const rec = entry as { expiresAt: number; userId: number };
+    if (now - rec.expiresAt > 0) dropSession(token, rec.userId);
   }
   for (const [key] of chatThrottle) {
     const rec = chatThrottle.get(key);

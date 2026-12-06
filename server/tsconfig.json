@@ -11,6 +11,6 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["index.ts", "state-simulator.ts", "../src/game/**/*.ts", "../src/platform/**/*.tsx", "../src/vite-env.d.ts"],
+  "include": ["index.ts", "state-simulator.ts", "client-ip.ts", "../src/game/**/*.ts", "../src/platform/**/*.tsx", "../src/vite-env.d.ts"],
   "exclude": ["../src/game/modules"]
 }

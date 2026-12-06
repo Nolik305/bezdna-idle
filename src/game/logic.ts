@@ -6,7 +6,7 @@ import {
   ABYSS_SET, ABYSS_SET_BONUS, ABYSS_DUP_SHARDS, ABYSS_UPGRADE_STEP, PORTAL_SET_DROP_CHANCE,
   ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PIECE_ILVL_BASE, ABYSS_PIECE_ILVL_BONUS_DIV,
   ABYSS_PIECE_ILVL_BONUS_CAP, ABYSS_PRESSURE_FLOOR, ABYSS_PRESSURE_SLOPE, ABYSS_PRESSURE_CAP,
-  ABYSS_SUSTAIN_SLOPE, ABYSS_SUSTAIN_FLOOR,
+  ABYSS_PRESSURE_DEPTH_SLOPE, ABYSS_SUSTAIN_SLOPE, ABYSS_SUSTAIN_DEPTH_SLOPE, ABYSS_SUSTAIN_FLOOR,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
   PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY,
@@ -1214,6 +1214,40 @@ export const newRun = (kind: "exp" | "portal" = "exp", depth = 1): RunS => ({
   cds: {}, bosses: 0, potUses: 0, goldEarned: 0,
 });
 
+/** Нормализованная ступень Портала: то, что видит игрок, а не то, что пришло в экшене. */
+function portalStep(depth: number): number {
+  return Math.min(Math.max(1, Math.floor(depth) || 1), PORTAL_MAX_DEPTH);
+}
+
+/**
+ * Цена боя на ступени — доля пояса, которую Портал заберёт за один бой.
+ * Берётся большая из двух веток: абсолютная цена глубины и наценка за перерост
+ * держателя. Сумма сломала бы держатель (полный сет перестал бы давать скидку
+ * именно там, где он нужен), а одна ветка перероста выравнивала всю лестницу
+ * ниже держателя в одну линию: Бездна V и Бездна XIII стоили 5% пояса за бой.
+ */
+export function portalPull(depth: number, held: number): number {
+  const d = portalStep(depth);
+  const over = Math.max(0, d - held);
+  return Math.min(
+    ABYSS_PRESSURE_CAP,
+    Math.max(
+      ABYSS_PRESSURE_FLOOR + (d - 1) * ABYSS_PRESSURE_DEPTH_SLOPE,
+      ABYSS_PRESSURE_FLOOR + over * ABYSS_PRESSURE_SLOPE,
+    ),
+  );
+}
+
+/** Сколько лечения оставляет Портал на ступени: та же схема двух веток, что и у цены. */
+export function portalSustain(depth: number, held: number): number {
+  const d = portalStep(depth);
+  const over = Math.max(0, d - held);
+  return Math.max(
+    ABYSS_SUSTAIN_FLOOR,
+    1 - Math.max(over * ABYSS_SUSTAIN_SLOPE, (d - 1) * ABYSS_SUSTAIN_DEPTH_SLOPE),
+  );
+}
+
 export function spawnRunEnemy(
   wave: number, kind: "exp" | "portal" = "exp", depth = 1,
   hero?: { dps: number; hp: number; armor?: number }, held = ABYSS_DEPTH_BASE,
@@ -1276,7 +1310,7 @@ export function spawnRunEnemy(
     // глубине 33% здоровья про запас — лестница из 20 ступеней проходилась на 100%
     // побед и превращалась в формульность (замер: 84 забега на дне, 84 победы).
     const pull = isPortal
-      ? Math.min(ABYSS_PRESSURE_CAP, ABYSS_PRESSURE_FLOOR + Math.max(0, Math.min(depth, PORTAL_MAX_DEPTH) - held) * ABYSS_PRESSURE_SLOPE)
+      ? portalPull(depth, held)
       : Math.min(0.22, 0.05 + (expTier - 1) * 0.025);
     hp = Math.max(hp, hero.dps * ttk);
     // Портал считает цену боя уже после брони: иначе «−58% пояса» на деле значит
@@ -1371,14 +1405,15 @@ export function abyssHeldDepth(st: GameState): number {
 
 /**
  * Давление Бездны на глубине: долю здоровья за бой, которую Портал возьмёт
- * прямо сейчас, и сколько кусков сета её снимает. Нужно интерфейсу — игрок
- * обязан видеть стену до спуска, а не узнавать о ней трупом на третьей волне.
+ * прямо сейчас, и сколько кусков сета ещё нужно, чтобы перестать перерастать
+ * лестницу. Нужно интерфейсу — игрок обязан видеть стену до спуска, а не
+ * узнавать о ней трупом на третьей волне.
  */
 export function abyssPressure(st: GameState, depth: number): { pull: number; held: number; need: number } {
   const held = abyssHeldDepth(st);
   const over = Math.max(0, Math.min(Math.max(1, depth), PORTAL_MAX_DEPTH) - held);
   return {
-    pull: Math.min(ABYSS_PRESSURE_CAP, ABYSS_PRESSURE_FLOOR + over * ABYSS_PRESSURE_SLOPE),
+    pull: portalPull(depth, held),
     held,
     need: Math.ceil(over / ABYSS_DEPTH_PER_PIECE),
   };
@@ -1393,8 +1428,7 @@ export function abyssPressure(st: GameState, depth: number): { pull: number; hel
 export function abyssSustain(st: GameState): number {
   const run = st.run;
   if (!run || run.kind !== "portal") return 1;
-  const over = Math.max(0, Math.min(Math.max(1, run.depth), PORTAL_MAX_DEPTH) - abyssHeldDepth(st));
-  return Math.max(ABYSS_SUSTAIN_FLOOR, 1 - over * ABYSS_SUSTAIN_SLOPE);
+  return portalSustain(run.depth, abyssHeldDepth(st));
 }
 
 /** Цена входа в Портал в каплях Крови Демона: глубина дороже, фарм низа дешёв. */

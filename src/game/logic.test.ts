@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY } from "./data";
-import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalEntryCost, portalBloodChance, portalFocusDepth } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_PRESSURE_FLOOR, ABYSS_PRESSURE_SLOPE, ABYSS_PRESSURE_DEPTH_SLOPE, ABYSS_SUSTAIN_DEPTH_SLOPE, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY } from "./data";
+import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalPull, portalSustain, portalEntryCost, portalBloodChance, portalFocusDepth } from "./logic";
 import type { BaseSlot, GameState } from "./types";
 
 /**
@@ -2143,6 +2143,35 @@ describe("Давление Бездны: Портал держит надеты�
     expect(abyssPressure(half, 7).pull).toBeLessThan(abyssPressure(naked, 7).pull / 3);
     expect(abyssPressure(naked, 7).need).toBeGreaterThan(abyssPressure(half, 7).need);
     expect(abyssPressure(half, 20).need).toBeGreaterThan(0);
+  });
+
+  it("ступень под держателем остаётся лестницей, а не полом", () => {
+    const full = geared(7);
+    const held = abyssHeldDepth(full);
+    expect(held).toBeGreaterThan(10);
+    // Держатель закрывает перерост, но свою цену ступень всё равно берёт — и
+    // растущую: раньше V, VII и XIII стоили identical 5% пояса за бой.
+    expect(portalPull(1, held)).toBeCloseTo(ABYSS_PRESSURE_FLOOR, 6);
+    expect(portalPull(5, held)).toBeGreaterThan(portalPull(1, held));
+    expect(portalPull(9, held)).toBeCloseTo(ABYSS_PRESSURE_FLOOR + 8 * ABYSS_PRESSURE_DEPTH_SLOPE, 6);
+    // Сет при этом остаётся скидкой: та же ступень без комплекта дороже.
+    expect(portalPull(9, held)).toBeLessThan(portalPull(9, ABYSS_DEPTH_BASE));
+    // Берётся большая из веток, а не сумма: на голом герое перерост сам по себе
+    // больше абсолютной цены, и держатель ниже лестницы её не удваивает.
+    expect(portalPull(7, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_PRESSURE_FLOOR + 6 * ABYSS_PRESSURE_SLOPE, 6);
+    expect(portalPull(20, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_PRESSURE_CAP, 6);
+    // Лечение: дно лестницы лечится до пояса, глубокая ступень под держателем — нет.
+    expect(portalSustain(1, held)).toBe(1);
+    const midHeld = portalSustain(13, held);
+    expect(midHeld).toBeLessThan(1);
+    expect(midHeld).toBeGreaterThan(ABYSS_SUSTAIN_FLOOR);
+    expect(portalSustain(20, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_SUSTAIN_FLOOR, 6);
+    // Тварь на глубине обязана бить ощутимее, чем на Бездне I: с растущим
+    // временем боя прежняя плоская цена давала обратный эффект — чем глубже,
+    // тем слабее удар.
+    const low = spawnRunEnemy(1, "portal", 1, { dps: 900, hp: 4000, armor: 300 }, held);
+    const deep = spawnRunEnemy(1, "portal", 11, { dps: 900, hp: 4000, armor: 300 }, held);
+    expect(deep.dmg).toBeGreaterThan(low.dmg);
   });
 
   it("перерост глушит лечение, но не отнимает его целиком", () => {

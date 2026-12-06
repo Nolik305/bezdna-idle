@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY } from "../game/data";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, ABYSS_PRESSURE_FLOOR } from "../game/data";
 import { fmt, runStats, featureUnlocked, orbRarity, abyssPressure, abyssHeldDepth, portalEntryCost, portalFocusDepth, todayStr } from "../game/logic";
 import { Icon, Bar, SectionTitle, Overlay } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
@@ -370,7 +370,7 @@ function StartScreen() {
                             {focusPaid ? "фокус снят" : `★ фокус ×${PORTAL_FOCUS_PAY}`}
                           </span>
                         )}
-                        {beyond && <span className="block text-[8px] opacity-75">−{Math.round(p.pull * 100)}% за бой</span>}
+                        {(beyond || p.pull > ABYSS_PRESSURE_FLOOR) && <span className="block text-[8px] opacity-75">−{Math.round(p.pull * 100)}% за бой</span>}
                         {price > 1 && <span className="block text-[8px] opacity-70">кровь ×{price}</span>}
                       </button>
                     );
@@ -387,7 +387,7 @@ function StartScreen() {
                     Сет держит глубину до {Math.floor(heldDepth)}.{" "}
                     {selNeed > 0
                       ? `Нужно ещё ${selNeed} ${plural(selNeed, ["кусок", "куска", "кусков"])} комплекта, иначе спуск оплачивается здоровьем.`
-                      : "Ниже держателя — безопасно; кусок сета доносит лестницу глубже."}
+                      : "Ниже держателя ступень дешевле, но свою цену здоровья берёт: чем глубже, тем дороже. Кусок сета доносит лестницу глубже."}
                   </p>
                   {/* Рекорд — единственная причина спускаться ниже держателя:
                       дешёвый фарм дна лестницы больше ничего не даёт. */}

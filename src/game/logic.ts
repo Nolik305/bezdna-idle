@@ -9,7 +9,7 @@ import {
   ABYSS_SUSTAIN_SLOPE, ABYSS_SUSTAIN_FLOOR,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
-  PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY,
+  PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY,
   GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
@@ -1410,6 +1410,20 @@ export function portalBloodChance(depth: number): number {
 }
 
 /**
+ * Ступень дня — фокус Бездны. Выбирается по дате и по открытой лестнице, поэтому
+ * нового поля в сейве не требует: игрок с той же глубиной всегда видит ту же
+ * ступень, а на следующих сутках фокус уезжает сам. Разброс равномерный по всем
+ * открытым ступеням — смысл ротации в том, чтобы лестница ниже держателя
+ * вспоминалась не только в день первопрохождения.
+ */
+export function portalFocusDepth(portalDepth: number, dayKey: string): number {
+  const span = Math.min(Math.max(1, Math.floor(portalDepth) || 1), PORTAL_MAX_DEPTH);
+  const ms = Date.parse(`${dayKey}T00:00:00Z`);
+  const day = Number.isFinite(ms) ? Math.floor(ms / 86_400_000) : 0;
+  return (((day % span) + span) % span) + 1;
+}
+
+/**
  * Добыча Сета Бездны. Сет — семь слотов, а Портал дарил случайную вещь на каждом
  * боссе: до пяти красных предметов за забег, четыре из которых — лестница копий
  * уже лежащего («Венец Пустоты» 39/42/45 в одном рюкзаке). Теперь недостающий
@@ -1949,6 +1963,7 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
   const kind = st.run.kind;
   let shards = 0;
   let record = 0;
+  let focus = 0;
   if (kind === "exp") {
     // Этапы Экспедиции щедрее: множители на шарды, золото и опыт за волны.
     const tier = Math.min(Math.max(1, st.run.depth), EXPEDITION_MAX_TIER);
@@ -1982,7 +1997,18 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     const depth = Math.min(Math.max(1, st.run.depth), PORTAL_MAX_DEPTH);
     const ratio = Math.min(1, reached / RUN_WAVES);
     const pay = win ? 1 : ratio * (abandoned ? PORTAL_RETREAT_PAY : PORTAL_DEATH_PAY);
-    st.hero.gems += Math.round((12 + depth * 3) * pay);
+    const base = Math.round((12 + depth * 3) * pay);
+    // Фокус дня: первый завершённый забег на выделенной ступени удваивает плату
+    // за дистанцию. Снимается по дате, а не по ступени, поэтому поднятие
+    // лестницы в течение суток не переигрывает выплату и не превращает фокус в
+    // ежедневную ферму. Премия за давление (осколки) под удвоение не попадает:
+    // осколки кормят Алтарь навсегда, и дневная надбавка вернула бы кривую
+    // осколков к тому уровню, который только что порезали.
+    const focusReady = base > 0 && depth === portalFocusDepth(st.portalDepth, todayStr())
+      && st.daily.portalFocusDate !== todayStr();
+    focus = focusReady ? base * (PORTAL_FOCUS_PAY - 1) : 0;
+    st.hero.gems += base + focus;
+    if (focusReady) st.daily = { ...st.daily, portalFocusDate: todayStr() };
     // Премия за давление: ступени сверх держателя платят осколками, пропорционально
     // пройденной части спуска. Риск обязан стоить дороже безопасного фарма ниже пояса.
     const over = Math.max(0, depth - abyssHeldDepth(st));
@@ -1993,7 +2019,8 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
   if (win) st.totals.runWins = (st.totals.runWins || 0) + 1;
   st.bestWave = Math.max(st.bestWave, reached);
   st.run = { ...st.run, active: false, enemy: null };
-  st.modal = { t: "runover", wave: reached, shards, win, fled: abandoned, record };
+  if (focus > 0) toast(st, `Фокус Бездны: кристаллы ×${PORTAL_FOCUS_PAY} (+${focus})`, "gem");
+  st.modal = { t: "runover", wave: reached, shards, win, fled: abandoned, record, focus };
   const label = kind === "portal" ? "Портал" : "Экспедиция";
   toast(st, win ? `${label} пройден! Бездна впечатлена` : `${label} оборвался на волне ${reached}`, win ? "gem" : "warn");
   return st;

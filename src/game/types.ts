@@ -153,6 +153,12 @@ export interface DailyS {
    * автобой (≈3 800 убийств босса в день) открывал всю кампанию за первый день.
    */
   clears?: number[];
+  /**
+   * Дата, когда фокус Бездны уже оплачен. Ступень считается по дате, а поле
+   * хранит только факт выплаты, поэтому сместить фокус сейвом нельзя: надбавка
+   * снимается один раз в сутки при любой лестнице.
+   */
+  portalFocusDate?: string;
 }
 
 export interface ActivityS {
@@ -281,7 +287,7 @@ export type Modal =
   | { t: "offline"; gold: number; xp: number; sec: number }
   | { t: "levelup"; level: number }
   | { t: "activity" }
-  | { t: "runover"; wave: number; shards: number; win: boolean; fled?: boolean; record?: number };
+  | { t: "runover"; wave: number; shards: number; win: boolean; fled?: boolean; record?: number; focus?: number };
 
 export interface Toast { id: number; text: string; kind: "info" | "gold" | "loot" | "warn" | "gem"; }
 

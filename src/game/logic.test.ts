@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS } from "./data";
-import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalEntryCost, portalBloodChance } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY } from "./data";
+import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalEntryCost, portalBloodChance, portalFocusDepth } from "./logic";
 import type { BaseSlot, GameState } from "./types";
 
 /**
@@ -2088,6 +2088,9 @@ describe("Давление Бездны: Портал держит надеты�
     s.blood = 99;
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
+    // Фокус дня глушит выплату кристаллами, поэтому в фикстурах он снят заранее:
+    // иначе проверка точной платы за дистанцию зависела бы от даты прогона.
+    s.daily = { ...s.daily, portalFocusDate: todayStr() };
     let uid = 2000;
     for (const b of BASES.slice(0, worn)) {
       (s.equip as Record<string, unknown>)[b === "ring" ? "ring1" : b] = genAbyssItem(ilvl, ++uid, "mage", 17, b);
@@ -2191,6 +2194,7 @@ describe("Портал стоит крови по глубине, а перво�
     s.campaign = { ...s.campaign, reached: UNLOCK.portal };
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
+    s.daily = { ...s.daily, portalFocusDate: todayStr() };
     return s;
   };
 
@@ -2255,6 +2259,148 @@ describe("Портал стоит крови по глубине, а перво�
     const won = clear(bottom, PORTAL_MAX_DEPTH);
     expect(won.portalDepth).toBe(PORTAL_MAX_DEPTH);
     expect((won.modal as { record?: number } | null)?.record ?? 0).toBe(0);
+  });
+});
+
+describe("Фокус Бездны: ступень дня платит вдвое и только один раз", () => {
+  /** Лестница до дна, фокус не снят: ступень дня берём из реальной даты. */
+  const stand = (): GameState => {
+    let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 24;
+    s.zones = 8;
+    s.blood = 99;
+    s.portalDepth = PORTAL_MAX_DEPTH;
+    s.campaign = { ...s.campaign, reached: UNLOCK.portal };
+    s.activity = { ...s.activity, lastClaimDate: todayStr() };
+    s.modal = null;
+    return s;
+  };
+
+  /** Доведённый до финала забег: волна финишная, у твари 1 хп — один тик. */
+  const clear = (s0: GameState, depth: number): GameState => {
+    const rs = runStats(s0);
+    const st: GameState = {
+      ...s0,
+      modal: null,
+      run: {
+        ...s0.run, active: true, kind: "portal", depth, wave: RUN_WAVES, bosses: 3, heroT: 99, enemyT: 0,
+        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
+      },
+    };
+    return reducer(st, { type: "TICK", dt: 0.1 });
+  };
+
+  /** Отступление с середины спуска: платит доля пройденных волн. */
+  const retreat = (s0: GameState, depth: number, wave: number): GameState => {
+    const rs = runStats(s0);
+    const st: GameState = {
+      ...s0,
+      modal: null,
+      run: {
+        ...s0.run, active: true, kind: "portal", depth, wave, bosses: 1, heroT: 99, enemyT: 0,
+        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
+      },
+    };
+    return reducer(st, { type: "ABANDON_RUN" } as any);
+  };
+
+  const paid = (m: unknown) => (m as { focus?: number } | null)?.focus ?? 0;
+
+  it("ступень дня считается по дате и не выходит за открытую лестницу", () => {
+    const day = todayStr();
+    expect(portalFocusDepth(PORTAL_MAX_DEPTH, day)).toBe(portalFocusDepth(PORTAL_MAX_DEPTH, day));
+    for (const top of [1, 3, 7, PORTAL_MAX_DEPTH, 59]) {
+      const d = portalFocusDepth(top, day);
+      expect(d).toBeGreaterThanOrEqual(1);
+      expect(d).toBeLessThanOrEqual(Math.min(Math.max(1, top), PORTAL_MAX_DEPTH));
+    }
+    expect(portalFocusDepth(0, day)).toBe(1);
+    expect(portalFocusDepth(PORTAL_MAX_DEPTH, "это не дата")).toBe(1);
+    // Ротация обязана ходить по лестнице: восемь подряд идущих суток при двадцати
+    // ступенях дают восемь разных ступеней, иначе «фокус» выродился бы в одну.
+    const seen = new Set<number>();
+    for (let i = 0; i < 8; i++) {
+      const key = new Date(Date.parse(`${day}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10);
+      seen.add(portalFocusDepth(PORTAL_MAX_DEPTH, key));
+    }
+    expect(seen.size).toBe(8);
+  });
+
+  it("первый завершённый забег на фокусной ступени платит кристаллами вдвое", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const base = 12 + focus * 3;
+    const won = clear(s, focus);
+    expect(won.hero.gems - s.hero.gems).toBe(base * PORTAL_FOCUS_PAY);
+    expect(paid(won.modal)).toBe(base * (PORTAL_FOCUS_PAY - 1));
+    expect(won.daily.portalFocusDate).toBe(todayStr());
+  });
+
+  it("вторая зачистка той же ступени в тот же день надбавки не даёт", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const base = 12 + focus * 3;
+    const once = clear(s, focus);
+    const twice = clear(once, focus);
+    expect(twice.hero.gems - once.hero.gems).toBe(base);
+    expect(paid(twice.modal)).toBe(0);
+  });
+
+  it("ступень вне фокуса платит базу, а надбавка ждёт свою ступень", () => {
+    const s = stand();
+    const other = portalFocusDepth(s.portalDepth, todayStr()) === 1 ? 2 : 1;
+    const won = clear(s, other);
+    expect(won.hero.gems - s.hero.gems).toBe(12 + other * 3);
+    expect(paid(won.modal)).toBe(0);
+    expect(won.daily.portalFocusDate).toBeUndefined();
+  });
+
+  it("отступление от фокусной ступени тоже платит вдвое: считается дистанция", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const ratio = 10 / RUN_WAVES;
+    const base = Math.round((12 + focus * 3) * ratio * PORTAL_RETREAT_PAY);
+    const out = retreat(s, focus, 10);
+    expect(out.hero.gems - s.hero.gems).toBe(base * PORTAL_FOCUS_PAY);
+    expect(paid(out.modal)).toBe(base);
+  });
+
+  it("надбавка не трогает премию за давление: осколки считаются как раньше", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const over = Math.max(0, focus - abyssHeldDepth(s));
+    const out = retreat(s, focus, 10);
+    expect(out.shards - s.shards)
+      .toBe(Math.round(Math.min(PORTAL_PRESSURE_SHARD_STEPS, over) * PORTAL_PRESSURE_SHARDS * (10 / RUN_WAVES)));
+  });
+
+  it("дата выплаты переживает перезагрузку: надбавку нельзя снять дважды за сутки", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const once = clear(s, focus);
+    const reloaded = migrateState(JSON.parse(JSON.stringify(once)));
+    expect(reloaded.daily.portalFocusDate).toBe(todayStr());
+    const again = clear(reloaded, focus);
+    expect(again.hero.gems - reloaded.hero.gems).toBe(12 + focus * 3);
+    expect(paid(again.modal)).toBe(0);
+  });
+
+  it("смена суток возвращает фокус: маркер живёт в дневном сбросе", () => {
+    const s = stand();
+    const focus = portalFocusDepth(s.portalDepth, todayStr());
+    const once = clear(s, focus);
+    const stale: GameState = {
+      ...once,
+      daily: { ...once.daily, date: "2020-01-01", portalFocusDate: "2020-01-01" },
+    };
+    const next = reducer(stale, { type: "TICK", dt: 1 });
+    expect(next.daily.date).toBe(todayStr());
+    expect(next.daily.portalFocusDate).toBeUndefined();
+    const fresh = portalFocusDepth(next.portalDepth, todayStr());
+    const nextDay = clear(next, fresh);
+    expect(nextDay.hero.gems - next.hero.gems).toBe((12 + fresh * 3) * PORTAL_FOCUS_PAY);
   });
 });
 

@@ -1,10 +1,11 @@
 import { useGame } from "../game/useGame";
 import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS } from "../game/data";
-import { fmt, mobLevel, xpLevelCut, raidTier, abyssNeedsPass } from "../game/logic";
+import { fmt, mobLevel, xpLevelCut, raidTier, abyssNeedsPass, orbRarity } from "../game/logic";
 import { Icon } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
 import { BattleStage } from "./BattleStage";
+import { AdButton } from "./AdButton";
 
 export function BattleScreen() {
   const { s, d, stats } = useGame();
@@ -95,7 +96,12 @@ export function BattleScreen() {
               кольцо {FARM_LOOP_START}–{zone.endless ? FARM_LOOP_END_ABYSS : FARM_LOOP_END}
             </span>
             <span className="text-dim/60">·</span>
-            <span>пояс {s.hero.potions}/{POTION_CAP} зелий</span>
+            <span className="flex items-center gap-1.5">
+              пояс {s.hero.potions}/{POTION_CAP} зелий
+              {/* Зелья кончаются в самый дорогой момент боя, поэтому слот висит
+                  рядом со счётчиком пояса, а не отдельной кнопкой в ряду умений. */}
+              <AdButton kind="potions" disabled={s.hero.potions >= POTION_CAP} hint="Досмотреть ролик: +3 зелья на пояс" />
+            </span>
             <span className="text-dim/60">·</span>
             <span title="Зачётный проход зоны — один в сутки">
               зачёт {Math.min(s.zoneClears?.[B.zone] || 0, ZONE_FULL_CLEARS)}/{ZONE_FULL_CLEARS}
@@ -107,11 +113,11 @@ export function BattleScreen() {
       {/* arena: герой против твари */}
       <BattleStage
         tint={zone.tint}
-        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", classId: s.hero.classId, level: s.hero.level }}
-        foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss }}
+        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
+        foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss, elite: e?.elite, id: B.wave }}
         fx={B.fx}
       >
-        {/* Индикатор яда живёт всегда, просто пустой: mont/unmount плюс скачок
+        {/* Индикатор яда живёт всегда, просто пустой: пересоздание узла плюс скачок
             ширины на смене цифры и есть то «дерганье», которое видно на ферме. */}
         <div
           className="absolute top-2 left-3 flex items-center gap-1 min-w-[62px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"

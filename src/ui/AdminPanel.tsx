@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { useVk, type ChatMessage, type ChatBan } from "../platform/vk";
-import { SETS, ZONES, MOBS } from "../game/data";
+import { useVk, type AdStats, type ChatMessage, type ChatBan } from "../platform/vk";
+import { SETS, ZONES, MOBS, AD_SLOTS, AD_DAILY_TOTAL } from "../game/data";
+import { fmt } from "../game/logic";
 import { DEFAULT_BALANCE, type DropPoolEntry } from "../game/balanceConfig";
 import { Icon, SectionTitle } from "./bits";
 
-type Tab = "balance" | "chat";
+type Tab = "balance" | "ads" | "chat";
 
 /* ================= Баланс (настройки сервера и игры) ================= */
 function BalanceTab({ onChanged }: { onChanged: () => void }) {
@@ -135,6 +136,80 @@ function BalanceTab({ onChanged }: { onChanged: () => void }) {
   );
 }
 
+/* ================= Реклама (счётчик наград за просмотр) ================= */
+function AdsTab() {
+  const { adminAdsStats } = useVk();
+  const [stats, setStats] = useState<AdStats | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const load = () => void adminAdsStats().then(s => { setStats(s); setFailed(!s); });
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [adminAdsStats]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const days = stats?.days ?? [];
+  const byDay = new Map<string, number>();
+  for (const d of days) byDay.set(d.day, (byDay.get(d.day) || 0) + d.claims);
+  const maxDay = Math.max(1, ...[...byDay.values()]);
+
+  return (
+    <div className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col gap-3">
+      <SectionTitle icon="coin" right={<span className="text-[10px] text-dim">авто-обновление 15с</span>}>РЕКЛАМА · ВЫДАЧИ</SectionTitle>
+      {failed && <div className="text-[11px] text-red-400">Сервер не ответил. Счётчик считается по таблице `reward_events`.</div>}
+      {!stats && !failed && <div className="text-[11px] text-dim text-center py-3">Загрузка…</div>}
+      {!!stats && (
+        <>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 rounded-lg border border-line/60 bg-panel2/50 px-2.5 py-2 text-center">
+              <div className="font-display text-lg text-gold tabular-nums">{stats.last24.claims}</div>
+              <div className="text-[9px] text-dim">выдач за 24 ч</div>
+            </div>
+            <div className="flex-1 rounded-lg border border-line/60 bg-panel2/50 px-2.5 py-2 text-center">
+              <div className="font-display text-lg text-fog tabular-nums">{stats.last24.players}</div>
+              <div className="text-[9px] text-dim">игроков за 24 ч</div>
+            </div>
+            <div className="flex-1 rounded-lg border border-line/60 bg-panel2/50 px-2.5 py-2 text-center">
+              <div className="font-display text-lg text-fog tabular-nums">{stats.kinds.length}</div>
+              <div className="text-[9px] text-dim">слотов всего</div>
+            </div>
+          </div>
+
+          <div className="text-[10px] text-dim leading-relaxed">
+            VK не отдаёт серверного подтверждения показа, поэтому здесь ровно то, что игра реально выдала. Показы, fill-rate и деньги — в кабинете рекламы. Белый список слотов на сервере есть, так что награду вне списка выдать нельзя: {Object.keys(AD_SLOTS).join(", ")}, всего {AD_DAILY_TOTAL} выдач на игрока в сутки.
+          </div>
+
+          {stats.kinds.length === 0 && <div className="text-[11px] text-dim text-center py-2">Выдач ещё не было.</div>}
+          {stats.kinds.map(k => (
+            <div key={k.kind} className="flex items-center gap-2 rounded-lg border border-line/60 bg-panel2/40 px-2.5 py-1.5 text-[11px]">
+              <span className="flex-1 min-w-0 truncate text-fog">{AD_SLOTS[k.kind]?.label || k.kind}</span>
+              <span className="text-gold tabular-nums">{k.claims}×</span>
+              <span className="text-dim tabular-nums">{k.players} игр.</span>
+              {k.gold > 0 && <span className="text-dim tabular-nums">{fmt(k.gold)}з</span>}
+              {k.xp > 0 && <span className="text-dim tabular-nums">{fmt(k.xp)}оп</span>}
+              {k.potions > 0 && <span className="text-arc tabular-nums">{k.potions}зель</span>}
+              {k.shards > 0 && <span className="text-mana tabular-nums">{k.shards}оск</span>}
+              <span className="text-[9px] text-dim tabular-nums w-24 text-right">{k.last}</span>
+            </div>
+          ))}
+
+          {byDay.size > 0 && (
+            <div className="flex flex-col gap-1">
+              {[...byDay.entries()].map(([day, n]) => (
+                <div key={day} className="flex items-center gap-2 text-[10px]">
+                  <span className="w-10 text-dim tabular-nums">{day}</span>
+                  <div className="flex-1 h-2 rounded bg-panel2/60 overflow-hidden">
+                    <div className="h-full bg-gold/70" style={{ width: `${Math.round((n / maxDay) * 100)}%` }} />
+                  </div>
+                  <span className="w-8 text-right text-fog tabular-nums">{n}</span>
+                </div>
+              ))}
+              <div className="text-[9px] text-dim">Сутки в UTC (серверное время), последние 14 дней.</div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /* ================= Модерация чата ================= */
 function relTime(ts: number): string {
   const d = Date.now() - ts;
@@ -247,6 +322,7 @@ export function AdminPanel() {
 
   const tabs: { id: Tab; n: string; i: string }[] = [
     { id: "balance", n: "Баланс", i: "scale" },
+    { id: "ads", n: "Реклама", i: "coin" },
     { id: "chat", n: "Чат", i: "chat" },
   ];
 
@@ -255,7 +331,7 @@ export function AdminPanel() {
       <div className="panel p-3">
         <SectionTitle icon="gear" right={<span className="text-[10px] text-dim">владелец: {user?.first_name}</span>}>АДМИН-ПАНЕЛЬ</SectionTitle>
       </div>
-      <div className="grid grid-cols-2 gap-1.5 p-1.5 panel">
+      <div className="grid grid-cols-3 gap-1.5 p-1.5 panel">
         {tabs.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
             className={`py-2 rounded-lg flex flex-col items-center gap-0.5 transition ${tab === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"}`}>
@@ -266,6 +342,7 @@ export function AdminPanel() {
       </div>
       <div className="flex flex-col gap-3">
         {tab === "balance" && <BalanceTab key={`b-${refresh}`} onChanged={bump} />}
+        {tab === "ads" && <AdsTab />}
         {tab === "chat" && <ChatAdminTab />}
       </div>
     </div>

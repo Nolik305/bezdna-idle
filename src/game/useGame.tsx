@@ -25,10 +25,10 @@ function vkUserIdFrom(params?: string): number | undefined {
 const KEY_SYNC_ACTIONS = new Set<string>([
   "CHOOSE_CLASS", "BUY_SHOP", "LEVEL_SKILL", "LEVEL_PASSIVE",
   "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
-  "CLAIM_SEASON_TIER", "CLAIM_AD_OFFLINE", "CLAIM_AD",
+  "CLAIM_SEASON_TIER", "CLAIM_AD",
   "UPGRADE_SLOT", "BUY_VIP", "BUY_META", "BUY_GODSTONE", "UP_GODSTONE",
   "DUEL_RANK_CLAIM", "CRAFT", "CRAFT_SLOT", "RESET",
-  "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN", "RUN_PICK",
+  "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN",
   "PET_STAR_UP", "PRESTIGE_DO", "PRESTIGE_BUY_BONUS", "PRESTIGE_BUY_TALENT",
   // Всё, что стоит или приносит вечную валюту, тоже пушим сразу: раньше эти
   // действия терялись при убийстве приложения (пережиток ждал 15-секундного сейва).

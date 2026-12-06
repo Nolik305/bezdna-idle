@@ -1,6 +1,6 @@
 import { useGame } from "../game/useGame";
 import { HeroArt, MonsterArt } from "./art";
-import { fmt } from "../game/logic";
+import { fmt, orbRarity } from "../game/logic";
 import { BattleStage } from "./BattleStage";
 import type { GuildBossS } from "../game/types";
 
@@ -28,7 +28,7 @@ export function GuildBossBattleScene({ gb }: { gb: GuildBossS }) {
       <BattleStage
         tint="#e5484d"
         height="h-56"
-        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", hp: gb.heroHp, classId: s.hero.classId }}
+        hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", hp: gb.heroHp, classId: s.hero.classId, rarity: orbRarity(s) }}
         foe={{ node: <MonsterArt k={gb.bossKey} boss />, className: "w-32 h-32", hp: gb.bossHp, mobKey: gb.bossKey, boss: true }}
         fx={gb.fx}
       />

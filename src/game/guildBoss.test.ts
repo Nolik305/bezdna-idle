@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame, reducer, migrateState, getStats, spawnRunEnemy } from "./logic";
-import { RUN_WAVES } from "./data";
+import { EXP_DAILY_FULL } from "./data";
 import type { GameState, GuildBossS } from "./types";
 
 const tick = (s: GameState, dt = 0.1) => reducer(s, { type: "TICK", dt });
@@ -102,9 +102,9 @@ describe("guild boss: рейд и боевой цикл", () => {
   });
 });
 
-describe("run: выбор дара бездны", () => {
-  /** Доводим забег до убийства босса и открытия модалки выбора дара. */
-  function pickReady(): GameState {
+describe("run: босс отдаёт осколки вместо выбора дара", () => {
+  /** Забег на боссовой волне 5 со слабым боссом: первый же удар его добивает. */
+  function bossReady(): GameState {
     let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     // Забираем ежедневную награду: иначе модалка «новый день» ставит бой на паузу.
     s = reducer(s, { type: "CLAIM_ACTIVITY" });
@@ -112,47 +112,46 @@ describe("run: выбор дара бездны", () => {
     // Гейт «Рогалик» (акт II) здесь не предмет теста — открываем флагом.
     s = { ...s, campaign: { ...s.campaign, opened: [...(s.campaign.opened || []), "run"] } };
     s = reducer(s, { type: "START_RUN", kind: "exp" });
-    // Ставим боссовую волну и слабого босса: первый же удар его добивает.
-    const bossWave = 5;
-    const weakBoss = { ...spawnRunEnemy(bossWave, "exp", 1), hp: 1, maxHp: 1 };
-    s = { ...s, run: { ...s.run, wave: bossWave, enemy: weakBoss } };
-    for (let i = 0; i < 50 && s.modal?.t !== "runpick"; i++) s = tick(s, 0.1);
+    const weakBoss = { ...spawnRunEnemy(5, "exp", 1), hp: 1, maxHp: 1 };
+    s = { ...s, run: { ...s.run, wave: 5, enemy: weakBoss } };
     return s;
   }
 
-  it("предлагает выбрать дар с босса вместо автолотереи", () => {
-    const s = pickReady();
-    expect(s.modal?.t).toBe("runpick");
-    const options = s.modal?.t === "runpick" ? s.modal.options : [];
-    expect(options.length).toBeGreaterThan(0);
-    expect(s.run.active).toBe(true);
-    expect(s.run.wave).toBeLessThan(RUN_WAVES);
+  /** Тикаем до смены волны: убийство босса — это конец 5-й волны. */
+  const killBoss = (s: GameState) => {
+    let cur = s;
+    for (let i = 0; i < 50 && cur.run.wave === 5 && cur.run.active; i++) cur = tick(cur, 0.1);
+    return cur;
+  };
+
+  it("не открывает модалку и продолжает забег", () => {
+    const after = killBoss(bossReady());
+    expect(after.modal).toBeNull();
+    expect(after.run.wave).toBe(6);
+    expect(after.run.active).toBe(true);
   });
 
-  it("пока выбор не сделан, забег не наносит урон и не двигает волны", () => {
-    let s = pickReady();
-    const wave = s.run.wave;
-    const hp = s.run.enemy?.hp ?? 0;
-    for (let i = 0; i < 20; i++) s = tick(s, 0.1);
-    expect(s.run.wave).toBe(wave);
-    expect(s.run.enemy?.hp ?? 0).toBe(hp);
+  it("даёт 5 осколков, пока дневная щедрость не исчерпана", () => {
+    const before = bossReady();
+    expect(killBoss(before).shards - before.shards).toBe(5);
   });
 
-  it("применяет выбранный дар и закрывает модалку", () => {
-    const s = pickReady();
-    const id = s.modal?.t === "runpick" ? s.modal.options[0] : "";
-    const picked = reducer(s, { type: "RUN_PICK", id });
-    expect(picked.run.relics[id]).toBe(1);
-    expect(picked.modal).toBeNull();
-    expect(picked.run.active).toBe(true);
+  it("не даёт осколков после дневного потолка", () => {
+    const before = bossReady();
+    before.daily = { ...before.daily, expRuns: EXP_DAILY_FULL };
+    expect(killBoss(before).shards).toBe(before.shards);
   });
 
-  it("сохраняет невыбранный дар при перезагрузке сейва и чистит его вне забега", () => {
-    const s = pickReady();
-    const kept = migrateState(clone(s));
-    expect(kept.modal?.t).toBe("runpick");
+  it("миграция снимает зависшую модалку выбора дара из старого сейва", () => {
+    // Игрок мог закрыть вкладку с открытой модалкой: без чистки RUN_CAST
+    // игнорирует любой modal, и забег висел бы на паузе вечно.
+    const stale = { ...bossReady(), modal: { t: "runpick", options: ["fang"] } } as unknown as GameState;
+    expect(migrateState(clone(stale)).modal).toBeNull();
+  });
 
-    const outsideRun = migrateState(clone({ ...s, run: { ...s.run, active: false } }));
-    expect(outsideRun.modal).toBeNull();
+  it("миграция вычищает карту relics из старого сейва", () => {
+    const s = bossReady();
+    const stale = { ...s, run: { ...s.run, relics: { fang: 2 } } } as unknown as GameState;
+    expect((migrateState(clone(stale)).run as { relics?: unknown }).relics).toBeUndefined();
   });
 });

@@ -193,6 +193,68 @@ export const ABYSS_SET_BONUS = 3; // % урона и HP за каждую над
  * осколки: они и есть валюта Бездны, а не мусор на продажу.
  */
 export const ABYSS_DUP_SHARDS = 12;
+/**
+ * Шанс куска Сета Бездны с босса Портала — это канал джекпота, а не выдача.
+ * Финал забега свой кусок отдаёт всегда (см. endRun), поэтому четыре главаря на
+ * добавку дают ~18% забегов с двойной добычей: красный шмот — праздник, два за
+ * забег — удача. До этого боссы дарили кусок всегда: красное шло пачками, рюкзак
+ * наполнялся лестницей из одинаковых слотов и «выпадение» переставало быть
+ * событием. Незакрытый слот сета закрывается первым боссом забега без броска —
+ * коллекция не должна висеть на рандоме.
+ */
+export const PORTAL_SET_DROP_CHANCE = 0.05;
+/**
+ * Насколько новый кусок обязан перебить лучший лежащий того же слота. Порог в
+ * +1 ilvl превращал каждый следующий босс в «апгрейд» уже лежащего, и старая
+ * версия оставалась мёртвым грузом в рюкзаке.
+ */
+export const ABYSS_UPGRADE_STEP = 4;
+/**
+ * Дно Портала держит надетый Сет Бездны, а не уровень героя. Прежняя лестница
+ * (0.028 цены боя на ступень, потолок 0.6) проходилась походом: красный шмот
+ * ничего не значил, игрок приходил на Бездну VII с лутом кампании и считал её
+ * «на изи». Теперь глубина сверх того, что держит сет, берёт здоровьем.
+ */
+export const ABYSS_DEPTH_BASE = 1;
+/** Сколько ступеней Портала снимает один надетый кусок сета. */
+export const ABYSS_DEPTH_PER_PIECE = 1.3;
+/** Плюс к ступеням за перерос куска: +150 ilvl удваивает вклад куска. */
+export const ABYSS_PIECE_ILVL_BONUS_DIV = 150;
+export const ABYSS_PIECE_ILVL_BONUS_CAP = 0.85;
+/** Отсчёт бонуса идёт от глубины I, а не от нуля: лутовая ступень не кредит. */
+export const ABYSS_PIECE_ILVL_BASE = 30;
+/** Цену боя ниже этого Портал не отдаёт никогда — Бездна I тоже что-то стоит. */
+export const ABYSS_PRESSURE_FLOOR = 0.05;
+/**
+ * Доля здоровья за бой, которую Портал берёт сверх держимой глубины. Наклон
+ * выбран по замеру с полным поясом (10 глотков = 4.5 пояса сверху): бюджет
+ * лечения Портала заканчивается около 27% пояса за бой, поэтому держатель и
+ * должен стоять там, где игрок ещё успевает залечивать спуск.
+ */
+export const ABYSS_PRESSURE_SLOPE = 0.06;
+/**
+ * Страховка, а не потолок: 45% пояса за бой герой переживает максимум две
+ * волны. Раньше потолок стоял на 0.17 — на нём держался весь хвост лестницы, и
+ * Бездна XI и Бездна XX давали одинаковые 0% побед, то есть глубина переставала
+ * что-то значить. Теперь ступени различаются дистанцией забега (замер: XI —
+ * волна 13, XV — волна 10, XX — волна 7).
+ */
+export const ABYSS_PRESSURE_CAP = 0.45;
+/** Насколько глубина сверх держателя глушит лечение: реген, дар босса, глоток. */
+export const ABYSS_SUSTAIN_SLOPE = 0.1;
+/** Дно: без лечения Портал не оставляет никого — иначе забег бессмыслен. */
+export const ABYSS_SUSTAIN_FLOOR = 0.12;
+/**
+ * Доля награды Портала за незавершённый спуск: отступление уносит больше, чем
+ * гибель, иначе «сбежать» не чем оправдать. Считается от пройденных волн, а
+ * Кровь Демона на входе всё равно сгорает целиком — фарм стены остаётся убытком.
+ */
+export const PORTAL_RETREAT_PAY = 0.6;
+export const PORTAL_DEATH_PAY = 0.4;
+/** Осколков за каждую ступень сверх держателя... */
+export const PORTAL_PRESSURE_SHARDS = 18;
+/** ...но не больше чем за шесть ступеней: премия не перебивает суточный доход экспедиций. */
+export const PORTAL_PRESSURE_SHARD_STEPS = 6;
 
 export const SLOT_INFO: Record<BaseSlot, { n: string; icon: string }> = {
   weapon: { n: "Оружие", icon: "sword" },
@@ -1242,36 +1304,11 @@ export const EXPEDITION_RUNE_RECIPES: CraftRecipe[] = EXPEDITION_TIERS.map(t => 
   result: { kind: "rune" as const, value: t.tier },
 }));
 
-/* ================= РОГАЛИК: ДАРЫ БЕЗДНЫ ================= */
-export interface RelicDef {
-  id: string; name: string; icon: string; max: number; cursed?: boolean;
-  desc: (rank: number) => string;
-  // какие статы даёт за 1 ранг
-  dmgPct?: number; as?: number; crit?: number; critDmg?: number; hpPct?: number;
-  luck?: number; goldPct?: number; xpPct?: number; lifesteal?: number; thorns?: number;
-  skillLvl?: number; bossGold?: number;
-}
-export const RELICS: RelicDef[] = [
-  { id: "fang", name: "Клык ярости", icon: "fang", max: 3, dmgPct: 8, desc: r => `+${r * 8}% к урону` },
-  { id: "feather", name: "Перо сокола", icon: "feather", max: 3, as: 8, desc: r => `+${r * 8}% к скорости атаки` },
-  { id: "eye", name: "Глаз снайпера", icon: "target", max: 3, crit: 6, desc: r => `крит +${r * 6}% от базы` },
-  { id: "heart2", name: "Бычье сердце", icon: "heart", max: 3, hpPct: 8, desc: r => `+${r * 8}% к макс. HP` },
-  { id: "clover2", name: "Клевер гоблина", icon: "clover", max: 3, luck: 10, desc: r => `+${r * 10} к удаче` },
-  { id: "magnet", name: "Монетный магнит", icon: "coin", max: 3, goldPct: 10, desc: r => `+${r * 10}% к золоту` },
-  { id: "crystal", name: "Кристалл мудрости", icon: "star", max: 3, xpPct: 10, desc: r => `+${r * 10}% к опыту` },
-  { id: "blood", name: "Кровавый клык", icon: "venom", max: 3, lifesteal: 5, desc: r => `Вампиризм +${r * 5}%` },
-  { id: "thorn", name: "Шипастая броня", icon: "thorn", max: 3, thorns: 30, desc: r => `Отражает удар на +${r * 30}% вашего урона` },
-  { id: "focus", name: "Смертельный фокус", icon: "bolt", max: 3, critDmg: 30, desc: r => `сила крита +${r * 30}%` },
-  { id: "gambit", name: "Азарт бездны", icon: "spark", max: 2, skillLvl: 1, desc: r => `Уровень всех боевых скиллов +${r}` },
-  { id: "idol", name: "Жадный идол", icon: "crown", max: 2, bossGold: 1, desc: r => `Золото с боссов ×${1 + r}` },
-  { id: "cursed", name: "Проклятая сила", icon: "skull", max: 1, cursed: true, dmgPct: 20, hpPct: -10, desc: () => `+20% урона, но −10% макс. HP. Оно того стоит?` },
-];
-
 /* ================= РОГАЛИК: АЛТАРЬ (МЕТА) ================= */
 export interface MetaDef {
   id: string; name: string; icon: string; max: number; cost: (rank: number) => number;
   desc: (rank: number) => string;
-  dmgPct?: number; hpPct?: number; goldPct?: number; luck?: number; xpPct?: number; headstart?: number;
+  dmgPct?: number; hpPct?: number; goldPct?: number; luck?: number; xpPct?: number;
 }
 // Цена ранга Алтаря растёт быстрее линейной. Алтарь — главный сток осколков
 // (престиж его не сбрасывает), поэтому он должен пережить несколько недель, а не
@@ -1285,7 +1322,6 @@ export const META: MetaDef[] = [
   { id: "hunch", name: "Предчувствие", icon: "clover", max: 14, cost: metaCost(20), luck: 2, desc: r => `+${r * 2} к удаче` },
   { id: "greed", name: "Алчность", icon: "coin", max: 14, cost: metaCost(20), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
   { id: "savant", name: "Мудрец", icon: "book", max: 14, cost: metaCost(20), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
-  { id: "headstart", name: "Фора", icon: "spark", max: 3, cost: metaCost(60), headstart: 1, desc: r => `+${r} случайный дар в начале забега` },
 ];
 
 export const RUN_WAVES = 20;
@@ -1843,3 +1879,19 @@ export const BESTIARY_ENTRIES = [
   { id: "angel", name: "Ангел", icon: "angel", killsNeeded: [5, 25, 50, 250], bonus: { regen: 1 } },
   { id: "void_walker", name: "Идущий в Пустоте", icon: "void", killsNeeded: [3, 10, 25, 100], bonus: { xpPct: 5 } },
 ];
+
+/* ================= РЕКЛАМА =================
+ * Видимая половина слотов: золото и опыт офлайна считает сервер по запомненному
+ * окну простоя. Лимиты обязаны совпадать с REWARDED_AD_REWARDS в server/index.ts,
+ * иначе слот вернёт 429, а кнопка уже пообещала награду.
+ */
+export type AdSlotDef = { label: string; daily: number; potions?: number; shards?: number };
+export const AD_SLOTS: Record<string, AdSlotDef> = {
+  offline_bonus: { label: "×2 ко всему", daily: 1 },
+  potions: { label: "+3 зелья", daily: 2, potions: 3 },
+  shards: { label: "+10 осколков", daily: 3, shards: 10 },
+};
+/** Выдач за сутки по всем слотам: потолок, который держит и фарм одной кнопки. */
+export const AD_DAILY_TOTAL = 8;
+/** До этого момента после запуска игры реклама не показывается нигде. */
+export const AD_UNLOCK_MS = 60_000;

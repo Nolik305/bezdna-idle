@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "../game/useGame";
 import { SKILLS, mmrRank } from "../game/data";
-import { fmt, getStats } from "../game/logic";
+import { fmt, getStats, orbRarity } from "../game/logic";
 import { Icon, Bar, SectionTitle } from "./bits";
 import { HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
@@ -161,7 +161,7 @@ export function DuelScreen() {
             tint="#e5484d"
             height="h-44"
             vs="text-blood/40"
-            hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as, classId: s.hero.classId }}
+            hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as, classId: s.hero.classId, rarity: orbRarity(s) }}
             foe={{ node: foe ? <HeroArt classId={foe.classId} side="foe" /> : null, className: "w-26 h-32", as: foe?.as, classId: foe?.classId }}
             fx={D.fx}
           />

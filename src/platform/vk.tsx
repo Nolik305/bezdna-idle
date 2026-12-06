@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import bridge from "@vkontakte/vk-bridge";
 import type { ClassId, GameState, Item, PartyBotProfile } from "../game/types";
+import { AD_UNLOCK_MS } from "../game/data";
 
 export interface VkUser {
   id: number;
@@ -33,8 +34,11 @@ export interface VkServerProfile {
 }
 
 export interface RewardGrant {
-  gold: number;
-  xp: number;
+  gold?: number;
+  xp?: number;
+  potions?: number;
+  shards?: number;
+  remaining?: number;
 }
 
 export interface ActivityClaimResult {
@@ -94,6 +98,13 @@ interface VkContextValue {
   diag: string;
   initStage: string;
   showRewardedAd: (rewardKind: string) => Promise<RewardGrant | null>;
+  /** Есть ли сейчас в каталоге VK вознаграждаемый ролик (VKWebAppCheckNativeAds). */
+  adReady: boolean;
+  checkRewardedAds: () => Promise<boolean>;
+  /** Момент запуска приложения: реклама до истечения паузы не показывается нигде. */
+  bootAt: number;
+  /** До этого момента слоты молчат: сервер отбил выдачу или бюджет выбран весь. */
+  adMutedUntil: number;
   syncProfile: (profile: { classId: ClassId; level: number; power: number }) => Promise<void>;
   loadGameState: () => Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }>;
   saveGameState: (state: GameState) => Promise<boolean>;
@@ -111,6 +122,7 @@ interface VkContextValue {
   fetchBalance: () => Promise<Record<string, unknown> | null>; // публичный конфиг баланса
   adminGetBalance: () => Promise<Record<string, unknown> | null>;
   adminSaveBalance: (config: Record<string, unknown>) => Promise<boolean>;
+  adminAdsStats: () => Promise<AdStats | null>;
   // null — запрос не удался (пустой массив — что сообщений действительно нет).
   // Без этого различия панель на сетевой ошибке чистила историю.
   fetchChatMessages: () => Promise<ChatMessage[] | null>;
@@ -136,6 +148,13 @@ interface VkContextValue {
   adminListBans: () => Promise<ChatBan[]>;
   adminBanUser: (vk_user_id: number, days: number, reason?: string) => Promise<boolean>;
   adminUnbanUser: (vk_user_id: number) => Promise<boolean>;
+}
+
+/** Счётчик наградо-рекламы: выдачи по слотам (kind) и по суткам, сутки — UTC. */
+export interface AdStats {
+  kinds: { kind: string; claims: number; players: number; gold: number; xp: number; potions: number; shards: number; last: string | null }[];
+  days: { day: string; kind: string; claims: number; players: number }[];
+  last24: { claims: number; players: number };
 }
 
 export interface ChatBan {
@@ -334,6 +353,9 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const [cloudDetail, setCloudDetail] = useState("");
   const [diag, setDiag] = useState("");
   const [initStage, setInitStage] = useState("Запуск приложения…");
+  const [adReady, setAdReady] = useState(false);
+  const [adMutedUntil, setAdMutedUntil] = useState(0);
+  const [bootAt] = useState(() => Date.now());
   const stateRevision = useRef(0);
   const saveQueue = useRef<{ state: GameState; waiters: Array<(saved: boolean) => void> } | null>(null);
   const saveRunning = useRef(false);
@@ -551,6 +573,32 @@ export function VkProvider({ children }: { children: ReactNode }) {
     if (navigator.share) await navigator.share({ title: "Бездна Idle", text }).catch(() => undefined);
   };
 
+  /* Каталог вознаграждаемых роликов VK отдаёт только по запросу, поэтому доступность
+     проверяем сами: до паузы после запуска — тишина (ролик на старте не приносит
+     денег), потом раз в минуту, чтобы кнопка погасла, когда пул пуст. */
+  const checkRewardedAds = async (): Promise<boolean> => {
+    if (!inVk) return false;
+    const res = await bridge.send("VKWebAppCheckNativeAds", { ad_format: "reward" }).catch(() => null) as { result?: boolean } | null;
+    const ok = Boolean(res?.result);
+    setAdReady(ok);
+    return ok;
+  };
+
+  useEffect(() => {
+    if (!inVk) return undefined;
+    const wait = Math.max(1000, bootAt + AD_UNLOCK_MS - Date.now());
+    const t = window.setTimeout(() => void checkRewardedAds(), wait);
+    return () => window.clearTimeout(t);
+  }, [inVk, bootAt]);
+
+  useEffect(() => {
+    if (!inVk) return undefined;
+    const t = window.setInterval(() => {
+      if (Date.now() - bootAt >= AD_UNLOCK_MS) void checkRewardedAds();
+    }, 60_000);
+    return () => window.clearInterval(t);
+  }, [inVk, bootAt]);
+
   const showRewardedAd = async (rewardKind: string): Promise<RewardGrant | null> => {
     if (!inVk || !launchParams) return null;
     const result = await bridge.send("VKWebAppShowNativeAds", { ad_format: "reward" }).catch(() => null);
@@ -561,9 +609,19 @@ export function VkProvider({ children }: { children: ReactNode }) {
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
       body: JSON.stringify({ event_id: eventId, reward_kind: rewardKind }),
     }).catch(() => null);
-    if (!claim?.ok) return null;
-    const payload = await claim.json().catch(() => null) as { granted?: boolean; reward?: RewardGrant | null } | null;
-    return payload?.granted && payload.reward ? payload.reward : null;
+    if (!claim?.ok) {
+      // «Лимит выбран» или «удваивать нечего»: гасим слоты на минуту, иначе игрок
+      // крутит ролик впустую и получает пустоту вместо награды.
+      if (claim?.status === 429 || claim?.status === 409) setAdMutedUntil(Date.now() + 60_000);
+      return null;
+    }
+    const payload = await claim.json().catch(() => null) as { granted?: boolean; reward?: RewardGrant | null; remaining?: number } | null;
+    if (!payload?.granted || !payload.reward) return null;
+    // Сервер сказал, что лимит выбран весь, — прячем слоты, не дожидаясь отказа.
+    if (payload.remaining === 0) setAdMutedUntil(Date.now() + 60_000);
+    // Пул роликов после показа мог опустеть — обновляем доступность сразу.
+    void checkRewardedAds();
+    return { ...payload.reward, remaining: payload.remaining };
   };
 
   const syncProfile = async (profile: { classId: ClassId; level: number; power: number }) => {
@@ -826,6 +884,15 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  const adminAdsStats = async (): Promise<AdStats | null> => {
+    if (!isAdmin || !launchParams) return null;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/admin/ads`, {
+      headers: { "x-vk-launch-params": launchParams },
+    }), 8000).catch(() => null);
+    if (!response?.ok) return null;
+    return await response.json().catch(() => null) as AdStats | null;
+  };
+
   // ---- Чат ----
   const fetchChatMessages = async (): Promise<ChatMessage[] | null> => {
     if (!launchParams) return null;
@@ -1009,7 +1076,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

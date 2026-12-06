@@ -1,0 +1,120 @@
+{
+  "cell": {
+    "w": 240,
+    "h": 240
+  },
+  "boltCell": {
+    "w": 288,
+    "h": 144
+  },
+  "rarities": {
+    "0": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    },
+    "1": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    },
+    "2": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    },
+    "3": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    },
+    "4": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    },
+    "5": {
+      "orb": {
+        "file": "orb.png",
+        "frames": 1,
+        "cell": {
+          "w": 240,
+          "h": 240
+        }
+      },
+      "bolt": {
+        "file": "bolt.png",
+        "frames": 3,
+        "cell": {
+          "w": 288,
+          "h": 144
+        }
+      }
+    }
+  }
+}

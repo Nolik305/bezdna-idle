@@ -275,7 +275,7 @@ function CloudConflictSheet({ open, onClose }: { open: boolean; onClose: () => v
 function Shell() {
   const { s, cloudBooted, cloudUnreachable, playOffline } = useGame();
   const { cloudConflict } = useVk();
-  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active || s.modal?.t === "runpick" ? "run" : "battle");
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active ? "run" : "battle");
   const [conflictOpen, setConflictOpen] = useState(false);
   // Новый конфликт ("" → причина) снова открывает подсказку; закрытая подсказка
   // при том же конфликте не всплывает назойливым повтором.

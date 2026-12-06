@@ -144,10 +144,10 @@ function layout(img, spans, cellW, cellH, opts = {}) {
  * вспышки. Здесь каждый кадр вписан в центр ячейки одним общим масштабом.
  */
 function centered(packed, cellW, cellH, opts = {}) {
-  const { padX = 0.07, padY = 0.14 } = opts;
+  const { padX = 0.07, padY = 0.14, fixedScale = 0 } = opts;
   const boxes = packed.spans.map(([x0, x1]) => alphaBox(packed.img, x0, 0, x1, packed.img.h)).filter(Boolean);
   if (!boxes.length) return null;
-  const scale = Math.min(...boxes.map(b => Math.min(cellW * (1 - 2 * padX) / b.w, cellH * (1 - 2 * padY) / b.h)));
+  const scale = fixedScale > 0 ? fixedScale : Math.min(...boxes.map(b => Math.min(cellW * (1 - 2 * padX) / b.w, cellH * (1 - 2 * padY) / b.h)));
   const stride = cellW * boxes.length;
   const out = new Uint8Array(stride * cellH * 4);
   const report = [];
@@ -354,30 +354,54 @@ for (const { name, meta, img, spans } of mobPrepared) {
     built.report.map(r => `[${r.x},${r.y} ${r.w}x${r.h}] m=${r.margins.join("/")}`).join(" "));
 }
 
-// Снаряд мага — те же свежие кадры: вспышка на выходе и стрела в полёте. Два
-// кадра играют одним ленточным файлом (bolt.png), клиент перебирает их steps().
-{
-  const frames = ["bullet/Sprite-0006.png", "bullet/Sprite-0007.png"].map(mageImg);
-  const packed = packFrames(frames, 8);
-  const cell = { w: 192, h: 128 };
-  const built = centered(packed, cell.w, cell.h);
-  check("hero/mage/bolt.png", built);
-  encode(path.join(OUT, "hero/mage/bolt.png"), cell.w * built.frames, cell.h, built.out);
-  console.log(`hero/mage/bolt.png: ${built.frames} кадра scale=${built.scale.toFixed(3)}`,
-    built.report.map(r => `[${r.x},${r.y} ${r.w}x${r.h}] m=${r.margins.join("/")}`).join(" "));
-}
-
-const PROJECTILES = {
-  "hero/archer/arrow.png": ["archer_arrow_1796439031872_96e882c8.png", 192, 64, 0.55],
+/* =========================================================================
+   Шар-фамильяр. Один кадр кружит вокруг героя, три остальных летят в цель:
+   набор привязан к редкости оружия (0 белое, 1 зелёное, 2 синее, 3 фиолетовое,
+   4 золотое, 5 красное — те же цвета, что RARITY в data.ts), поэтому снаряд
+   больше не зависит от класса: прежние bolt.png у мага и arrow.png у лучника
+   из сборки убраны.
+   Кадр-«орб» в наборах лежит не на одном месте (у зелёного он последний), так
+   что состав задан списками файлов, а не «первый кадр — это шар».
+   Масштаб один на все шесть редкостей: иначе шар разного цвета был бы разного
+   размера на экране, хотя CSS задаёт один и тот же слот.
+   ========================================================================= */
+const ORBS = {
+  0: { orb: "1.png", bolt: ["2.png", "3.png", "4.png"] },
+  1: { orb: "44.png", bolt: ["11.png", "22.png", "33.png"] },
+  2: { orb: "q1.png", bolt: ["q2.png", "q3.png", "q4.png"] },
+  3: { orb: "e1.png", bolt: ["e2.png", "e3.png", "e4.png"] },
+  4: { orb: "s1.png", bolt: ["s2.png", "s3.png", "s4.png"] },
+  5: { orb: "w1.png", bolt: ["w2.png", "w3.png", "w4.png"] },
 };
-for (const [target, [src, w, h, base]] of Object.entries(PROJECTILES)) {
-  const img = decode(path.join(GEN, src));
-  keyOut(img, "magenta");
-  const built = layout(img, partition(img, 1), w, h, { padX: 0.03, padY: 0.12, baseline: base });
-  check(target, built);
-  encode(path.join(OUT, target), w, h, built.out);
-  console.log(`${target}: ${built.report.map(r => `[${r.x},${r.y} ${r.w}x${r.h}] m=${r.margins.join("/")}`).join(" ")}`);
+const ORB_CELL = { w: 240, h: 240 }, BOLT_CELL = { w: 288, h: 144 };
+const ORB_PAD = { orb: [0.05, 0.05], bolt: [0.05, 0.08] };
+const orbPack = Object.entries(ORBS).map(([r, set]) => [
+  r,
+  { orb: packFrames([decode(path.join(SRC, "orb", r, set.orb))], 0), bolt: packFrames(set.bolt.map(f => decode(path.join(SRC, "orb", r, f))), 8) },
+]);
+// Насколько влезает самый крупный силуэт: минимум по всем кадрам всех редкостей.
+const fitScale = (packed, cell, [padX, padY]) => Math.min(...packed.spans.map(([x0, x1]) => {
+  const b = alphaBox(packed.img, x0, 0, x1, packed.img.h);
+  return b ? Math.min(cell.w * (1 - 2 * padX) / b.w, cell.h * (1 - 2 * padY) / b.h) : Infinity;
+}));
+const orbScale = Math.min(...orbPack.map(([, p]) => fitScale(p.orb, ORB_CELL, ORB_PAD.orb)));
+const boltScale = Math.min(...orbPack.map(([, p]) => fitScale(p.bolt, BOLT_CELL, ORB_PAD.bolt)));
+const orbMan = { cell: ORB_CELL, boltCell: BOLT_CELL, rarities: {} };
+for (const [r, p] of orbPack) {
+  const dir = path.join(OUT, "orb", r);
+  fs.mkdirSync(dir, { recursive: true });
+  const built = {};
+  for (const [kind, cell, pad] of [["orb", ORB_CELL, ORB_PAD.orb], ["bolt", BOLT_CELL, ORB_PAD.bolt]]) {
+    const b = centered(p[kind], cell.w, cell.h, { padX: pad[0], padY: pad[1], fixedScale: kind === "orb" ? orbScale : boltScale });
+    check(`orb/${r}/${kind}.png`, b);
+    encode(path.join(dir, `${kind}.png`), cell.w * b.frames, cell.h, b.out);
+    built[kind] = { file: `${kind}.png`, frames: b.frames, cell };
+    console.log(`orb/${r}/${kind}: ${b.frames} кадр(ов) scale=${(kind === "orb" ? orbScale : boltScale).toFixed(3)}`,
+      b.report.map(x => `[${x.x},${x.y} ${x.w}x${x.h}] m=${x.margins.join("/")}`).join(" "));
+  }
+  orbMan.rarities[r] = built;
 }
+fs.writeFileSync(path.join(OUT, "orb/animations.json"), JSON.stringify(orbMan, null, 2));
 
 fs.writeFileSync(path.join(OUT, "mobs/wolf/animations.json"), JSON.stringify(mobMan, null, 2));
 if (warn.length) {

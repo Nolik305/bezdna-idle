@@ -63,6 +63,36 @@ button { touch-action: manipulation; }
   50% { opacity: 0.95; transform: scale(1.12); }
 }
 
+/* ---- арена ----
+   Картинка нарочно не целая сцена, а её нижняя часть (камень-круг с руной):
+   арена — горизонтальная полоса ~2:1, от портретного арта остался бы только
+   верхний край. Позиция 30% кладёт круг под ноги обоим бойцам, так что цифра
+   урона падает в центр руны; при 100% остался бы лишь передний край камня.
+   Сам url приходит из BattleStage инлайн-стилем: сборка идёт с base: "./",
+   и путь, зашитый в CSS, разрешался бы относительно dist/assets/, то есть на
+   хостинге пол просто не загрузился бы. Затемнение — отдельным слоем, а не
+   фоном этого узла: иначе оно легло бы под картинку, а не поверх неё, и
+   верхний край резал бы панель видимой границей арта. */
+.arena-floor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: 50% 30%;
+}
+.arena-floor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg,
+    rgba(20, 26, 35, 0.96) 0%,
+    rgba(20, 26, 35, 0.62) 17%,
+    rgba(11, 14, 19, 0.28) 46%,
+    rgba(11, 14, 19, 0.50) 76%,
+    rgba(11, 14, 19, 0.76) 100%);
+}
+
 /* ---- panels & buttons ---- */
 .panel {
   background: linear-gradient(180deg, rgba(26, 34, 48, 0.92), rgba(20, 26, 35, 0.92));
@@ -128,8 +158,12 @@ button { touch-action: manipulation; }
   50% { transform: translateY(-4px); }
 }
 .anim-battle-idle { animation: battleIdle 1.8s ease-in-out infinite; }
-.anim-lunge-right { animation: lungeR 0.42s ease-out; }
-.anim-lunge-left { animation: lungeL 0.42s ease-out; }
+
+/* Попадание важнее «дыхания»: оба правила пишут в одно свойство animation, и
+   без этой связки тряска проигрывала каскад — тварь без спрайтовой ленты, у
+   которой idle висит на том же узле, не дёргалась вовсе (замер в браузере: ни
+   одного animationstart у моба). Классы навешиваются вместе в punch(). */
+.anim-battle-idle.anim-shake { animation: shakeHit 0.28s ease-in-out; }
 
 @keyframes popIn {
   from { opacity: 0; transform: scale(0.9) translateY(10px); }

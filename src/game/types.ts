@@ -31,6 +31,8 @@ export interface Enemy {
   dmg: number;
   as: number;
   boss: boolean;
+  /** Страж на волне отбитого босса (хп ×2.2): на арене отличается своим шаром. */
+  elite?: boolean;
   gold: number;
   xp: number;
   /**
@@ -268,7 +270,6 @@ export interface RunS {
   hp: number;
   maxHp: number;
   cds: Record<string, number>;
-  relics: Record<string, number>; // id -> rank
   bosses: number;
   /** Сколько зелий из пояса уже выпито в этом забеге (RUN_POTION_CHARGES). */
   potUses: number;
@@ -280,8 +281,7 @@ export type Modal =
   | { t: "offline"; gold: number; xp: number; sec: number }
   | { t: "levelup"; level: number }
   | { t: "activity" }
-  | { t: "runpick"; options: string[] }
-  | { t: "runover"; wave: number; shards: number; win: boolean };
+  | { t: "runover"; wave: number; shards: number; win: boolean; fled?: boolean };
 
 export interface Toast { id: number; text: string; kind: "info" | "gold" | "loot" | "warn" | "gem"; }
 
@@ -509,6 +509,9 @@ export interface GameState {
   run: RunS; // рогалик-режим «Экспедиция» / «Портал Бездны»
   shards: number; // осколки бездны — мета-валюта
   meta: Record<string, number>; // мета-апгрейды (Алтарь)
+  // Зеркало рекламного бюджета: день выдачи и счётчик по слотам. Нужна только
+  // кнопке, чтобы не дразнить роликом там, где сервер уже ответил 429.
+  adClaims?: { day: string; kinds: Record<string, number> };
   bestWave: number;
   // «Стена»: сколько смертей подряд случилось без заметного продвижения вперёд
   // (bestSeen — самая дальняя волна гибели). Нужен, чтобы намекнуть игроку,
@@ -604,7 +607,6 @@ export type Action =
   | { type: "ABANDON_RUN" }
   | { type: "RUN_CAST"; id: string }
   | { type: "RUN_USE_POTION" }
-  | { type: "RUN_PICK"; id: string }
   | { type: "RUN_CLOSE" }
   | { type: "BUY_META"; id: string }
   | { type: "BUY_GODSTONE" }
@@ -621,7 +623,7 @@ export type Action =
   | { type: "ATLAS_UP"; id: string }
   | { type: "PARTY_START"; tier: number; bots?: PartyBotProfile[] }
   | { type: "PARTY_CLOSE" }
-  | { type: "CLAIM_AD_OFFLINE"; gold: number; xp: number }
+  | { type: "CLAIM_AD"; kind: string; gold?: number; xp?: number; potions?: number; shards?: number }
   | { type: "CLAIM_ACTIVITY" }
   | { type: "CLAIM_SEASON_TIER"; idx: number }
   | { type: "CRAFT"; id: string }

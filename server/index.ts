@@ -5,6 +5,7 @@ import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
 import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress } from "./state-simulator.ts";
+import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
 
 // Load .env into process.env so the server does not depend on pm2/process manager env_file.
 try {
@@ -117,9 +118,21 @@ function countDuel(userId: number) {  const day = new Date().toISOString().slice
     for (const [key, value] of duelDaily) { if (value.day !== day) duelDaily.delete(key); }
   }
 }
-const REWARDED_AD_REWARDS = {
-  offline_bonus: { gold: 2000, xp: 500 },
+/*---- Реклама: whitelist слотов ----
+   Ключ = reward_kind. Раньше любой незнакомый kind молча падал в offline_bonus,
+   то есть подписанный запрос с выдуманным названием получал золото из крана
+   2000/500. Теперь вне списка — 400. Оффлайн-слот намеренно без сумм: их
+   считает сервер по запомненному окну простоя, иначе «меня не было 8 часов»
+   после десяти минут захода превращается в фарм. */
+type AdSlot = { daily: number; cooldownSec: number; potions?: number; shards?: number };
+const REWARDED_AD_REWARDS: Record<string, AdSlot> = {
+  offline_bonus: { daily: 1, cooldownSec: 60 },
+  potions: { daily: 2, cooldownSec: 60, potions: 3 },
+  shards: { daily: 3, cooldownSec: 60, shards: 10 },
 };
+// Выдач на игрока в сутки по всем слотам вместе: потолок держит и спам одной
+// кнопки, и перебор по списку kind'ов.
+const AD_DAILY_TOTAL = 8;
 /*---- Гильдия: потолок общей цели ----
    target задаёт владелец и награда больше от него не зависит, но лимит всё равно
    нужен: вклад в цель идёт из клиентских дельт, а огромная цель = вечная
@@ -872,40 +885,82 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && req.url === "/api/rewards/claim") {
       const body = await readBody(req);
       const eventId = String(body.event_id || "");
-      const rewardKind = String(body.reward_kind || "offline_bonus").slice(0, 40);
+      const rewardKind = String(body.reward_kind || "").slice(0, 40);
+      const slot = REWARDED_AD_REWARDS[rewardKind];
       if (!crypto.randomUUID || !/^[0-9a-f-]{36}$/i.test(eventId)) return json(res, 400, { error: "invalid_event_id" });
+      if (!slot) return json(res, 400, { error: "unknown_reward_kind" });
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        const player = await client.query("SELECT vk_user_id FROM players WHERE vk_user_id = $1 FOR UPDATE", [id]);
+        const player = await client.query(
+          "SELECT state->'offline' AS offline FROM players WHERE vk_user_id = $1 FOR UPDATE",
+          [id],
+        );
         if (!player.rowCount) {
           await client.query("ROLLBACK");
           return json(res, 404, { error: "player_not_found" });
         }
+        // Один запрос на весь бюджет: суточный тотал по всем слотам, потолок слота, кулдаун слота.
         const limits = await client.query(`
-          SELECT COUNT(*)::int AS total, EXTRACT(EPOCH FROM (now() - MAX(created_at)))::int AS since_last
+          SELECT COUNT(*)::int AS used,
+                 COUNT(*) FILTER (WHERE reward->>'kind' = $2)::int AS in_slot,
+                 EXTRACT(EPOCH FROM (now() - MAX(created_at) FILTER (WHERE reward->>'kind' = $2)))::int AS since_last
           FROM reward_events
-          WHERE vk_user_id = $1 AND kind = 'rewarded_ad' AND reward->>'kind' = $2 AND created_at > now() - interval '24 hours'
+          WHERE vk_user_id = $1 AND kind = 'rewarded_ad' AND created_at > now() - interval '24 hours'
         `, [id, rewardKind]);
-        const total = limits.rows[0]?.total || 0;
-        const sinceLast = limits.rows[0]?.since_last;
-        if (total >= 5) {
+        const row = limits.rows[0] || { used: 0, in_slot: 0, since_last: null };
+        const remaining = Math.max(0, AD_DAILY_TOTAL - row.used);
+        if (remaining <= 0) {
           await client.query("ROLLBACK");
-          return json(res, 429, { error: "ad_daily_limit", limit: 5 });
+          return json(res, 429, { error: "ad_budget_exhausted", remaining: 0 });
         }
-        if (sinceLast != null && sinceLast < 300) {
+        if (row.in_slot >= slot.daily) {
           await client.query("ROLLBACK");
-          return json(res, 429, { error: "ad_cooldown", retry_after: 300 - sinceLast });
+          return json(res, 429, { error: "ad_daily_limit", remaining });
         }
-        const reward = REWARDED_AD_REWARDS[rewardKind] || REWARDED_AD_REWARDS.offline_bonus;
+        const sinceLast = row.since_last;
+        if (sinceLast != null && sinceLast < slot.cooldownSec) {
+          await client.query("ROLLBACK");
+          return json(res, 429, { error: "ad_cooldown", retry_after: slot.cooldownSec - sinceLast, remaining });
+        }
+        let reward: { gold?: number; xp?: number; potions?: number; shards?: number };
+        if (rewardKind === "offline_bonus") {
+          const off = player.rows[0].offline;
+          const sec = Number(off?.sec) || 0;
+          const paid = Number(off?.adPaid) || 0;
+          const gold = Math.round(Number(off?.gold) || 0);
+          const xp = Math.round(Number(off?.xp) || 0);
+          const ageMs = Date.now() - (Number(off?.at) || 0);
+          // Удваивать можно свежий уход: недельной давности окно — это награда за
+          // прошлую жизнь, а не за этот простой.
+          const fresh = ageMs >= 0 && ageMs < 24 * 3600_000;
+          if (sec < OFFLINE_MIN_SEC || !fresh || paid >= 1 || gold <= 0 || xp <= 0) {
+            await client.query("ROLLBACK");
+            return json(res, 409, { error: "no_offline_grant" });
+          }
+          reward = { gold, xp };
+          await client.query(`
+            UPDATE players
+            SET state = jsonb_set(state, '{offline,adPaid}', to_jsonb(1))
+            WHERE vk_user_id = $1
+          `, [id]);
+        } else {
+          reward = {};
+          if (slot.potions) reward.potions = slot.potions;
+          if (slot.shards) reward.shards = slot.shards;
+        }
         const result = await client.query(`
           INSERT INTO reward_events (event_id, vk_user_id, kind, reward)
           VALUES ($1, $2, 'rewarded_ad', $3::jsonb)
           ON CONFLICT (event_id) DO NOTHING
           RETURNING event_id
-        `, [eventId, id, JSON.stringify({ kind: rewardKind })]);
+        `, [eventId, id, JSON.stringify({ kind: rewardKind, ...reward })]);
         await client.query("COMMIT");
-        return json(res, result.rowCount ? 201 : 409, { granted: Boolean(result.rowCount), reward: result.rowCount ? reward : null });
+        return json(res, result.rowCount ? 201 : 409, {
+          granted: Boolean(result.rowCount),
+          reward: result.rowCount ? reward : null,
+          remaining: Math.max(0, remaining - (result.rowCount ? 1 : 0)),
+        });
       } catch (error) {
         await client.query("ROLLBACK");
         throw error;
@@ -1644,7 +1699,20 @@ const server = http.createServer(async (req, res) => {
         console.log(`[settle] user=${id} corrections:`, settleResult.corrections);
       }
       const offlineSeconds = (now - savedState.lastSeen) / 1000;
-      const offlineIncome = getOfflineIncome(settleResult.state, Math.max(0, offlineSeconds));
+      const cappedOfflineSec = Math.min(OFFLINE_CAP_SEC, Math.max(0, Math.round(offlineSeconds)));
+      const offlineIncome = getOfflineIncome(settleResult.state, cappedOfflineSec);
+      // Запоминаем окно простоя на сервере: reward-эндпоинт платит «×2 за рекламу»
+      // по этой записи, а не по цифре из запроса — иначе клиент может принести
+      // восьмичасовой офлайн, которого никогда не было. Пишем только настоящий уход
+      // (не меньше OFFLINE_MIN_SEC): автосейв каждые четверть минуты иначе стёр бы
+      // окно ещё до того, как игрок досмотрит ролик.
+      if (cappedOfflineSec >= OFFLINE_MIN_SEC) {
+        await pool.query(`
+          UPDATE players
+          SET state = jsonb_set(state, '{offline}', $2::jsonb, true)
+          WHERE vk_user_id = $1
+        `, [id, JSON.stringify({ sec: cappedOfflineSec, gold: offlineIncome.gold, xp: offlineIncome.xp, at: now })]);
+      }
       return json(res, 200, {
         state: settleResult.state,
         revision: newRevision,
@@ -1670,6 +1738,44 @@ const server = http.createServer(async (req, res) => {
         }
         console.warn(`[admin] sessions revoked admin=${id} target=${target} count=${revoked}`);
         return json(res, 200, { ok: true, revoked });
+      }
+
+      // Счётчик rewarded-ads. У VK нет серверного postback'а за показ, так что
+      // это единственный точный источник по выдачам; показы и eCPM смотрятся в
+      // кабинете рекламы. kind пишется как его прислал клиент, поэтому сюда же
+      // падают и попытки выдумать слот (белого списка reward_kind пока нет).
+      if (req.method === "GET" && req.url === "/api/admin/ads") {
+        const kinds = await pool.query(`
+          SELECT COALESCE(reward->>'kind', '?') AS kind,
+                 COUNT(*)::int AS claims,
+                 COUNT(DISTINCT vk_user_id)::int AS players,
+                 COALESCE(SUM((reward->>'gold')::int), 0)::int AS gold,
+                 COALESCE(SUM((reward->>'xp')::int), 0)::int AS xp,
+                 COALESCE(SUM((reward->>'potions')::int), 0)::int AS potions,
+                 COALESCE(SUM((reward->>'shards')::int), 0)::int AS shards,
+                 to_char(MAX(created_at), 'YYYY-MM-DD HH24:MI') AS last
+            FROM reward_events
+           WHERE kind = 'rewarded_ad'
+           GROUP BY 1
+           ORDER BY claims DESC`);
+        const days = await pool.query(`
+          SELECT to_char(created_at::date, 'MM-DD') AS day,
+                 COALESCE(reward->>'kind', '?') AS kind,
+                 COUNT(*)::int AS claims,
+                 COUNT(DISTINCT vk_user_id)::int AS players
+            FROM reward_events
+           WHERE kind = 'rewarded_ad' AND created_at > now() - interval '14 days'
+           GROUP BY 1, 2
+           ORDER BY 1 DESC, claims DESC`);
+        const last24 = await pool.query(`
+          SELECT COUNT(*)::int AS claims, COUNT(DISTINCT vk_user_id)::int AS players
+            FROM reward_events
+           WHERE kind = 'rewarded_ad' AND created_at > now() - interval '24 hours'`);
+        return json(res, 200, {
+          kinds: kinds.rows,
+          days: days.rows,
+          last24: last24.rows[0] ?? { claims: 0, players: 0 },
+        });
       }
 
       // Прочитать конфиг баланса

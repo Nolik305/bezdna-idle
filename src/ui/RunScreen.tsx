@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK } from "../game/data";
-import { fmt, runStats, featureUnlocked } from "../game/logic";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY } from "../game/data";
+import { fmt, runStats, featureUnlocked, orbRarity, abyssPressure, abyssHeldDepth } from "../game/logic";
 import { Icon, Bar, SectionTitle, Overlay } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
+import { AdButton } from "./AdButton";
 
 /* ---------- модалка итогов забега ---------- */
 function RunOverModal() {
@@ -20,13 +21,15 @@ function RunOverModal() {
         <div className="relative">
           <div className="w-16 h-16 mx-auto mb-3 rounded-full grid place-items-center border-2 anim-float"
             style={{ borderColor: c + "66", color: c, background: c + "14", boxShadow: `0 0 24px ${c}44` }}>
-            <Icon n={m.win ? "trophy" : "skull"} className="w-8 h-8" />
+            <Icon n={m.win ? "trophy" : m.fled ? "gate" : "skull"} className="w-8 h-8" />
           </div>
           <h2 className="font-display text-2xl text-outline mb-1" style={{ color: c }}>
-            {m.win ? (portal ? "ПОРТАЛ ПОКОРЁН!" : "БЕЗДНА ПОКОРЕНА!") : (portal ? "ПОРТАЛ ВЫПЛЮНУЛ ТЕБЯ" : "ЗАБЕГ ОКОНЧЕН")}
+            {m.win ? (portal ? "ПОРТАЛ ПОКОРЁН!" : "БЕЗДНА ПОКОРЕНА!") : m.fled ? (portal ? "ТЫ ВЫШЕЛ ИЗ ПОРТАЛА" : "ЗАБЕГ ПРЕРВАН") : (portal ? "ПОРТАЛ ВЫПЛЮНУЛ ТЕБЯ" : "ЗАБЕГ ОКОНЧЕН")}
           </h2>
           <p className="text-dim text-xs mb-4">
-            {m.win ? "Все 20 волн позади. Такое не забывают." : `Ты пал на волне ${m.wave}. Бездна подождёт.`}
+            {m.win ? "Все 20 волн позади. Такое не забывают."
+              : m.fled ? `Дистанция — волна ${m.wave}. Награда унесена, Кровь на входе сгорела.`
+              : `Ты пал на волне ${m.wave}. Бездна подождёт.`}
           </p>
           <div className="flex justify-center gap-3 mb-5">
             <div className="panel px-4 py-3">
@@ -34,12 +37,22 @@ function RunOverModal() {
               <div className="text-[10px] text-dim">волна</div>
             </div>
             {portal ? (
-              <div className="panel px-4 py-3">
-                <div className="font-display text-lg flex items-center gap-1" style={{ color: "#ff4d6d" }}>
-                  <Icon n="gate" className="w-4 h-4" />{m.win ? "+сет" : "лут"}
+              <>
+                <div className="panel px-4 py-3">
+                  <div className="font-display text-lg flex items-center gap-1" style={{ color: "#ff4d6d" }}>
+                    <Icon n="gate" className="w-4 h-4" />{m.win ? "+сет" : "лут"}
+                  </div>
+                  <div className="text-[10px] text-dim">{m.win ? "Сет Бездны + 15 кр." : "что успел унести"}</div>
                 </div>
-                <div className="text-[10px] text-dim">{m.win ? "Сет Бездны + 15 кр." : "что успел унести"}</div>
-              </div>
+                {/* Премия за давление: спуск выше держателя платит осколками даже
+                    тогда, когда до финала герой не дошёл. */}
+                {m.shards > 0 && (
+                  <div className="panel px-4 py-3">
+                    <div className="font-display text-lg text-mana flex items-center gap-1"><Icon n="shard" className="w-4 h-4" filled />{fmt(m.shards)}</div>
+                    <div className="text-[10px] text-dim">за давление</div>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="panel px-4 py-3">
                 <div className="font-display text-lg text-mana flex items-center gap-1"><Icon n="shard" className="w-4 h-4" filled />{fmt(m.shards)}</div>
@@ -49,7 +62,9 @@ function RunOverModal() {
           </div>
           <button onClick={() => d({ type: "RUN_CLOSE" })} className="btn btn-gold w-full py-3.5 text-[15px]">ВЕРНУТЬСЯ</button>
           <p className="text-[10px] text-dim/70 mt-2">
-            {portal ? "Сет Бездны уже в рюкзаке. Надень — почувствуй мощь." : "Осколки трать в Алтаре — бонусы остаются навсегда."}
+            {portal ? (m.win ? "Сет Бездны уже в рюкзаке. Надень — именно он держит глубину."
+              : "Кусок сета отдаёт только полный проход; с боссов — как повезёт.")
+              : "Осколки трать в Алтаре — бонусы остаются навсегда."}
           </p>
         </div>
       </div>
@@ -68,6 +83,10 @@ function ActiveRun() {
   const portal = R.kind === "portal";
   const accent = portal ? "#ff4d6d" : "#3fd0b6";
   const runTier = portal ? ZONES.length - 1 : Math.min(Math.floor((R.wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
+  // Давление видно изнутри забега: игрок должен понимать, на сколько волн его
+  // хватит, а не узнавать это по факту смерти на двенадцатой.
+  const press = portal ? abyssPressure(s, R.depth) : null;
+  const pressColor = !press ? "#8797ab" : press.pull > 0.3 ? "#e5484d" : press.pull > 0.15 ? "#f0b429" : "#4ade80";
 
   return (
     <div className="flex flex-col gap-3">
@@ -101,14 +120,24 @@ function ActiveRun() {
           <span className="font-display text-[13px] tracking-wide" style={{ color: accent }}>
             {portal ? "ВНУТРИ ПОРТАЛА" : "РАЗЛОМ БЕЗДНЫ"}
           </span>
-          <span className="text-[10px] text-dim italic">фарм на паузе</span>
+          {press ? (
+            <span className="text-[10px] tabular-nums" style={{ color: pressColor }}>
+              давление −{Math.round(press.pull * 100)}% пояса за бой
+            </span>
+          ) : (
+            <span className="text-[10px] text-dim italic">фарм на паузе</span>
+          )}
         </div>
+        {/* Порог шага и id волны обязательны: без канала fx арена узнаёт об ударе
+            только по здоровью, а яд капает каждый тик. Без hpStep на пороге в
+            1 хп шар стреляет 10 раз в секунду вместо реальных ~1 уд/с, а без id
+            тварь не доигрывает смерть и волны сливаются в кашу. */}
         <BattleStage
           tint={accent}
           height="h-48"
           vs="text-dim/25"
-          hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, classId: s.hero.classId, level: s.hero.level }}
-          foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, mobKey: e?.key, boss: e?.boss }}
+          hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, hpStep: Math.max(1, R.maxHp * 0.05), classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
+          foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
         />
         <div className="relative px-4 pb-3">
           {e && (
@@ -166,7 +195,9 @@ function ActiveRun() {
       </div>
 
       <button onClick={() => d({ type: "ABANDON_RUN" })} className="btn btn-dark w-full py-2.5 text-[12px] flex items-center justify-center gap-1.5 text-dim">
-        <Icon n="x" className="w-4 h-4" />{portal ? "Сбежать из Портала (лут с собой)" : "Сдаться (половина осколков)"}
+        {/* Портал платит и за недойденную глубину: кнопка обязана говорить
+            сколько именно, иначе «сбежать с лутом» обещает больше, чем отдаёт. */}
+        <Icon n="x" className="w-4 h-4" />{portal ? `Сбежать из Портала (награда ×${Math.round(PORTAL_RETREAT_PAY * 100)}% дистанции)` : "Сдаться (половина осколков)"}
       </button>
     </div>
   );
@@ -179,6 +210,15 @@ function StartScreen() {
   const hasBlood = s.blood > 0;
   const portalOpen = featureUnlocked(s, "portal");
   const depth = Math.min(selectedDepth, s.portalDepth);
+  /* Русские формы: «2 куска», а не «2 кусок» — счётчик висит в панели давления. */
+  const plural = (n: number, forms: [string, string, string]) =>
+    n % 10 === 1 && n % 100 !== 11 ? forms[0] : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? forms[1] : forms[2];
+  // Держатель — надетый Сет Бездны, а не уровень героя: выбор глубины обязан
+  // показывать стену до входа, а не после смерти на двенадцатой волне.
+  const heldDepth = abyssHeldDepth(s);
+  const sel = abyssPressure(s, depth);
+  const selPull = sel.pull;
+  const selNeed = sel.need;
   // Этапы Экспедиции: открыты до expeditionDepth, ключ — руна нужного тира.
   const openTier = Math.min(Math.max(1, s.expeditionDepth ?? 1), EXPEDITION_MAX_TIER);
   const [selectedTier, setSelectedTier] = useState(openTier);
@@ -197,8 +237,8 @@ function StartScreen() {
             <h2 className="font-display text-xl text-fog text-outline">ЭКСПЕДИЦИЯ В БЕЗДНУ</h2>
           </div>
           <p className="text-[12px] text-dim leading-relaxed mb-3">
-            Эндгейм-лестница: 20 волн, босс каждые 5. После каждого босса — выбор Дара.
-            С боссов капают ресурсы зоны этапа и опыт питомцу. Этап открывается руной из Мастерской.
+            Эндгейм-лестница: 20 волн, босс каждые 5. С боссов капают 5 осколков,
+            ресурсы зоны этапа и опыт питомцу. Этап открывается руной из Мастерской.
             Падёшь — забег сгорает, но осколки остаются.
           </p>
           <div className="flex gap-3 mb-4">
@@ -277,17 +317,40 @@ function StartScreen() {
               <div className="mb-2">
                 <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}/{PORTAL_MAX_DEPTH}</div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {/* Было Math.min(portalDepth, 8): лестница открывалась дальше,
-                      престиж платил эссенцией за каждую пройденную глубину, а
-                      кнопки кончались на восьмой — глубины 9+ оставались
-                      закрытым контентом, и замер симулятора (он бегает portalDepth)
-                      описывал забег, который игрок начать не может. */}
-                  {Array.from({ length: s.portalDepth }, (_, index) => index + 1).map(level => (
-                    <button key={level} onClick={() => setSelectedDepth(level)}
-                      className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : "border-line/60 text-dim"}`}>
-                      БЕЗДНА {level}
-                    </button>
-                  ))}
+                  {/* Ступени выше держателя помечены ценой боя: без маркировки
+                      глубина выглядит «ещё одной кнопкой», а не стеной, и игрок
+                      узнаёт про держателя уже по факту смерти на 12-й волне. */}
+                  {/* Кнопки — до s.portalDepth, без Math.min(..., 8): лестница
+                      открывалась дальше, престиж платил эссенцией за каждую
+                      пройденную глубину, а кнопки кончались на восьмой — глубины
+                      9+ оставались закрытым контентом, и замер симулятора (он
+                      бегает portalDepth) описывал забег, который игрок начать не
+                      может. */}
+                  {Array.from({ length: s.portalDepth }, (_, index) => index + 1).map(level => {
+                    const p = abyssPressure(s, level);
+                    const beyond = level > heldDepth;
+                    return (
+                      <button key={level} onClick={() => setSelectedDepth(level)}
+                        className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : beyond ? "border-[#e5484d55] text-[#e5484d]/85" : "border-line/60 text-dim"}`}>
+                        БЕЗДНА {level}
+                        {beyond && <span className="block text-[8px] opacity-75">−{Math.round(p.pull * 100)}% за бой</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 border border-line/60 rounded-lg px-2.5 py-2">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="text-dim">Давление Бездны {depth}</span>
+                    <span className="font-display tabular-nums" style={{ color: selPull > 0.3 ? "#e5484d" : selPull > 0.15 ? "#f0b429" : "#4ade80" }}>
+                      −{Math.round(selPull * 100)}% пояса за бой
+                    </span>
+                  </div>
+                  <p className="text-[9px] text-dim/80 mt-1">
+                    Сет держит глубину до {Math.floor(heldDepth)}.{" "}
+                    {selNeed > 0
+                      ? `Нужно ещё ${selNeed} ${plural(selNeed, ["кусок", "куска", "кусков"])} комплекта, иначе спуск оплачивается здоровьем.`
+                      : "Ниже держателя — безопасно; кусок сета доносит лестницу глубже."}
+                  </p>
                 </div>
               </div>
               <button onClick={() => d({ type: "START_RUN", kind: "portal", depth })} className="btn btn-ember w-full py-3.5 text-[15px] flex items-center justify-center gap-2">
@@ -327,7 +390,11 @@ export function RunScreen() {
 
       {/* Алтарь */}
       <div className="panel p-3">
-        <SectionTitle icon="shard" right={<span className="text-[10px] text-mana flex items-center gap-1"><Icon n="shard" className="w-3.5 h-3.5" filled />{fmt(s.shards)}</span>}>
+        <SectionTitle icon="shard" right={<span className="text-[10px] text-mana flex items-center gap-1.5">
+          <Icon n="shard" className="w-3.5 h-3.5" filled />{fmt(s.shards)}
+          {/* Осколки тратятся здесь же, рядом и слот: игрок видит и счёт, и цену ролика. */}
+          <AdButton kind="shards" hint="Досмотреть ролик: +10 осколков бездны" />
+        </span>}>
           АЛТАРЬ БЕЗДНЫ
         </SectionTitle>
         <p className="text-[10px] text-dim mb-2.5">Постоянные бонусы за осколки. Работают везде — и в фарме, и в забегах.</p>

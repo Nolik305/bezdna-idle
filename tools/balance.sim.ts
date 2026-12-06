@@ -128,10 +128,7 @@ function report(s: GameState, day: number, hours: number) {
 /** Политика игрока: тратит всё, бегает забеги, жмёт кнопки. */
 function applyPolicy(s: GameState, t: number): GameState {
   // модалки закрывает даже пассивный игрок, иначе стойка стоит на паузе
-  if (s.modal?.t === "runpick") {
-    const options = (s.modal as { options?: string[] }).options || [];
-    if (options.length) s = act(s, { type: "RUN_PICK", id: options[Math.floor(rnd() * options.length)] });
-  } else if (s.modal?.t === "runover") {
+  if (s.modal?.t === "runover") {
     s = act(s, { type: "RUN_CLOSE" });
   } else if (s.modal && s.modal.t !== "class") {
     s = act(s, { type: "CLOSE_MODAL" });

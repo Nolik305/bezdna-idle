@@ -1,7 +1,8 @@
 import { readFileSync, existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode } from "../../tools/sprites/png.mjs";
-import { HERO_SHEETS, MOB_SHEETS, animDef, sheetUrl, type SheetSet } from "./spriteAnims";
+import { RARITY } from "./data";
+import { HERO_SHEETS, MOB_SHEETS, animDef, boltSheet, orbSheet, sheetUrl, type SheetSet } from "./spriteAnims";
 
 /* =========================================================================
    Ленты должны влезать в свои ячейки: кадр, вышедший за границу, нарезается
@@ -94,5 +95,59 @@ describe("конфиг лент", () => {
     // walk есть только у мобов: герой на чужой стороне обязан получить idle.
     expect(sheetUrl(mage, "walk")).toBe(sheetUrl(mage, "idle"));
     expect(animDef(mage, "walk")!.loop).toBe(true);
+  });
+});
+
+/* =========================================================================
+   Шар-фамильяр живёт вне HERO_SHEETS/MOB_SHEETS: набор выбирается по редкости
+   оружия, а не по классу. Проверка та же — файлы на месте, кадры герметичны,
+   цвет совпадает с палитрой предметов, иначе «легендарка» стреляет серым.
+   ========================================================================= */
+
+const RARITIES = RARITY.map((_, i) => i);
+
+describe("шар-фамильяр", () => {
+  it("каждая редкость ведёт к существующим лентам и своему цвету", () => {
+    for (const r of RARITIES) {
+      const orb = orbSheet(r);
+      const bolt = boltSheet(r);
+      expect(existsSync(rel(orb.url)), orb.url).toBe(true);
+      expect(existsSync(rel(bolt.url)), bolt.url).toBe(true);
+      expect(orb.glow, orb.url).toBe(RARITY[r].color);
+      expect(bolt.glow, bolt.url).toBe(RARITY[r].color);
+    }
+  });
+
+  it("редкость вне палитры красится белым, а не ломает рендер", () => {
+    expect(orbSheet(9).glow).toBe(RARITY[0].color);
+    expect(boltSheet(-1).glow).toBe(RARITY[0].color);
+  });
+
+  it("json описывает те же ячейки, что и код", () => {
+    const man = JSON.parse(readFileSync(rel("orb/animations.json"), "utf8"));
+    expect(man.boltCell).toEqual(boltSheet(0).cell);
+    for (const r of RARITIES) {
+      expect(man.rarities[String(r)].orb.cell, `orb/${r}`).toEqual(orbSheet(r).cell);
+      expect(man.rarities[String(r)].bolt.frames, `orb/${r}`).toBe(boltSheet(r).frames);
+    }
+  });
+
+  it("кадры шара и кометы не вылезают за свои ячейки", () => {
+    for (const r of RARITIES) {
+      for (const sheet of [orbSheet(r), boltSheet(r)]) {
+        const file = rel(sheet.url);
+        const first = box(file, sheet.cell, 0);
+        expect(first.w, sheet.url).toBe(sheet.cell.w * sheet.frames);
+        expect(first.h, sheet.url).toBe(sheet.cell.h);
+        for (let i = 0; i < sheet.frames; i++) {
+          const { box: b } = box(file, sheet.cell, i);
+          expect(b.w, `${sheet.url} #${i} пустой`).toBeGreaterThan(0);
+          expect(b.x, `${sheet.url} #${i} прилип к левому краю`).toBeGreaterThan(0);
+          expect(b.y, `${sheet.url} #${i} прилип к верху}`).toBeGreaterThan(0);
+          expect(b.x + b.w, `${sheet.url} #${i} вылез вправо`).toBeLessThan(sheet.cell.w);
+          expect(b.y + b.h, `${sheet.url} #${i} вылез вниз}`).toBeLessThan(sheet.cell.h);
+        }
+      }
+    }
   });
 });

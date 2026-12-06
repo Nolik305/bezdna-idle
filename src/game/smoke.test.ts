@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame, reducer, getStats, runStats, respawnTime, atlasPoints, atlasPointsForHeroLevel, atlasPointsSpent } from "./logic";
-import { SKILLS, PASSIVES, ASCENDANCIES, SETS, RELICS, SHOP, META, ATLAS_NODES, UNLOCK } from "./data";
+import { SKILLS, PASSIVES, ASCENDANCIES, SETS, SHOP, META, ATLAS_NODES, UNLOCK } from "./data";
 
 const tick = (s: any, dt = 0.1) => reducer(s, { type: "TICK", dt } as any);
 const hasNaN = (obj: any): boolean => {
@@ -54,9 +54,6 @@ describe("smoke: roguelike run", () => {
     s = reducer(s, { type: "START_RUN", kind: "exp" });
     for (let i = 0; i < 100000; i++) {
       s = tick(s, 0.1);
-      if (s.modal?.t === "runpick") {
-        s = reducer(s, { type: "RUN_PICK", id: s.modal.options[0] });
-      }
       if (s.modal?.t === "runover") {
         s = reducer(s, { type: "RUN_CLOSE" });
         break;
@@ -82,7 +79,6 @@ describe("smoke: roguelike run", () => {
     expect(s.run.active).toBe(true);
     for (let i = 0; i < 80000; i++) {
       s = tick(s, 0.1);
-      if (s.modal?.t === "runpick") s = reducer(s, { type: "RUN_PICK", id: s.modal.options[0] });
       if (s.modal?.t === "runover") { s = reducer(s, { type: "RUN_CLOSE" }); break; }
       if (hasNaN(s)) throw new Error("NaN in portal: " + JSON.stringify(s.run));
     }

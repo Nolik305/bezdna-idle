@@ -40,18 +40,25 @@
   to { transform: translateX(var(--sp-to, -100%)); }
 }
 
-/* Снаряд летит от героя к врагу поверх арены. Кадры (вспышка на выходе → стрела
-   в полёте) перебираются сдвигом фона, а не лентой: transform занят полётом. */
+/* Снаряд летит от шара-фамильяра к врагу поверх арены. Концы траектории приходят
+   из BattleStage живыми координатами: шар кружит, поэтому точка выстрела каждый
+   раз своя. Кадры (сгусток → стрела → росчерк) перебираются сдвигом фона, а не
+   лентой: transform занят полётом. */
 @keyframes boltFly {
-  0% { left: 20%; opacity: 0; transform: translateY(-50%) scale(0.7); }
-  18% { opacity: 1; }
+  0% { left: var(--bx0, 22%); top: var(--by0, 42%); opacity: 0; transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(0.7); }
+  20% { opacity: 1; }
   82% { opacity: 1; }
-  100% { left: 66%; opacity: 0; transform: translateY(-50%) scale(1.05); }
+  100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(1.05); }
 }
 
+/* Отрезки держат один сдвиг ровно треть полёта: шаги прописаны здесь, а не
+   через steps(), иначе steps(N) делит путь на N равных частей и попадает в
+   середины между кадрами (позиция фона растянута на N-1 шагов). Согласовано с
+   boltSheet().frames в spriteAnims.ts: поменял число кадров — правь и здесь. */
 @keyframes boltFrames {
-  0%, 49.99% { background-position: 0% 50%; }
-  50%, 100% { background-position: 100% 50%; }
+  0%, 33.32% { background-position: 0% 50%; }
+  33.33%, 66.65% { background-position: 50% 50%; }
+  66.66%, 100% { background-position: 100% 50%; }
 }
 
 .sprite-bolt {
@@ -63,4 +70,67 @@
   /* Значение по умолчанию; BattleStage перекрывает его той же константой FLIGHT,
      из которой считается и задержка реакции цели. */
   animation: boltFly 0.18s ease-in forwards;
+}
+
+/* Комета твари летит в другую сторону, поэтому ленту разворачиваем зеркально:
+   росчерк раскрывается по ходу полёта, а не против него. */
+.bolt-foe { --bflip: -1; }
+
+/* ---- Фамильяр ----
+   Узел .orb — точка нулевого размера в центре спрайта: она катится по эллипсу, и
+   BattleStage снимает с неё координаты выстрела. Внутренний .orb-core отвечает
+   за выпад при выстреле — две анимации на одном элементе дрались бы за transform.
+   Обратная половина орбиты меньше и прозрачнее: настоящая глубина потребовала бы
+   переставлять спрайт под узел шара. */
+.orb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 6;
+  pointer-events: none;
+  animation: orbPath 4.6s linear infinite;
+}
+
+.orb-core {
+  position: absolute;
+  left: -1.1rem;
+  top: -1.1rem;
+  width: 2.2rem;
+  height: 2.2rem;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.orb-fire { animation: orbFire 0.34s ease-out; }
+
+/* Шар твари зеркален героину: орбита в другую фазу (мобы стоят справа и смотрят
+   влево), иначе обе стороны дышат синхронно и сцена выглядит застывшей. */
+.orb-foe { --odir: -1; animation-delay: -2.3s; }
+
+/* Эллипс несимметричен: наружу (к краю арены) шар уходит на 3.05rem, к центру
+   арены — только на 1.55rem. Так два фамильяра не толкаются посередине, где
+   летают числа урона, а ширина орбиты остаётся прежней и не вылезает за панель
+   (от центра героя до края панели 4.25rem, у шара там 3.05 + 1.1rem).
+   Углы 0/45/90… = c + a·cos, где c = −0.75rem, a = 2.3rem. */
+@keyframes orbPath {
+  0% { transform: translate(calc(var(--odir, 1) * 1.55rem), 0) scale(1); opacity: .95; }
+  12.5% { transform: translate(calc(var(--odir, 1) * 0.88rem), -0.95rem) scale(.9); opacity: .85; }
+  25% { transform: translate(calc(var(--odir, 1) * -0.75rem), -1.35rem) scale(.8); opacity: .7; }
+  37.5% { transform: translate(calc(var(--odir, 1) * -2.38rem), -0.95rem) scale(.85); opacity: .78; }
+  50% { transform: translate(calc(var(--odir, 1) * -3.05rem), 0) scale(.95); opacity: .9; }
+  62.5% { transform: translate(calc(var(--odir, 1) * -2.38rem), 0.72rem) scale(1.08); opacity: 1; }
+  75% { transform: translate(calc(var(--odir, 1) * -0.75rem), 1.02rem) scale(1.15); opacity: 1; }
+  87.5% { transform: translate(calc(var(--odir, 1) * 0.88rem), 0.72rem) scale(1.05); opacity: 1; }
+  100% { transform: translate(calc(var(--odir, 1) * 1.55rem), 0) scale(1); opacity: .95; }
+}
+
+/* Выстрел: резкий выпад в сторону цели, откат мягче и короче. Знак
+   --odir разворачивает выпад у шара твари — герой стреляет вправо. */
+@keyframes orbFire {
+  0% { transform: translateX(0) scale(1); }
+  22% { transform: translateX(calc(var(--odir, 1) * 0.95rem)) scale(1.16); }
+  55% { transform: translateX(calc(var(--odir, 1) * -0.3rem)) scale(.93); }
+  100% { transform: translateX(0) scale(1); }
 }

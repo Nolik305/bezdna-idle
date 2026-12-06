@@ -1,3 +1,4 @@
+import { RARITY } from "./data";
 import type { ClassId } from "./types";
 
 /* =========================================================================
@@ -103,6 +104,14 @@ export function mobSheet(key: string, boss: boolean): SheetSet | null {
   return MOB_SHEETS[key] ?? null;
 }
 
+/** Сколько секунд держать убитую тварь на сцене: без ленты смерти — ноль, и
+    сцена меняет моба сразу. Нужен там, где hp цели не виден (ферма). */
+export function mobDeathMs(key: string | undefined, boss: boolean): number {
+  const set = key ? MOB_SHEETS[key] : null;
+  const d = set && !boss ? set.anims.death : null;
+  return d ? animDuration(d) * 1000 : 0;
+}
+
 /** Какую ленту реально показывать: нет удара — стойку, а не пустоту. */
 export function resolveAnim(set: SheetSet, name: AnimName): AnimName | null {
   if (set.anims[name]) return name;
@@ -122,23 +131,38 @@ export function sheetUrl(set: SheetSet, name: AnimName): string | null {
   return `${SPRITE_BASE}${set.dir}/${set.anims[key]?.file ?? `${key}.png`}`;
 }
 
-/** Снаряд дальнобойного класса: летит от героя к врагу между кадрами удара. */
-export interface BoltSheet {
+/**
+ * Шар-фамильяр и его снаряд. Набор выбирается по редкости оружия: тот же ряд
+ * цветов, что у рамок предметов, поэтому «золотая» пуля не летит фиолетовым.
+ * Один кадр — сам шар (он кружит вокруг героя), три кадра — комета в полёте.
+ */
+export interface OrbSheet {
   url: string;
-  /** Два кадра — вспышка на выходе и стрела в полёте; один — статичная картинка. */
+  /** У шара один кадр: кружит его CSS, а не лента. */
   frames: number;
   cell: { w: number; h: number };
-  /** Свечение под снаряд: у героини фиолетовая бездна, у лучника — ice-синий. */
   glow: string;
 }
 
-const BOLTS: Partial<Record<ClassId, BoltSheet>> = {
-  mage: { url: `${SPRITE_BASE}sprites/anims/hero/mage/bolt.png`, frames: 2, cell: { w: 192, h: 128 }, glow: "rgba(168,85,247,.85)" },
-  archer: { url: `${SPRITE_BASE}sprites/anims/hero/archer/arrow.png`, frames: 1, cell: { w: 192, h: 64 }, glow: "rgba(76,195,255,.8)" },
-};
+export interface BoltSheet {
+  url: string;
+  /** Три кадра кометы: выход, полёт, раскрытие. */
+  frames: number;
+  cell: { w: number; h: number };
+  glow: string;
+}
 
-export function boltSheet(classId: ClassId): BoltSheet | null {
-  return BOLTS[classId] ?? null;
+const ORB_CELL = { w: 240, h: 240 };
+const BOLT_CELL = { w: 288, h: 144 };
+
+const orbGlow = (rarity: number) => RARITY[rarity]?.color ?? RARITY[0].color;
+
+export function orbSheet(rarity: number): OrbSheet {
+  return { url: `${SPRITE_BASE}sprites/anims/orb/${rarity}/orb.png`, frames: 1, cell: ORB_CELL, glow: orbGlow(rarity) };
+}
+
+export function boltSheet(rarity: number): BoltSheet {
+  return { url: `${SPRITE_BASE}sprites/anims/orb/${rarity}/bolt.png`, frames: 3, cell: BOLT_CELL, glow: orbGlow(rarity) };
 }
 
 /** Длительность анимации в секундах — нужна, чтобы тряска не ломала ритм. */

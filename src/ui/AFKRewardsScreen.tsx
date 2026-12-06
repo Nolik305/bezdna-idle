@@ -2,6 +2,7 @@ import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
 import { fmt, offlineRates } from "../game/logic";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC, OFFLINE_SHARE } from "../game/data";
+import { AdButton } from "./AdButton";
 
 const hrs = (sec: number) => `${Math.floor(sec / 3600)}ч ${Math.floor((sec % 3600) / 60)}м`;
 
@@ -85,12 +86,19 @@ export function AFKRewardsScreen() {
             заходе Бездна выдаст накопленное в окне награды.
           </p>
         )}
+        {/* Удвоение живо не только в модалке: сразу после запуска реклама не
+            показывается, поэтому игрок добирает окно здесь. */}
+        {lastSec > 0 && (
+          <div className="mt-2.5">
+            <AdButton kind="offline_bonus" full label="УДВОИТЬ ДОЛЮ" hint="Досмотреть ролик: получить это же окно ещё раз" />
+          </div>
+        )}
         <div className="text-[8px] text-dim mt-2">Сеанс в игре: {hrs(sessionSec)}</div>
       </div>
 
       <div className="panel p-3 text-center">
         <p className="text-[9px] text-dim">
-          💡 В окне награды можно удвоить золото и опыт за рекламу — удвоение подтверждает сервер
+          💡 Удвоение подтверждает сервер: он платит по тому окну простоя, которое сам запомнил, и только один раз за окно
         </p>
       </div>
     </div>

@@ -281,7 +281,7 @@ export type Modal =
   | { t: "offline"; gold: number; xp: number; sec: number }
   | { t: "levelup"; level: number }
   | { t: "activity" }
-  | { t: "runover"; wave: number; shards: number; win: boolean; fled?: boolean };
+  | { t: "runover"; wave: number; shards: number; win: boolean; fled?: boolean; record?: number };
 
 export interface Toast { id: number; text: string; kind: "info" | "gold" | "loot" | "warn" | "gem"; }
 

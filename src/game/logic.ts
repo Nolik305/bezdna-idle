@@ -8,6 +8,8 @@ import {
   ABYSS_PIECE_ILVL_BONUS_CAP, ABYSS_PRESSURE_FLOOR, ABYSS_PRESSURE_SLOPE, ABYSS_PRESSURE_CAP,
   ABYSS_SUSTAIN_SLOPE, ABYSS_SUSTAIN_FLOOR,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS,
+  PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
+  PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY,
   GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
@@ -1395,6 +1397,18 @@ export function abyssSustain(st: GameState): number {
   return Math.max(ABYSS_SUSTAIN_FLOOR, 1 - over * ABYSS_SUSTAIN_SLOPE);
 }
 
+/** Цена входа в Портал в каплях Крови Демона: глубина дороже, фарм низа дешёв. */
+export function portalEntryCost(depth: number): number {
+  const d = Math.min(Math.max(1, Math.floor(depth)), PORTAL_MAX_DEPTH);
+  return 1 + Math.floor((d - 1) / PORTAL_BLOOD_STEP);
+}
+
+/** Шанс капли Крови с босса Портала: дорогой вход должен хотя бы частично кормить сам себя. */
+export function portalBloodChance(depth: number): number {
+  const d = Math.min(Math.max(1, Math.floor(depth)), PORTAL_MAX_DEPTH);
+  return PORTAL_BLOOD_DROP_BASE + (d - 1) * PORTAL_BLOOD_DROP_PER_DEPTH;
+}
+
 /**
  * Добыча Сета Бездны. Сет — семь слотов, а Портал дарил случайную вещь на каждом
  * боссе: до пяти красных предметов за забег, четыре из которых — лестница копий
@@ -1814,7 +1828,7 @@ function runKill(st: GameState) {
           if (melted) toast(st, `Худшие копии переплавлены — осколки +${melted * ABYSS_DUP_SHARDS}`, "gem");
         } else abyssDuplicate(st);
       }
-      if (Math.random() < 0.08) { gainBlood(st); toast(st, "Кровь Демона! Портал зовёт снова", "gem"); }
+      if (Math.random() < portalBloodChance(st.run.depth)) { gainBlood(st); toast(st, "Кровь Демона! Портал зовёт снова", "gem"); }
     } else if (Math.random() < 0.3) {
       st.uidSeq += 1;
       giveItem(genItem(ilvl, 2, st.hero.classId, rs.luck, st.uidSeq));
@@ -1877,9 +1891,10 @@ function runEnemyHit(st: GameState) {
 /**
  * Победа в Портале: гарантированный кусок Сета Бездны, шанс вещи сета Атласа и
  * подъём лестницы. Вынесено из подсчёта награды: забег теперь платит и за
- * дистанцию, а за полный проход — дополнительно.
+ * дистанцию, а за полный проход — дополнительно. Возвращает награду за
+ * первопрохождение ступени (0, если ступень уже пройдена).
  */
-function portalVictory(st: GameState, depth: number, reached: number): void {
+function portalVictory(st: GameState, depth: number, reached: number): number {
   // Финал забега — и есть праздник: свой кусок пройденный Портал отдаёт
   // всегда, а боссы сверху — уже джекпот (PORTAL_SET_DROP_CHANCE).
   const it = abyssPiece(st, portalIlvl(st, reached, depth), reached);
@@ -1915,13 +1930,25 @@ function portalVictory(st: GameState, depth: number, reached: number): void {
   // зачётный проход кампании (один в сутки). Забегов в день десятки, и пока
   // Портал тоже открывал зоны, кампания бежала вдвое быстрее гейта (замер:
   // 3 → 7 зон за два дня, все девять зон к пятому дню).
-  if (depth >= st.portalDepth) st.portalDepth = Math.min(PORTAL_MAX_DEPTH, depth + 1);
+  // Первопрохождение ступени оплачивается один раз: лестница шагает ровно на
+  // одну ступень за победу, значит пропущенную награду не вернуть. Это и ответ
+  // на «нижние ступени — мусор»: дешёвый спуск ниже держателя ничего не даёт,
+  // а рекорд даёт всегда.
+  const fresh = depth >= st.portalDepth && st.portalDepth < PORTAL_MAX_DEPTH;
+  const record = fresh ? PORTAL_RECORD_GEMS * depth : 0;
+  if (record > 0) st.hero.gems += record;
+  // Каждые несколько рекордных ступеней Портал возвращает каплю крови, иначе
+  // подъём кормит только ценой входа и лестница встанет на середине.
+  if (fresh && depth % PORTAL_RECORD_BLOOD_EVERY === 0) gainBlood(st);
+  if (fresh) st.portalDepth = Math.min(PORTAL_MAX_DEPTH, depth + 1);
+  return record;
 }
 
 function endRun(st: GameState, win: boolean, abandoned = false): GameState {
   const reached = st.run.wave;
   const kind = st.run.kind;
   let shards = 0;
+  let record = 0;
   if (kind === "exp") {
     // Этапы Экспедиции щедрее: множители на шарды, золото и опыт за волны.
     const tier = Math.min(Math.max(1, st.run.depth), EXPEDITION_MAX_TIER);
@@ -1961,12 +1988,12 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     const over = Math.max(0, depth - abyssHeldDepth(st));
     shards = Math.round(Math.min(PORTAL_PRESSURE_SHARD_STEPS, over) * PORTAL_PRESSURE_SHARDS * ratio);
     if (shards > 0) st.shards += shards;
-    if (win) portalVictory(st, depth, reached);
+    if (win) record = portalVictory(st, depth, reached);
   }
   if (win) st.totals.runWins = (st.totals.runWins || 0) + 1;
   st.bestWave = Math.max(st.bestWave, reached);
   st.run = { ...st.run, active: false, enemy: null };
-  st.modal = { t: "runover", wave: reached, shards, win, fled: abandoned };
+  st.modal = { t: "runover", wave: reached, shards, win, fled: abandoned, record };
   const label = kind === "portal" ? "Портал" : "Экспедиция";
   toast(st, win ? `${label} пройден! Бездна впечатлена` : `${label} оборвался на волне ${reached}`, win ? "gem" : "warn");
   return st;
@@ -2491,7 +2518,7 @@ function startRunFrom(s: GameState, kind: "exp" | "portal", depth: number): Game
     ...s, hero: { ...s.hero }, run: { ...newRun(kind, depth) },
     battle: { ...s.battle, paused: true, log: [...s.battle.log] },
   };
-  if (kind === "portal") st.blood -= 1;
+  if (kind === "portal") st.blood -= portalEntryCost(depth);
   const rs = runStats(st);
   st.run.maxHp = rs.maxHp;
   st.run.hp = rs.maxHp;
@@ -3035,16 +3062,20 @@ export function reducer(s: GameState, a: Action): GameState {
         toast(st0, `Портал откроется в акте ${UNLOCK.portal}`, "warn");
         return st0;
       }
-      if (kind === "portal" && s.blood < 1) {
-        const st0 = { ...s };
-        toast(st0, "Нужна Кровь Демона — выбивай боссов в Экспедиции", "warn");
-        return st0;
-      }
       const depth = kind === "portal"
         ? Math.min(Math.max(1, a.depth || 1), Math.max(1, s.portalDepth))
         // Экспедиция: ключ — руна этапа. Этап определяется тиром руны в инвентаре
         // (или a.depth из UI), ниже свежим сейвам инициализируем expeditionDepth.
         : Math.min(Math.max(1, a.depth || 1), Math.max(1, s.expeditionDepth ?? 1), EXPEDITION_MAX_TIER);
+      // Цена входа зависит от глубины, поэтому проверяем её уже после того, как
+      // глубина ограничена открытой лестницей.
+      const bloodCost = kind === "portal" ? portalEntryCost(depth) : 0;
+      if (bloodCost > 0 && s.blood < bloodCost) {
+        const st0 = { ...s };
+        const word = bloodCost === 1 ? "каплю" : bloodCost < 5 ? "капли" : "капель";
+        toast(st0, `Нужна ещё ${bloodCost} ${word} Крови Демона — выбивай боссов в Экспедиции`, "warn");
+        return st0;
+      }
       const needTier = EXPEDITION_TIERS.find(t => t.tier === depth) ?? EXPEDITION_TIERS[0];
       if (kind === "exp" && depth > 1) {
         // «Ключ» этапа: скрафченная руна нужного тира. Потребляем её на входе.

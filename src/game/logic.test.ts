@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS } from "./data";
-import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain } from "./logic";
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS } from "./data";
+import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalEntryCost, portalBloodChance } from "./logic";
 import type { BaseSlot, GameState } from "./types";
 
 /**
@@ -2177,6 +2177,84 @@ describe("Давление Бездны: Портал держит надеты�
     expect(out.shards).toBe(0);
     const risky = dive(geared(0), 7, 20, 1e9, false);
     expect(risky.shards).toBeGreaterThan(0);
+  });
+});
+
+describe("Портал стоит крови по глубине, а первопрохождение платит один раз", () => {
+  /** Лестница открыта ровно до `top`, сета нет, крови столько, сколько нужно. */
+  const ladder = (top: number, blood = 99): GameState => {
+    let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 24;
+    s.zones = 8;
+    s.blood = blood;
+    s.portalDepth = top;
+    s.campaign = { ...s.campaign, reached: UNLOCK.portal };
+    s.activity = { ...s.activity, lastClaimDate: todayStr() };
+    s.modal = null;
+    return s;
+  };
+
+  /** Победа без прогона всего забега: волна финишная, у твари 1 хп — один тик. */
+  const clear = (s0: GameState, depth: number): GameState => {
+    const rs = runStats(s0);
+    const st: GameState = {
+      ...s0,
+      modal: null,
+      run: {
+        ...s0.run, active: true, kind: "portal", depth, wave: RUN_WAVES, bosses: 3, heroT: 99, enemyT: 0,
+        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
+      },
+    };
+    return reducer(st, { type: "TICK", dt: 0.1 });
+  };
+
+  it("ступени VIII и XV дороже на каплю и на две", () => {
+    expect(portalEntryCost(1)).toBe(1);
+    expect(portalEntryCost(PORTAL_BLOOD_STEP)).toBe(1);
+    expect(portalEntryCost(PORTAL_BLOOD_STEP + 1)).toBe(2);
+    expect(portalEntryCost(PORTAL_MAX_DEPTH)).toBe(3);
+    // Шанс крови обязан расти вместе с ценой, иначе глубокий спуск не кормит сам себя.
+    expect(portalBloodChance(PORTAL_MAX_DEPTH)).toBeGreaterThan(portalBloodChance(1) * 2);
+  });
+
+  it("со старта списывается цена ступени, а не одна капля", () => {
+    const rich = reducer(ladder(20, 5), { type: "START_RUN", kind: "portal", depth: 15 } as any);
+    expect(rich.run.active).toBe(true);
+    expect(rich.blood).toBe(5 - portalEntryCost(15));
+    // Двух капель на три не хватает: отказ, а не бесплатный вход в дорогой спуск.
+    const poor = reducer(ladder(20, 2), { type: "START_RUN", kind: "portal", depth: 15 } as any);
+    expect(poor.run.active).toBe(false);
+    expect(poor.blood).toBe(2);
+  });
+
+  it("первопрохождение ступени оплачивается один раз и не повторяется", () => {
+    const d = 5;
+    const before = ladder(d);
+    const won = clear(before, d);
+    expect(won.portalDepth).toBe(d + 1);
+    expect((won.modal as { record?: number } | null)?.record).toBe(PORTAL_RECORD_GEMS * d);
+    // Та же ступень при открытой выше лестнице — рекорд снят, остаётся база прохода.
+    const opened = ladder(d + 1);
+    const again = clear(opened, d);
+    expect(again.portalDepth).toBe(d + 1);
+    expect((again.modal as { record?: number } | null)?.record ?? 0).toBe(0);
+    expect((won.hero.gems ?? 0) - (before.hero.gems ?? 0))
+      .toBe((again.hero.gems ?? 0) - (opened.hero.gems ?? 0) + PORTAL_RECORD_GEMS * d);
+  });
+
+  it("каплю крови Портал возвращает за каждую четвёртую рекордную ступень", () => {
+    const four = ladder(4);
+    expect(four.totals.blood - clear(four, 4).totals.blood).toBe(-1);
+    const five = ladder(5);
+    expect(clear(five, 5).totals.blood - five.totals.blood).toBe(0);
+  });
+
+  it("дно лестницы рекорда не даёт: дальше открывать нечего", () => {
+    const bottom = ladder(PORTAL_MAX_DEPTH);
+    const won = clear(bottom, PORTAL_MAX_DEPTH);
+    expect(won.portalDepth).toBe(PORTAL_MAX_DEPTH);
+    expect((won.modal as { record?: number } | null)?.record ?? 0).toBe(0);
   });
 });
 

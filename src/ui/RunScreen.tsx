@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY } from "../game/data";
-import { fmt, runStats, featureUnlocked, orbRarity, abyssPressure, abyssHeldDepth } from "../game/logic";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY } from "../game/data";
+import { fmt, runStats, featureUnlocked, orbRarity, abyssPressure, abyssHeldDepth, portalEntryCost } from "../game/logic";
 import { Icon, Bar, SectionTitle, Overlay } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
@@ -50,6 +50,15 @@ function RunOverModal() {
                   <div className="panel px-4 py-3">
                     <div className="font-display text-lg text-mana flex items-center gap-1"><Icon n="shard" className="w-4 h-4" filled />{fmt(m.shards)}</div>
                     <div className="text-[10px] text-dim">за давление</div>
+                  </div>
+                )}
+                {/* Первопрохождение ступени: платит один раз и больше никогда. */}
+                {!!m.record && (
+                  <div className="panel px-4 py-3 border" style={{ borderColor: "#f0b42955" }}>
+                    <div className="font-display text-lg flex items-center gap-1 text-mana">
+                      <Icon n="gem" className="w-4 h-4" filled />+{fmt(m.record)}
+                    </div>
+                    <div className="text-[10px] text-dim">первопроход</div>
                   </div>
                 )}
               </>
@@ -219,6 +228,11 @@ function StartScreen() {
   const sel = abyssPressure(s, depth);
   const selPull = sel.pull;
   const selNeed = sel.need;
+  const bloodCost = portalEntryCost(depth);
+  // Рекорд снимается ровно один раз: ступень считается первопрохождением, пока
+  // выбрана открытая вершина лестницы (ниже — уже пройдено, выше — не войти).
+  const freshRung = depth === s.portalDepth && s.portalDepth < PORTAL_MAX_DEPTH;
+  const recordPay = freshRung ? PORTAL_RECORD_GEMS * depth : 0;
   // Этапы Экспедиции: открыты до expeditionDepth, ключ — руна нужного тира.
   const openTier = Math.min(Math.max(1, s.expeditionDepth ?? 1), EXPEDITION_MAX_TIER);
   const [selectedTier, setSelectedTier] = useState(openTier);
@@ -299,7 +313,8 @@ function StartScreen() {
           <p className="text-[12px] text-dim leading-relaxed mb-3">
             Тот же рогалик, но злее: твари Бездны, жирнее золото, а с боссов падает
             <b style={{ color: "#ff4d6d" }}> Сет Бездны</b> (редкость «Бездна») — 7 вещей с бонусом за комплект.
-            Победа даёт <b className="text-mana">15 кристаллов</b> и ещё одну вещь сета.
+            Кристаллы платят за <b className="text-mana">пройденную дистанцию</b>, кусок сета — только за полный
+            проход, а первопрохождение ступени оплачивается отдельно и навсегда.
           </p>
           {!portalOpen ? (
             // Гейт похода: Портал открывается актом IV, а не «когда накопал крови».
@@ -329,11 +344,14 @@ function StartScreen() {
                   {Array.from({ length: s.portalDepth }, (_, index) => index + 1).map(level => {
                     const p = abyssPressure(s, level);
                     const beyond = level > heldDepth;
+                    const cleared = level < s.portalDepth;
+                    const price = portalEntryCost(level);
                     return (
                       <button key={level} onClick={() => setSelectedDepth(level)}
                         className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : beyond ? "border-[#e5484d55] text-[#e5484d]/85" : "border-line/60 text-dim"}`}>
-                        БЕЗДНА {level}
+                        БЕЗДНА {level}{cleared && <span className="text-[8px] opacity-70"> ✓</span>}
                         {beyond && <span className="block text-[8px] opacity-75">−{Math.round(p.pull * 100)}% за бой</span>}
+                        {price > 1 && <span className="block text-[8px] opacity-70">кровь ×{price}</span>}
                       </button>
                     );
                   })}
@@ -351,10 +369,20 @@ function StartScreen() {
                       ? `Нужно ещё ${selNeed} ${plural(selNeed, ["кусок", "куска", "кусков"])} комплекта, иначе спуск оплачивается здоровьем.`
                       : "Ниже держателя — безопасно; кусок сета доносит лестницу глубже."}
                   </p>
+                  {/* Рекорд — единственная причина спускаться ниже держателя:
+                      дешёвый фарм дна лестницы больше ничего не даёт. */}
+                  <p className="text-[9px] text-dim/80 mt-1">
+                    {freshRung
+                      ? <>Первопрохождение Бездны {depth} оплатит <b className="text-mana">+{recordPay} кристаллов</b>{depth % PORTAL_RECORD_BLOOD_EVERY === 0 ? " и каплю Крови Демона" : ""}. Дальше ступени не переживают себя.</>
+                      : <>Бездна {depth} уже пройдена: первопрохождение оплачено, остался только платёж за дистанцию.</>}
+                  </p>
                 </div>
               </div>
-              <button onClick={() => d({ type: "START_RUN", kind: "portal", depth })} className="btn btn-ember w-full py-3.5 text-[15px] flex items-center justify-center gap-2">
-                <Icon n="drop" className="w-4 h-4" filled />ВОЙТИ В ПОРТАЛ {depth} (−1 кровь)
+              <button onClick={() => d({ type: "START_RUN", kind: "portal", depth })} disabled={s.blood < bloodCost}
+                className={`btn btn-ember w-full py-3.5 text-[15px] flex items-center justify-center gap-2 ${s.blood < bloodCost ? "opacity-45 pointer-events-none" : ""}`}>
+                <Icon n="drop" className="w-4 h-4" filled />{s.blood < bloodCost
+                  ? `Нужно ещё ${bloodCost - s.blood} ${plural(bloodCost - s.blood, ["капля", "капли", "капель"])}`
+                  : `ВОЙТИ В ПОРТАЛ ${depth} (−${bloodCost} ${plural(bloodCost, ["капля", "капли", "капель"])})`}
               </button>
             </>
           ) : (

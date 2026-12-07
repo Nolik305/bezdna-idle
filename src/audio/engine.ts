@@ -214,126 +214,295 @@ export function playToastSound(kind: string, force = false): void {
 
 /* ================= фоновая музыка ================= */
 
-// Тёмный эмбиент под Бездну: гул, редкие аккорды ля-минорной сетки, колокольчики.
-const PAD_CHORDS: number[][] = [
-  [110, 130.81, 164.81], // Am
-  [87.31, 110, 130.81], // F
-  [98, 130.81, 164.81], // C/G
-  [82.41, 98, 123.47], // Em
+// Это не гул, а пьеса: 8 тактов в ля-миноре (Am–F–Dm–E) — синкопированный бас,
+// арпеджио восьмыми, мелодия фразами, пэды на аккорд, тихие кик и хэт для пульса.
+// Планировщик с забегом отдаёт ноты Web Audio по абсолютному времени — без
+// дрожания от setTimeout.
+
+const BPM = 80;
+const BEAT = 60 / BPM; // 0.75 с
+const EIGHTH = BEAT / 2;
+const SECTION_EIGHTHS = 64; // 8 тактов по 8 восьмых
+const LOOKAHEAD = 0.4; // секунды планирования вперёд
+
+interface Chord {
+  root: number; // бас-нота, Гц
+  pad: number[]; // пэд-войсинги
+  arp: number[]; // тон арпеджио снизу вверх
+}
+
+// Am – F – Dm – E: минор с напряжённой доминантой (G#) — тёмно, но поёт.
+const CHORDS: Chord[] = [
+  { root: 110, pad: [220, 261.63, 329.63], arp: [220, 261.63, 329.63, 440] },
+  { root: 87.31, pad: [174.61, 220, 261.63], arp: [174.61, 220, 261.63, 349.23] },
+  { root: 73.42, pad: [174.61, 220, 293.66], arp: [146.83, 174.61, 220, 293.66] },
+  { root: 82.41, pad: [207.65, 246.94, 329.63], arp: [164.81, 207.65, 246.94, 329.63] },
 ];
-const BELL_NOTES = [440, 523.25, 587.33, 659.25, 783.99, 880];
+
+const ARP_PATTERN = [0, 1, 2, 3, 2, 1, 2, 3];
+
+// Мелодия секции: [восьмая доля 0..63, длительность в битах, частота, Гц].
+const MELODY: Array<[number, number, number]> = [
+  [0, 2, 659.25], [4, 1, 587.33], [6, 1, 523.25],
+  [8, 2, 440],
+  [16, 2, 698.46], [20, 1, 659.25], [22, 1, 587.33],
+  [24, 3, 659.25],
+  [32, 1, 523.25], [34, 1, 587.33], [36, 2, 659.25],
+  [40, 2, 698.46], [44, 2, 659.25],
+  [48, 2, 587.33], [52, 2, 523.25],
+  [56, 2, 493.88], [60, 2, 440],
+];
+const MELODY_BY_POS = new Map<number, { beats: number; freq: number }>(
+  MELODY.map(([pos, beats, freq]) => [pos, { beats, freq }]),
+);
+
+/** Атакующий щипок для арпеджио и баса. */
+function pluck(
+  c: AudioContext,
+  dest: AudioNode,
+  freq: number,
+  t: number,
+  gain: number,
+  dur: number,
+  type: OscillatorType = "triangle",
+  filterFreq = 1500,
+): OscillatorNode {
+  const o = c.createOscillator();
+  const g = c.createGain();
+  const f = c.createBiquadFilter();
+  f.type = "lowpass";
+  f.frequency.value = filterFreq;
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(f);
+  f.connect(g);
+  g.connect(dest);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+  return o;
+}
+
+/** Мелодический голос с вибрато — фразы, а не отдельные блипы. */
+function sing(
+  c: AudioContext,
+  dest: AudioNode,
+  echo: AudioNode,
+  freq: number,
+  t: number,
+  dur: number,
+): OscillatorNode {
+  const o = c.createOscillator();
+  const g = c.createGain();
+  const vib = c.createOscillator();
+  const vibG = c.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(freq, t);
+  vib.frequency.value = 5.2;
+  vibG.gain.value = freq * 0.006;
+  vib.connect(vibG);
+  vibG.connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.085, t + 0.07);
+  g.gain.setValueAtTime(0.085, t + dur * 0.72);
+  g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  o.connect(g);
+  g.connect(dest);
+  g.connect(echo);
+  vib.start(t);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+  vib.stop(t + dur + 0.05);
+  return o;
+}
+
+/** Мягкий кик: синус с быстрым падением тона. */
+function kick(c: AudioContext, dest: AudioNode, t: number): OscillatorNode {
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(92, t);
+  o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+  g.gain.setValueAtTime(0.38, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+  o.connect(g);
+  g.connect(dest);
+  o.start(t);
+  o.stop(t + 0.2);
+  return o;
+}
+
+/** Хэт из короткого шумового буфера через высокочастотный фильтр. */
+function hat(c: AudioContext, dest: AudioNode, noise: AudioBuffer, t: number, gain: number): AudioBufferSourceNode {
+  const s = c.createBufferSource();
+  s.buffer = noise;
+  const f = c.createBiquadFilter();
+  const g = c.createGain();
+  f.type = "highpass";
+  f.frequency.value = 6500;
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  s.connect(f);
+  f.connect(g);
+  g.connect(dest);
+  s.start(t);
+  s.stop(t + 0.06);
+  return s;
+}
+
+/** Колокол с обертоном и эхом — редкий акцент поверх петли. */
+function bell(c: AudioContext, dest: AudioNode, echo: AudioNode, freq: number, t: number): OscillatorNode {
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.055, t + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+  o.connect(g);
+  g.connect(dest);
+  g.connect(echo);
+  o.start(t);
+  o.stop(t + 2.5);
+  return o;
+}
+
+/** Пэд-аккорд: пары слегка расстроенных голосов с медленной атакой. */
+function padChord(
+  c: AudioContext,
+  dest: AudioNode,
+  freqs: number[],
+  t: number,
+  dur: number,
+): OscillatorNode[] {
+  const nodes: OscillatorNode[] = [];
+  for (const f of freqs) {
+    for (const det of [-4, 4]) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = "triangle";
+      o.frequency.value = f;
+      o.detune.value = det;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.032, t + 0.9);
+      g.gain.setValueAtTime(0.032, t + dur * 0.75);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.1);
+      o.connect(g);
+      g.connect(dest);
+      o.start(t);
+      o.stop(t + dur + 1.2);
+      nodes.push(o);
+    }
+  }
+  return nodes;
+}
 
 let musicStop: (() => void) | null = null;
 
 function startMusic(): void {
   const c = ensureCtx();
   if (!c || !musicGain || musicStop) return;
+  // Локальная ссылка: сужение null для модульной переменной не живёт в замыканиях.
+  const out = musicGain;
 
-  const stopFns: (() => void)[] = [];
-  let padTimer: ReturnType<typeof setTimeout> | null = null;
-  let bellTimer: ReturnType<typeof setTimeout> | null = null;
-
-  // Низкий гул: две расстроенные синусоиды через фильтр с медленным «дыханием».
-  const filter = c.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.frequency.value = 280;
-  filter.connect(musicGain);
-  const lfo = c.createOscillator();
-  const lfoGain = c.createGain();
-  lfo.frequency.value = 0.06;
-  lfoGain.gain.value = 60;
-  lfo.connect(lfoGain);
-  lfo.start();
-  for (const f of [55, 82.41]) {
-    const o = c.createOscillator();
-    const g = c.createGain();
-    o.type = "sine";
-    o.frequency.value = f;
-    g.gain.value = 0.06;
-    lfoGain.connect(g.gain);
-    o.connect(g);
-    g.connect(filter);
-    o.start();
-    stopFns.push(() => {
-      try {
-        o.stop();
-        lfo.stop();
-        o.disconnect();
-        g.disconnect();
-      } catch {
-        // Уже остановлено — не страшно.
-      }
-    });
-  }
-  stopFns.push(() => {
-    try {
-      filter.disconnect();
-      lfo.disconnect();
-      lfoGain.disconnect();
-    } catch {
-      // Уже отключено.
-    }
-  });
-
-  // Задержка для колокольчиков: короткое эхо вместо ревера.
+  // Шины: тёплый фильтр пэдов и эхо-отправка для мелодии и колоколов.
+  const padFilter = c.createBiquadFilter();
+  padFilter.type = "lowpass";
+  padFilter.frequency.value = 900;
+  padFilter.connect(musicGain);
   const delay = c.createDelay(1);
-  delay.delayTime.value = 0.42;
+  delay.delayTime.value = 0.38;
   const fb = c.createGain();
-  fb.gain.value = 0.32;
+  fb.gain.value = 0.28;
   delay.connect(fb);
   fb.connect(delay);
   delay.connect(musicGain);
+  const echoSend = c.createGain();
+  echoSend.gain.value = 0.22;
+  echoSend.connect(delay);
 
-  let chordIdx = 0;
-  const schedulePad = () => {
-    const chord = PAD_CHORDS[chordIdx % PAD_CHORDS.length];
-    chordIdx += 1;
-    const t0 = c.currentTime + 0.05;
-    for (const f of chord) {
-      const o = c.createOscillator();
-      const g = c.createGain();
-      o.type = "triangle";
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(0.035, t0 + 3);
-      g.gain.linearRampToValueAtTime(0.035, t0 + 9);
-      g.gain.linearRampToValueAtTime(0.0001, t0 + 13);
-      o.connect(g);
-      g.connect(musicGain!);
-      o.start(t0);
-      o.stop(t0 + 13.5);
+  const noise = c.createBuffer(1, Math.floor(c.sampleRate * 0.1), c.sampleRate);
+  const nd = noise.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+  // Все запланированные источники — чтобы обрывать их при остановке музыки.
+  const live: Array<{ node: AudioScheduledSourceNode; end: number }> = [];
+  const track = (node: AudioScheduledSourceNode, end: number) => {
+    live.push({ node, end });
+  };
+
+  const scheduleEighth = (pos: number, t: number) => {
+    const bar = pos >> 3;
+    const inBar = pos & 7;
+    const chord = CHORDS[bar % CHORDS.length];
+
+    if (inBar === 0) {
+      for (const n of padChord(c, padFilter, chord.pad, t, 4 * BEAT)) track(n, t + 4 * BEAT + 1.2);
+      if (bar % 2 === 1) track(bell(c, out, echoSend, chord.arp[3] * 2, t + EIGHTH), t + 2.6);
     }
-    padTimer = setTimeout(schedulePad, 14_000);
+    track(pluck(c, out, chord.arp[ARP_PATTERN[inBar]], t, 0.05, 0.28), t + 0.35);
+    track(hat(c, out, noise, t, inBar % 2 === 0 ? 0.055 : 0.03), t + 0.07);
+    if (inBar === 0 || inBar === 4) track(kick(c, out, t), t + 0.25);
+    // Синкопированный бас: корень, пауза, корень, квинта, октава.
+    if (inBar === 0) track(pluck(c, out, chord.root, t, 0.16, 0.7, "sine", 300), t + 0.8);
+    if (inBar === 3) track(pluck(c, out, chord.root, t, 0.12, 0.32, "sine", 300), t + 0.4);
+    if (inBar === 5) track(pluck(c, out, chord.root * 1.5, t, 0.12, 0.5, "sine", 300), t + 0.6);
+    if (inBar === 7) track(pluck(c, out, chord.root * 2, t, 0.1, 0.3, "sine", 320), t + 0.4);
+
+    const m = MELODY_BY_POS.get(pos);
+    if (m) {
+      const dur = m.beats * BEAT;
+      track(sing(c, out, echoSend, m.freq, t, dur), t + dur + 0.05);
+    }
   };
 
-  const scheduleBell = () => {
-    const note = BELL_NOTES[Math.floor(Math.random() * BELL_NOTES.length)];
-    const t0 = c.currentTime + 0.05;
-    const o = c.createOscillator();
-    const g = c.createGain();
-    o.type = "sine";
-    o.frequency.value = note;
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(0.09, t0 + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.8);
-    o.connect(g);
-    g.connect(musicGain!);
-    g.connect(delay);
-    o.start(t0);
-    o.stop(t0 + 3);
-    bellTimer = setTimeout(scheduleBell, 3500 + Math.random() * 4000);
-  };
+  let eighthPos = 0;
+  let nextTime = c.currentTime + 0.1;
 
-  schedulePad();
-  scheduleBell();
+  const tick = () => {
+    if (!musicStop) return;
+    const horizon = c.currentTime + LOOKAHEAD;
+    while (nextTime < horizon) {
+      scheduleEighth(eighthPos, nextTime);
+      nextTime += EIGHTH;
+      eighthPos = (eighthPos + 1) % SECTION_EIGHTHS;
+    }
+    for (let i = live.length - 1; i >= 0; i--) {
+      if (live[i].end < c.currentTime) {
+        try {
+          live[i].node.disconnect();
+        } catch {
+          // Уже отключено.
+        }
+        live.splice(i, 1);
+      }
+    }
+  };
+  tick();
+  const timer = setInterval(tick, 100);
 
   musicStop = () => {
-    if (padTimer) clearTimeout(padTimer);
-    if (bellTimer) clearTimeout(bellTimer);
-    for (const fn of stopFns) fn();
+    clearInterval(timer);
+    for (const { node } of live) {
+      try {
+        node.stop(c.currentTime);
+      } catch {
+        // Уже остановлено.
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // Уже отключено.
+      }
+    }
+    live.length = 0;
     try {
+      padFilter.disconnect();
       delay.disconnect();
       fb.disconnect();
+      echoSend.disconnect();
     } catch {
       // Уже отключено.
     }

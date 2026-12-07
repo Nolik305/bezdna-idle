@@ -1553,6 +1553,23 @@ describe("сейвы по аккаунтам: общий ключ больше �
     });
   });
 
+  it("сброс объявляет перенос, но в локальной копии флаг не остаётся", () => {
+    setSaveScope({ inVk: true, vkUserId: 111 });
+    withStore(() => {
+      const fresh = reducer(newGame(), { type: "RESET" } as any);
+      // Первый сейв обязан объявить перенос: без флага сервер отклонит пустой
+      // сейв как случайное затирание прогресса (409 empty_save_conflict).
+      expect(Number(fresh.meta.cloudReset) > 0).toBe(true);
+      saveGame(fresh);
+      const persisted = JSON.parse(store.get(`${LEGACY}-111`)!);
+      // Переживать перезагрузку флагу нельзя: осев в сейве, он выключал бы сверку
+      // с прошлым принятым сейвом на каждом сохранении — то есть давал бы окно по
+      // возрасту аккаунта и полное отсутствие отказов по дельте.
+      expect(persisted.meta.cloudReset).toBeUndefined();
+      expect(Number(persisted.meta.savedAt) > 0).toBe(true);
+    });
+  });
+
   it("в VK офлайн не начисляется по локальному lastSeen", () => {
     setSaveScope({ inVk: true, vkUserId: 111 });
     withStore(() => {

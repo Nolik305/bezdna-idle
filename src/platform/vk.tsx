@@ -366,6 +366,10 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // cloudReset — одноразовая инструкция серверу, она не должна оседать в состоянии
   // игрока: иначе защита от записи пустого/отставшего сейва выключается навсегда.
   const forceReset = useRef(false);
+  // Значение cloudReset, которое сервер уже принял. RESET пишет флаг прямо в
+  // состояние, и без этой метки он повторялся бы в каждом последующем сейве: перенос
+  // снимает сверку с прошлым принятым сейвом, то есть выключает отказы по дельте.
+  const resetSpent = useRef(0);
   // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
   const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
@@ -670,11 +674,17 @@ export function VkProvider({ children }: { children: ReactNode }) {
     if (!inVk || !launchParams) return false;
     setCloudStatus(conflictRef.current ? "conflict" : "syncing");
     setCloudDetail("Сохранение…");
+    // Перенос объявляем ровно один раз: либо по кнопке «поверх облака», либо по
+    // флагу из RESET — и только пока сервер его не принял. После 200 значение
+    // помечается израсходованным, следующие автосейвы идут обычным окном догона.
+    const carried = Number(state.meta?.cloudReset) || 0;
+    const declaresReset = forceReset.current || (carried > 0 && carried !== resetSpent.current);
+    const resetStamp = carried || Date.now();
     const stamped = {
       ...state,
-      meta: { ...(state.meta || {}), savedAt: Date.now(), ...(forceReset.current ? { cloudReset: Date.now() } : {}) },
+      meta: { ...(state.meta || {}), savedAt: Date.now(), ...(declaresReset ? { cloudReset: resetStamp } : {}) },
     };
-    const resetAttempt = forceReset.current;
+    const resetAttempt = declaresReset;
     forceReset.current = false;
     const put = async () => {
       const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
@@ -704,6 +714,8 @@ export function VkProvider({ children }: { children: ReactNode }) {
         return false;
       }
       stateRevision.current = Number(revision);
+      // Инструкция выполнена: облако приняло именно этот сброс/перенос.
+      if (declaresReset) resetSpent.current = resetStamp;
       conflictRef.current = "";
       setCloudConflict("");
       setCloudStatus("saved");

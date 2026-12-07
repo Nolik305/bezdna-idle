@@ -845,12 +845,15 @@ const server = http.createServer(async (req, res) => {
         // честное окно не влезает. Повтор этого же сейва ничего бы не изменил,
         // поэтому отказ сразу выдаёт долечное окно: сервер сам признаёт, что
         // дефицит создал свой прошлой поправкой, а не вторым устройством.
-        // Флаг heal отдаём только когда окно правда выдано: если долечение уже
-        // израсходовано, расхождение настоящее (откат счётчиков, чужое устройство)
-        // и повтор сейва лишь протянул бы игроку паузу перед листовкой.
-        const granted = !healing;
+        // Долечить можно только отказ по уровню — он единственное, что ограничено
+        // окном догона (счётчики и зоны уже почищены auditProgress'ом). Если сейв
+        // падает и на бесконечном потолке, это откат счётчиков или +3 зоны за две
+        // секунды: окно тут не поможет, игрока обманывать «догоняем облако…»
+        // нельзя, а лишняя щедрость сервера тем более.
+        const healHelps = isProgressSafe(game, basis, Number.MAX_SAFE_INTEGER);
+        const granted = !healing && healHelps;
         if (granted) grantHealWindow(id);
-        console.warn(`[state] reject user=${id} elapsed=${Math.round(windowSec)}s: дельта не влезла${granted ? ", выдано долечное окно" : ", долечение уже израсходовано"}`);
+        console.warn(`[state] reject user=${id} elapsed=${Math.round(windowSec)}s: дельта не влезла${granted ? ", выдано долечное окно" : healHelps ? ", долечение уже израсходовано" : ", окно не поможет"}`);
         return json(res, 400, { error: "invalid_progress_delta", heal: granted });
       }
       if (incomingEmpty && !explicitReset && prevGame && !isEmptySave(prevGame)) {

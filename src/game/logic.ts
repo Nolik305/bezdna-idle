@@ -4366,7 +4366,13 @@ export function saveGame(s: GameState, vkUserId?: number) {
   if (!key) return;
   try {
     const persistModal = s.modal?.t === "class" || s.modal?.t === "activity" ? s.modal : null;
-    localStorage.setItem(key, JSON.stringify({ ...s, lastSeen: Date.now(), meta: { ...(s.meta || {}), savedAt: Date.now() }, toasts: [], modal: persistModal }));
+    // cloudReset в локальной копии не переживает перезагрузку намеренно: это
+    // одноразовая инструкция серверу. Осев в сейве, она превращала каждый
+    // последующий автосейв в «перенос» — окно по возрасту аккаунта вместо окна
+    // догона и полное отсутствие отказов по дельте.
+    const persistedMeta: Record<string, number> = Object.fromEntries(
+      Object.entries({ ...s.meta, savedAt: Date.now() }).filter(([k]) => k !== "cloudReset"));
+    localStorage.setItem(key, JSON.stringify({ ...s, lastSeen: Date.now(), meta: persistedMeta, toasts: [], modal: persistModal }));
   } catch (e) {
     // Квота localStorage исчерпана или хранилище отключено (приватный режим):
     // молча терять прогресс нельзя — хотя бы логируем, а облачный синк продолжит работать.

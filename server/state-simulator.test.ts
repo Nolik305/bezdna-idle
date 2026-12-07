@@ -118,6 +118,14 @@ describe("saveWindowSec: перенос сейва не должен спори�
     const behind = { ...initState(), totals: { ...initState().totals, kills: 10 } };
     expect(isProgressSafe(behind, ahead, 999)).toBe(false);
     expect(isProgressSafe(behind, null, 999)).toBe(true);
+    // Отказ чинится долечением только если упирался в потолок уровня. Сервер
+    // проверяет это повтором на бесконечном потолке: откат счётчиков и +3 зоны за
+    // два секунды не починит никакое окно, и обещать игроку «догоняем облако…»
+    // было бы обманом.
+    const tooHigh = { ...ahead, hero: { ...ahead.hero, level: ahead.hero.level + 500 } };
+    expect(isProgressSafe(tooHigh, ahead, ahead.hero.level + 1)).toBe(false);
+    expect(isProgressSafe(tooHigh, ahead, Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(isProgressSafe(behind, ahead, Number.MAX_SAFE_INTEGER)).toBe(false);
   });
 
   it("отказ кормил сам себя; долечное окно закрывает разрыв за один повтор", () => {

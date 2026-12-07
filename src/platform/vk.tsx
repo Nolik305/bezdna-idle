@@ -108,6 +108,7 @@ interface VkContextValue {
   syncProfile: (profile: { classId: ClassId; level: number; power: number }) => Promise<void>;
   loadGameState: () => Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }>;
   saveGameState: (state: GameState) => Promise<boolean>;
+  deleteAccount: (expectedLevel: number) => Promise<{ ok: boolean; error?: string; retryAfterSec?: number }>;
   claimActivity: () => Promise<ActivityClaimResult>;
   getPartyBots: (tier: number) => Promise<PartyBotProfile[]>;
   getDuelOpponent: (mmr: number) => Promise<DuelOpponent | null>;
@@ -370,6 +371,10 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // состояние, и без этой метки он повторялся бы в каждом последующем сейве: перенос
   // снимает сверку с прошлым принятым сейвом, то есть выключает отказы по дельте.
   const resetSpent = useRef(0);
+  // На время удаления персонажа автосейвы ставятся на паузу: облако в этот момент
+  // пустеет на сервере, и опоздавший PUT с жирным состоянием выглядел бы как
+  // конфликт второго устройства.
+  const savePaused = useRef(false);
   // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
   const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
@@ -787,7 +792,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const saveGameState = (state: GameState): Promise<boolean> => {
     // Пока конфликт не разрешён, PUT бессмысленны: сервер отклоняет каждую
     // попытку, а фоновая вкладка делает это раз в минуту бесконечно.
-    if (conflictRef.current) return Promise.resolve(false);
+    if (conflictRef.current || savePaused.current) return Promise.resolve(false);
     const promise = new Promise<boolean>(resolve => {
       if (saveQueue.current) {
         saveQueue.current.state = state;
@@ -809,6 +814,39 @@ export function VkProvider({ children }: { children: ReactNode }) {
       })();
     }
     return promise;
+  };
+
+  /* Полное удаление персонажа на сервере. Отличие от RESET в том, что RESET —
+     это локальная жизнь без облака, а здесь сервер сам вычищает гильдию, почту
+     и прогресс, чтобы «начать заново» не означало «остаться владельцем гильдии
+     с пустым составом». Бан и бюджет рекламы при этом не трогаются. */
+  const deleteAccount = async (expectedLevel: number): Promise<{ ok: boolean; error?: string; retryAfterSec?: number }> => {
+    if (!inVk || !launchParams) return { ok: false, error: "vk_unavailable" };
+    savePaused.current = true;
+    saveQueue.current = null;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/account/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+      body: JSON.stringify({ expectedLevel }),
+    }), 8000).catch(() => null);
+    if (!response?.ok) {
+      savePaused.current = false;
+      const payload = await response?.json().catch(() => null) as { error?: string; retry_after_sec?: number } | null;
+      return { ok: false, error: payload?.error ?? "error", retryAfterSec: Number(payload?.retry_after_sec) || undefined };
+    }
+    try {
+      // Сервер при удалении поднял ревизию. Без свежего номера первый же автосейв
+      // упёрся бы в 409 «устаревшая ревизия», и игрок получил бы листовку конфликта
+      // сразу после того, как собственноручно всё сжёг.
+      await loadGameState();
+      conflictRef.current = "";
+      setCloudConflict("");
+      setCloudStatus("saved");
+      setCloudDetail("Персонаж удалён ✓");
+      return { ok: true };
+    } finally {
+      savePaused.current = false;
+    }
   };
 
   const claimActivity = async (): Promise<ActivityClaimResult> => {
@@ -1103,7 +1141,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

@@ -516,6 +516,12 @@ function grantHealWindow(user: number) {
   healGranted.set(user, Date.now());
 }
 
+/* Полное удаление персонажа: как часто игрок может сжигать героя.
+   Удаление сбрасывает и суточную награду за ранг, и отметку «цель забрана», и
+   весь дневной цикл ивента. Без паузы «удалить → начать заново» превращается в
+   конвейер: раз в несколько минут вместо раз в сутки. */
+const DELETE_COOLDOWN_SEC = 24 * 3600;
+
 function sessionSecret(): string | null {
   return process.env.SESSION_SECRET || process.env.VK_APP_SECRET || null;
 }
@@ -710,6 +716,88 @@ const server = http.createServer(async (req, res) => {
       if (!token) return json(res, 503, { error: "sessions_disabled" });
       (res as any)._sessionToken = token;
       return json(res, 200, { ok: true, expires_in_sec: SESSION_TTL_MS / 1000 });
+    }
+
+    /* Полное удаление персонажа. Семантика, которую просил дизайн: игрок
+       начинает как в первый раз, но аккаунт остаётся. Значит сгорает всё, что
+       принадлежит герою, и выживает всё, что защищает экономику и модерацию:
+
+       сгорает — игровой блоб (уровень, достижения, квесты, ивенты, Летопись,
+       гильдейский вклад), членство в гильдии (своя гильдия распадается),
+       незабранные письма, MMR/победы/сезонный лучший результат;
+       остаётся — баны (chat_bans), реестр рекламных наград (reward_events),
+       реферальные выплаты (referrals), написанные сообщения, created_at.
+
+       Бан оставляем намеренно: уезжая вместе с персонажем, он сделал бы из
+       удаления кнопку обхода модерации. reward_events тоже оставляем: это
+       суточный бюджет удвоений за рекламу, и его обнуление превратило бы
+       удаление в конвейер валюты. */
+    if (req.method === "POST" && req.url === "/api/account/delete") {
+      const body = await readBody(req);
+      if (await chatBanUntil(pool, id) > 0) return json(res, 403, { error: "banned" });
+      const row = await pool.query(`
+        SELECT (state->'game'->'hero'->>'level')::int AS level,
+               EXTRACT(EPOCH FROM (now() - last_delete_at))::int AS since_delete
+        FROM players WHERE vk_user_id = $1
+      `, [id]);
+      if (!row.rowCount) return json(res, 404, { error: "player_not_found" });
+      const actual = Number(row.rows[0].level) || 0;
+      const since = row.rows[0].since_delete;
+      if (since != null && since < DELETE_COOLDOWN_SEC) {
+        return json(res, 429, { error: "delete_cooldown", retry_after_sec: DELETE_COOLDOWN_SEC - since });
+      }
+      // Уровень в подтверждении — не проверка прав (игрок опознаётся подписью VK
+      // и может сжечь только своё), а защита от устаревшего экрана: второе
+      // устройство успело наиграть, а кнопка всё ещё обещает «уровень 40».
+      const expected = Math.floor(Number(body?.expectedLevel));
+      if (!Number.isSafeInteger(expected) || expected < 0) return json(res, 400, { error: "expected_level_required" });
+      if (expected !== actual && !(actual === 0 && expected === 1)) {
+        return json(res, 409, { error: "state_changed", level: actual });
+      }
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // Те же правила, что при уходе из гильдии: состав получает старейшего
+        // владельцем, и только одиночка уносит гильдию с собой. Иначе удаление
+        // персонажа стало бы кнопкой «растворить чужую гильдию».
+        const owned = await client.query("SELECT id FROM guilds WHERE owner_id = $1", [id]);
+        for (const guild of owned.rows) {
+          const next = await client.query(
+            `SELECT vk_user_id FROM guild_members WHERE guild_id = $1 AND vk_user_id <> $2 ORDER BY joined_at ASC LIMIT 1`,
+            [guild.id, id]
+          );
+          if (next.rows.length) {
+            await client.query(`UPDATE guild_members SET role = 'owner' WHERE guild_id = $1 AND vk_user_id = $2`, [guild.id, next.rows[0].vk_user_id]);
+            await client.query(`UPDATE guilds SET owner_id = $1 WHERE id = $2`, [next.rows[0].vk_user_id, guild.id]);
+          } else {
+            await client.query(`DELETE FROM guilds WHERE id = $1`, [guild.id]);
+          }
+        }
+        await client.query("DELETE FROM guild_members WHERE vk_user_id = $1", [id]);
+        await client.query("DELETE FROM inbox WHERE vk_user_id = $1", [id]);
+        await client.query(`
+          UPDATE players
+          SET state = '{}'::jsonb,
+              mmr = 1000, wins = 0, losses = 0,
+              rank_reward_date = NULL, mmr_season = '', season_best_mmr = 0,
+              state_revision = state_revision + 1,
+              last_delete_at = now(),
+              updated_at = now()
+          WHERE vk_user_id = $1
+        `, [id]);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      // Долечное окно относилось к сожжённому сейву: с новым облаком оно значило
+      // бы «разреши откат», которого больше нет.
+      healGranted.delete(id);
+      healConsumed.delete(id);
+      console.warn(`[account] delete user=${id} level=${actual}: гильдия/письма/прогресс сожжены, бан и бюджет рекламы сохранены`);
+      return json(res, 200, { ok: true, level: actual });
     }
 
     if (req.method === "GET" && req.url === "/api/me") {

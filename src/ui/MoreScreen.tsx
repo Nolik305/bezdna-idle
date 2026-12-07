@@ -225,8 +225,34 @@ function AchSeg() {
 
 function OptSeg() {
   const { s, d } = useGame();
-  const { inVk, launchParams, initStage, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, saveGameState } = useVk();
-  const [confirmReset, setConfirmReset] = useState(false);
+  const { inVk, launchParams, initStage, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, diag, saveGameState, deleteAccount, guildMine } = useVk();
+  const [askDelete, setAskDelete] = useState(false);
+  const [guildNote, setGuildNote] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const doDelete = async () => {
+    setDeleting(true);
+    setDeleteError("");
+    // В веб-превью облака нет: там удаление — только локальный сейв.
+    if (inVk && launchParams) {
+      const res = await deleteAccount(s.hero.level);
+      // На сервере персонажа нет (новый аккаунт ещё не сохранился) — тогда
+      // удаляем только локальную копию, это тот же итог для игрока.
+      if (!res.ok && res.error !== "player_not_found") {
+        setDeleting(false);
+        setDeleteError(
+          res.error === "banned" ? "Забаненного персонажа удалить нельзя: бан переживает удаление, а чистка истории — не способ его снять."
+          : res.error === "delete_cooldown" ? `Персонажа уже сжигали сегодня. Новое удаление — через ${Math.max(1, Math.round((res.retryAfterSec || 0) / 3600))} ч.`
+          : res.error === "state_changed" ? "Пока ты смотрел этот экран, облако изменилось (скорее всего, играет другое устройство). Перезапусти игру и повтори."
+          : `Не удалось удалить персонажа (${res.error || "нет соединения"}). Прогресс цел.`);
+        return;
+      }
+    }
+    d({ type: "RESET" });
+    setDeleting(false);
+    setAskDelete(false);
+    setGuildNote(null);
+  };
   const [saved, setSaved] = useState(false);
   // Версия сервера: без неё «мы запушили» и «у игрока новый сервер» — разные
   // утверждения. Спрашиваем один раз при открытии опций, а не на каждом буте.
@@ -365,14 +391,48 @@ function OptSeg() {
       </div>
       <button onClick={async () => { if (inVk) await saveGameState(s); else saveGame(s); setSaved(true); setTimeout(() => setSaved(false), 1500); }}
         className="btn btn-arc w-full py-3 text-[13px]">{saved ? "СОХРАНЕНО!" : "СОХРАНИТЬ СЕЙЧАС"}</button>
-      <button
-        onClick={() => {
-          if (!confirmReset) { setConfirmReset(true); setTimeout(() => setConfirmReset(false), 3000); return; }
-          d({ type: "RESET" });
-        }}
-        className={`btn w-full py-3 text-[13px] ${confirmReset ? "btn-ember" : "btn-dark"}`}>
-        {confirmReset ? "ТОЧНО СБРОСИТЬ? ВСЁ ПРОПАДЁТ" : "СБРОСИТЬ ПРОГРЕСС"}
-      </button>
+      <div className="bg-abyss/60 border border-line/60 rounded-xl p-3">
+        <SectionTitle icon="flame">УДАЛЕНИЕ ПЕРСОНАЖА</SectionTitle>
+        {!askDelete ? (
+          <>
+            <p className="text-[11px] text-dim leading-relaxed">
+              Сжечь героя целиком и начать как в первый раз: уровень, свершения,
+              квесты, ивенты и Летопись обнулятся, гильдия потеряет тебя (своя
+              распадется или перейдет составу). Аккаунт, бан и суточный лимит
+              рекламы при этом не сбрасываются.
+            </p>
+            <button onClick={() => {
+              setAskDelete(true);
+              void guildMine().then(res => {
+                const guild = res.guild;
+                if (!guild) { setGuildNote("Гильдии нет."); return; }
+                setGuildNote(guild.myRole === "owner"
+                  ? guild.members.length > 1
+                    ? `Гильдия «${guild.name}» перейдет старейшему участнику.`
+                    : `Гильдия «${guild.name}» распадется — ты в ней один.`
+                  : `Ты выйдешь из гильдии «${guild.name}».`);
+              }).catch(() => setGuildNote("Гильдию проверить не удалось."));
+            }} className="btn btn-dark w-full mt-2.5 py-3 text-[13px]">УДАЛИТЬ ПЕРСОНАЖА</button>
+          </>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="rounded-lg border border-ember/40 bg-ember/5 px-2.5 py-2 text-[11px] text-fog space-y-0.5">
+              <div className="font-display text-[11px] text-ember">УДАЛИТЬ НАВСЕГДА:</div>
+              <div>· Уровень {fmt(s.hero.level)} · осколков {fmt(s.shards)} · кристаллов {fmt(s.hero.gems)}</div>
+              <div>· Убийств {fmt(s.totals.kills)} · боссов {fmt(s.totals.bosses)} · престижей {fmt(s.prestige.count)}</div>
+              {guildNote && <div>· {guildNote}</div>}
+              <div className="text-dim">Отменить нельзя: сейв на устройстве и в облаке стираются вместе.</div>
+            </div>
+            {deleteError && <div className="text-[10px] text-ember leading-snug">{deleteError}</div>}
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => { setAskDelete(false); setDeleteError(""); }}
+                disabled={deleting} className="btn btn-dark py-2.5 text-[12px]">ОТМЕНА</button>
+              <button onClick={() => void doDelete()} disabled={deleting}
+                className="btn btn-ember py-2.5 text-[12px]">{deleting ? "УДАЛЯЕМ…" : "ТОЧНО УДАЛИТЬ"}</button>
+            </div>
+          </div>
+        )}
+      </div>
       <div className="text-center text-[10px] text-dim/60">
         «Бездна Idle» · сборка {BUILD_VERSION} · {BUILD_DATE}
         <div className="mt-1">Убийств: {fmt(s.totals.kills)} · Боссов: {fmt(s.totals.bosses)}</div>

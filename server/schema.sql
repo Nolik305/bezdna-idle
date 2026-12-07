@@ -20,6 +20,10 @@ ALTER TABLE players ADD COLUMN IF NOT EXISTS rank_reward_date DATE;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS mmr_season TEXT DEFAULT '';
 ALTER TABLE players ADD COLUMN IF NOT EXISTS season_best_mmr INTEGER DEFAULT 0;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS state_revision BIGINT NOT NULL DEFAULT 0;
+-- Когда игрока последний раз сожгли «в ноль». Держится на строке аккаунта, а не в
+-- состоянии, потому что состояние как раз и вычищается: без отдельной колонки
+-- удаление обнуляло бы собственную защиту от конвейера.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS last_delete_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS reward_events (
   event_id UUID PRIMARY KEY,

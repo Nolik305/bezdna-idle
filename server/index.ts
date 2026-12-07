@@ -482,6 +482,40 @@ function dropSession(token: string, user: number) {
   if (liveTokenByUser.get(user) === token) liveTokenByUser.delete(user);
 }
 
+/* Долечение дефицита, который создаёт сам кламп.
+   Окно догона = время с прошлого ПРИНЯТОГО сейва. Если сервер поправил сейв
+   (срезал золото/уровень или вовсе ответил 400), облако осталось беднее
+   устройства, а следующее сохранение пришло в то же крошечное окно — и получило
+   тот же отказ. Замкнутый круг: окно «облако или устройство» возникало не из-за
+   второго устройства, а из-за собственной поправки сервера.
+   Поэтому поправка выдаёт игроку ОДНО окно по возрасту аккаунта: следующий PUT
+   догоняет облако целиком, и листовка не появляется вообще. Потолок этого окна
+   совпадает с потолком клиентского флага `meta.cloudReset`, который и так
+   объявляет сам клиент, — ширины для читера здесь не прибавляется. */
+const HEAL_TTL_MS = 30 * 60_000;
+const HEAL_COOLDOWN_MS = 60_000;
+const healGranted = new Map<number, number>(); // userId -> unix ms выдачи окна
+const healConsumed = new Map<number, number>(); // userId -> unix ms последнего расходования
+
+function takeHealWindow(user: number): boolean {
+  const grantedAt = healGranted.get(user);
+  if (grantedAt === undefined) return false;
+  const now = Date.now();
+  if (now - grantedAt > HEAL_TTL_MS) {
+    healGranted.delete(user);
+    return false;
+  }
+  // Не чаще раза в минуту: иначе отказ кормил бы сам себя на каждом автосейве.
+  if (now - (healConsumed.get(user) || 0) < HEAL_COOLDOWN_MS) return false;
+  healGranted.delete(user);
+  healConsumed.set(user, now);
+  return true;
+}
+
+function grantHealWindow(user: number) {
+  healGranted.set(user, Date.now());
+}
+
 function sessionSecret(): string | null {
   return process.env.SESSION_SECRET || process.env.VK_APP_SECRET || null;
 }
@@ -751,6 +785,9 @@ const server = http.createServer(async (req, res) => {
       //    отсечки перемотка «сна» печатала золото на каждой перезагрузке, а
       //    PUT с ручным телом — вообще без перемотки.
       const corrections: string[] = [];
+      // Долечение выдаётся ДО расчёта окна и снимается при первом же чтении:
+      // право на один полный догон после отказа сервера, а не постоянная поблажка.
+      const healing = !explicitReset && Boolean(prevGame) && takeHealWindow(id);
       // Окно = серверные часы с прошлого ПРИНЯТОГО сейва, поэтому автосейв каждые
       // 15 секунд сам потолок не разгоняет. Первый сейв в облако и явный сброс —
       // это перенос локального прогресса неизвестной давности: там окно равно
@@ -760,6 +797,7 @@ const server = http.createServer(async (req, res) => {
         explicitReset,
         elapsedSec: elapsedSec(),
         ageSec,
+        heal: healing,
       });
       // Явный сброс обнуляет прошлое, но не даёт печатать ресурсы: с этого места
       // cloudReset разрешает только ОТКАТ вниз (isProgressSafe), а клампы работают.
@@ -773,8 +811,10 @@ const server = http.createServer(async (req, res) => {
       // сейв неизвестной давности. Потолок растянется на возраст аккаунта, иначе
       // ветеран потерял бы банк и уровень на первом же синхроне. Структуру при этом
       // чистит auditProgress, так что «заякорить» можно максимум прокачанного, но
-      // честного персонажа, и только один раз.
-      const anchor = basis ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
+      // честного персонажа, и только один раз. Долечное окно якорится так же:
+      // без множителя догон закрывал бы лишь один «возраст» прогресса, и
+      // расхождение в несколько суток сходилось бы автосейвами, а не одним повтором.
+      const anchor = basis && !healing ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
       // Уровень: честный опыт по часам сервера ИЛИ авторизованный пол акта похода
       // (сданный впервые и подтверждённый возрастом аккаунта). Без второй части
       // кламп срезал бы сдачу «Трона Пустоты» до +10 уровней.
@@ -801,7 +841,17 @@ const server = http.createServer(async (req, res) => {
       // Откат уровня/счётчиков вниз — единственное, что даёт cloudReset; выше по
       // прошлому принятому сейву он не поднимает ничего.
       if (!isProgressSafe(game, basis, levelMax) && !explicitReset) {
-        return json(res, 400, { error: "invalid_progress_delta" });
+        // Отказ по дельте = прогресс устройства впереди облака настолько, что в
+        // честное окно не влезает. Повтор этого же сейва ничего бы не изменил,
+        // поэтому отказ сразу выдаёт долечное окно: сервер сам признаёт, что
+        // дефицит создал свой прошлой поправкой, а не вторым устройством.
+        // Флаг heal отдаём только когда окно правда выдано: если долечение уже
+        // израсходовано, расхождение настоящее (откат счётчиков, чужое устройство)
+        // и повтор сейва лишь протянул бы игроку паузу перед листовкой.
+        const granted = !healing;
+        if (granted) grantHealWindow(id);
+        console.warn(`[state] reject user=${id} elapsed=${Math.round(windowSec)}s: дельта не влезла${granted ? ", выдано долечное окно" : ", долечение уже израсходовано"}`);
+        return json(res, 400, { error: "invalid_progress_delta", heal: granted });
       }
       if (incomingEmpty && !explicitReset && prevGame && !isEmptySave(prevGame)) {
         // В облаке реальный прогресс, а пришёл пустой сейв без явного сброса —
@@ -826,6 +876,10 @@ const server = http.createServer(async (req, res) => {
         if (game.campaign) {
           corrections.push(...sanitizeRaid(basis, game, ageSec));
         }
+        // Кламп — это тоже «облако осталось беднее устройства», просто вежливое:
+        // сейв принят, но с поправкой. Без окна следующий автосейв словил бы её
+        // снова, и расхождение жило бы в облаке месяцами.
+        if (corrections.length && !healing) grantHealWindow(id);
         if (corrections.length) console.warn(`[state] clamp user=${id} elapsed=${Math.round(windowSec)}s: ${corrections.join(" ")}`);
       }
       const updated = await pool.query(`

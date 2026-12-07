@@ -676,12 +676,26 @@ export function VkProvider({ children }: { children: ReactNode }) {
     };
     const resetAttempt = forceReset.current;
     forceReset.current = false;
-    const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
-      method: "PUT",
-      headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
-      body: JSON.stringify({ state: stamped, baseRevision: stateRevision.current }),
-    }), 8000).catch(() => null);
-    const payload = await response?.json().catch(() => null) as { revision?: number; error?: string; detail?: string } | null;
+    const put = async () => {
+      const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+        body: JSON.stringify({ state: stamped, baseRevision: stateRevision.current }),
+      }), 8000).catch(() => null);
+      const payload = await response?.json().catch(() => null) as
+        { revision?: number; error?: string; detail?: string; heal?: boolean } | null;
+      return { response, payload };
+    };
+    let { response, payload } = await put();
+    // 400 с меткой heal = сервер сам оставил облако беднее устройства своей
+    // прошлой поправкой и теперь даёт один полный догон. Повторяем этот же сейв
+    // молча: раньше здесь игрок получал листовку «облако или устройство», и оба
+    // её варианта цикл только возобновляли.
+    if (response?.status === 400 && payload?.heal && !resetAttempt) {
+      setCloudDetail("Догоняем облако…");
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      ({ response, payload } = await put());
+    }
     if (response?.ok) {
       const revision = payload?.revision;
       if (!Number.isSafeInteger(revision)) {
@@ -696,9 +710,10 @@ export function VkProvider({ children }: { children: ReactNode }) {
       setCloudDetail("Сохранено ✓");
     } else {
       // 409 — ревизия облака ушла вперёд; 400 invalid_progress_delta — в облаке
-      // больше прогресса, чем в сейве этого устройства. Обе причины означают одно:
-      // играет другое устройство, и повторные попытки не помогут, пока игрок не
-      // выберет, чей прогресс считать настоящим.
+      // больше прогресса, чем в сейве этого устройства. Сервер сам долечивает
+      // расхождение, которое породила его же поправка (ветка heal выше), так что
+      // листовка остаётся для настоящего второго устройства и для старых серверов,
+      // где долечного окна ещё нет.
       const isRevision = response?.status === 409;
       const isBehind = response?.status === 400 && payload?.error === "invalid_progress_delta";
       if ((isRevision || isBehind) && !resetAttempt) {

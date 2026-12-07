@@ -272,14 +272,21 @@ export function campaignLevelGrant(prev: GameState | null, incoming: GameState, 
  * Без этого кнопка сброса всегда упиралась в двухсекундный догон автосейва:
  * облако оставалось беднее устройства, а следующий автосейв снова ловил конфликт,
  * из-за чего окно «облако или устройство» появлялось по кругу.
+ *
+ * `heal` — то же окно, но выданное сервером после собственного отказа. Кнопка
+ * сброса осталась ручным спасательным кругом: без неё игрок обязан заметить
+ * листовку и нажать именно «поверх облака». Долечение закрывает дефицит само —
+ * следующим же сейвом, — и потолок у него тот же, что у клиентского флага
+ * `meta.cloudReset`, который и так объявляет сам клиент.
  */
 export function saveWindowSec(opts: {
   hasCloud: boolean;
   explicitReset: boolean;
   elapsedSec: number;
   ageSec: number;
+  heal?: boolean;
 }): number {
-  if (!opts.hasCloud || opts.explicitReset) return Math.max(0, opts.ageSec);
+  if (!opts.hasCloud || opts.explicitReset || opts.heal) return Math.max(0, opts.ageSec);
   return Math.max(0, opts.elapsedSec);
 }
 

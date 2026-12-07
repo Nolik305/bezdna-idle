@@ -100,6 +100,47 @@ describe("saveWindowSec: перенос сейва не должен спори�
   it("отрицательное время не превращается в награду", () => {
     expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: -50, ageSec: 10 })).toBe(0);
     expect(saveWindowSec({ hasCloud: false, explicitReset: false, elapsedSec: 5, ageSec: -1 })).toBe(0);
+    // Долечение не изобретает время: аккаунт создан минуту назад — окно минуту.
+    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: -1, heal: true })).toBe(0);
+  });
+
+  it("долечное окно не шире явного сброса", () => {
+    // Сервер выдаёт его после собственной поправки, поэтому окно не может быть
+    // щедрее флага cloudReset, который клиент и так объявляет сам. Потолок даже
+    // жёстче: при долечении опорой остаётся принятый сейв облака, и откат
+    // счётчиков по-прежнему отклоняется, а cloudReset обнуляет опору целиком.
+    const heal = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE, heal: true });
+    expect(heal).toBe(AGE);
+    expect(heal).toBe(saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE }));
+    // Откат счётчиков при долечении по-прежнему отклоняется, а при cloudReset — нет:
+    // при долечении опорой остаётся принятый сейв облака, а не null.
+    const ahead = { ...initState(), totals: { ...initState().totals, kills: 500 } };
+    const behind = { ...initState(), totals: { ...initState().totals, kills: 10 } };
+    expect(isProgressSafe(behind, ahead, 999)).toBe(false);
+    expect(isProgressSafe(behind, null, 999)).toBe(true);
+  });
+
+  it("отказ кормил сам себя; долечное окно закрывает разрыв за один повтор", () => {
+    const cloud = initState();
+    cloud.hero.level = 1;
+    const device = { ...cloud, hero: { ...cloud.hero, level: 30 } };
+    // 1) Честное окно = 2 секунды автосейва. Уровень режется почти до облачного,
+    //    поправка принята, но облако осталось беднее устройства.
+    const trickle = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE });
+    const clamped = Math.max(1, Math.floor(1 + maxGains(device, trickle, cloud).levels));
+    expect(clamped).toBeLessThan(30);
+    // 2) Без долечения следующий сейв приходит в такое же окно: догон снова
+    //    измеряется двумя секундами, разрыв не закрывается никогда. Именно этот
+    //    цикл и поднимал листовку после любой кнопки.
+    const nextBasis = { ...cloud, hero: { ...cloud.hero, level: clamped } };
+    expect(1 + maxGains(device, trickle, nextBasis).levels).toBeLessThan(30);
+    // 3) Отказ выдаёт окно по возрасту аккаунта — этот же сейв проходит целиком.
+    //    Формула сервера: уровень = облако + бюджет за окно × якорь по возрасту.
+    const healed = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE, heal: true });
+    const anchor = Math.min(120, Math.max(1, Math.ceil(healed / 86400)));
+    const levelMax = 1 + maxGains(device, healed, cloud).levels * anchor;
+    expect(levelMax).toBeGreaterThanOrEqual(30);
+    expect(isProgressSafe(device, cloud, levelMax)).toBe(true);
   });
 
   it("лишний уровень режет кламп, а не отклонение сейва", () => {

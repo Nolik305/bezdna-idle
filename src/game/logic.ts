@@ -373,7 +373,7 @@ export function getStats(s: GameState): Stats {
   }
 
   // Бонусы престижа
-  for (const [statId, rank] of Object.entries(s.prestige.bonuses)) {
+  for (const [statId, rank] of Object.entries(s.prestige?.bonuses || {})) {
     if (!rank) continue;
     const bonusDef = PRESTIGE_BONUSES.find(b => b.id === statId);
     if (!bonusDef) continue;
@@ -395,7 +395,7 @@ export function getStats(s: GameState): Stats {
   // Бонус по боссам применяется в точках урона по боссу (killEnemy/boss, runKill, дуэли не трогаем).
 
   // Бонусы бестиария
-  for (const [statKey, value] of Object.entries(s.bestiary.collectionBonus || {})) {
+  for (const [statKey, value] of Object.entries(s.bestiary?.collectionBonus || {})) {
     if (!value) continue;
     switch (statKey) {
       case "dmgPct": dmgPct += value; break;
@@ -409,10 +409,10 @@ export function getStats(s: GameState): Stats {
 
   // Бонусы питомцев: база + уровень ×2.5% (кап ×1.5 на 20) + звёзды ×25% (макс ⭐5).
   // Было +4-10%/уровень без капа: дракон на 30 уровне давал +6%×2.2 — жирнее сета.
-  if (s.pet.unlocked && s.pet.equipped) {
+  if (s.pet?.unlocked && s.pet?.equipped) {
     const petDef = PETS.find(p => p.id === s.pet.equipped);
     if (petDef) {
-      const petData = s.pet.pets[s.pet.equipped];
+      const petData = s.pet.pets?.[s.pet.equipped];
       const levelMult = petPowerMult(petData?.level || 1, petData?.stars || 0);
       for (const [statKey, baseValue] of Object.entries(petDef.passiveBonus || {})) {
         const value = (baseValue || 0) * levelMult;

@@ -4,6 +4,7 @@ import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, RARITY, shopCost, VIP_LEVELS, ty
 import { featureLockLabel, featureUnlocked, fmt, getMetric, saveGame } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { useVk, API_URL } from "../platform/vk";
+import { SoundSeg } from "./SoundSeg";
 import { BUILD_VERSION, BUILD_DATE } from "../buildInfo";
 import { AdminPanel } from "./AdminPanel";
 import { CraftSeg } from "./CraftScreen";
@@ -276,6 +277,7 @@ function OptSeg() {
   return (
     <div className="panel p-3 flex flex-col gap-3">
       <SectionTitle icon="gear">ОПЦИИ</SectionTitle>
+      <SoundSeg />
       <div className="bg-abyss/60 border border-line/60 rounded-xl p-3">
       <SectionTitle icon="user" right={<span className="text-[10px] text-dim">{launchParams ? "серверная сессия" : inVk ? "WebView подключён" : "веб-превью"}</span>}>ПРОФИЛЬ VK</SectionTitle>
         {user ? (

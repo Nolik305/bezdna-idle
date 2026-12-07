@@ -14,6 +14,7 @@ import { PartyScreen } from "./ui/PartyScreen";
 import { Modals } from "./ui/Modals";
 import { ChatPanel } from "./ui/ChatPanel";
 import { useVk, VkProvider } from "./platform/vk";
+import { initAudioLifecycle, playToastSound } from "./audio/engine";
 
 // Второстепенные экраны грузим по требованию: основной бандл меньше,
 // а редкие разделы (гильдбосс, база, соцсеть…) подгружаются при первом входе.
@@ -143,6 +144,9 @@ function Toasts() {
   useEffect(() => {
     for (const t of s.toasts) {
       if (timers.current.has(t.id)) continue;
+      // Каждый новый тост звучит по своему типу; движок сам держит паузы,
+      // чтобы пачки уведомлений не превращались в пулемёт.
+      playToastSound(t.kind);
       const timer = setTimeout(() => {
         timers.current.delete(t.id);
         d({ type: "DISMISS_TOAST", id: t.id });
@@ -367,6 +371,10 @@ function AppContent() {
     const timer = setTimeout(() => setMinimumReady(true), 700);
     return () => clearTimeout(timer);
   }, []);
+
+  // Звук разблокируется по первому касанию (политика автоплея браузеров),
+  // музыка ставится на паузу в свёрнутой вкладке.
+  useEffect(() => initAudioLifecycle(), []);
 
   if (!ready || !minimumReady) return <LoadingScreen stage={initStage} />;
   return <GameProvider><Shell /></GameProvider>;

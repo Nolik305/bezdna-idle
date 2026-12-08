@@ -226,6 +226,9 @@ export function HeroArt({ classId, equip, className = "w-full h-full", side = "h
 }) {
   const sheet = heroSheet(classId);
   const act = useSideAnim(side);
+  /* Герой нарисован лицом вправо. Если тот же герой стоит справа (дуэль —
+     оба бойца люди), без зеркала он смотрит в спину сопернику. */
+  const flip = side === "foe";
   useSheetPreload(sheet);
   const has = (s: Slot) => !!equip?.[s];
   const item = (s: Slot) => equip?.[s];
@@ -267,14 +270,15 @@ export function HeroArt({ classId, equip, className = "w-full h-full", side = "h
       ? "drop-shadow(0 0 10px rgba(255,77,109,.55))"
       : rare ? "drop-shadow(0 0 8px rgba(251,191,36,.5))" : undefined;
     return (
-      <div className={`relative ${className}`} style={aura ? { filter: aura } : undefined}>
+      <div className={`relative ${className}`}
+        style={{ ...(aura ? { filter: aura } : {}), ...(flip ? { transform: "scaleX(-1)" } : {}) }}>
         <SpriteAnim set={sheet} anim={act.name} seq={act.seq} side={side} title="Герой" />
       </div>
     );
   }
 
-  return (
-    <svg viewBox="0 0 100 130" className={`${className} hero-breathe`} aria-hidden>
+  const svg = (
+    <svg viewBox="0 0 100 130" className={`${flip ? "w-full h-full" : className} hero-breathe`} aria-hidden>
       {legendary && <ellipse cx="50" cy="108" rx="34" ry="10" fill="#fbbf24" opacity="0.18" className="hero-glow-legendary" />}
       {rare && !legendary && <ellipse cx="50" cy="108" rx="30" ry="8" fill="#c084fc" opacity="0.12" />}
       <ellipse cx="50" cy="112" rx="30" ry="8" fill="#000" opacity="0.35" />
@@ -419,4 +423,5 @@ export function HeroArt({ classId, equip, className = "w-full h-full", side = "h
       )}
     </svg>
   );
+  return flip ? <div className={`${className} rtl-flip`}>{svg}</div> : svg;
 }

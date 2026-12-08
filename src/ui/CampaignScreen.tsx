@@ -239,14 +239,21 @@ function RaidPanel({ onGo }: { onGo: () => void }) {
         <button onClick={onGo} className="btn btn-dark flex-1 py-1.5 text-[11px]">
           {active ? "В бой — зачищать зоны" : "Выбрать тир"}
         </button>
-        {passes > 0 && (
+        {passes > 0 && (ABYSS_ZONE < s.zones ? (
           <button
             onClick={() => { d({ type: "SET_ZONE", zone: ABYSS_ZONE }); onGo(); }}
             className="btn btn-gold flex-1 py-1.5 text-[11px]"
           >
             Спуститься в Бездну
           </button>
-        )}
+        ) : (
+          // Проходки переживают престиж, а зоны откатываются: кнопка оставалась
+          // видна и не делала ничего — SET_ZONE молча отказывал на закрытой зоне.
+          <div className="flex-1 self-center text-[9px] text-dim leading-tight">
+            Проходки есть ({passes}), но спуск закрыт: после сброса цикла сначала
+            снова открой Бездну зачистками зон.
+          </div>
+        ))}
       </div>
 
       <div className="mt-1.5 text-[9px] text-dim leading-tight">

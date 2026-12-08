@@ -166,12 +166,12 @@ describe("smoke: atlas (ascendancy + branches)", () => {
     const cryo = getStats(mage("cryo"));
     const steel = getStats(archer("steel"));
     const venom = getStats(archer("venom"));
-    expect(pyro.dotPct).toBe(0.35);
+    expect(pyro.vulnBonus).toBe(12);
     expect(cryo.cooldownPct).toBe(20);
     expect(steel.extraSkillDamagePct).toBe(30);
     expect(venom.lifesteal).toBe(4);
     expect(venom.dodge).toBe(10);
-    expect(venom.dotPct).toBe(0.5);
+    expect(venom.armorPen).toBe(18);
     expect(pyro.dmg).not.toBe(cryo.dmg);
     expect(steel.as).not.toBe(venom.as);
   });

@@ -2,7 +2,8 @@ import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
 import { RARITY, STAT_LABEL, SLOT_INFO } from "../game/data";
 import { itemSprite } from "../game/sprites";
-import type { Item, Slot } from "../game/types";
+import type { Item, Slot, StatKey } from "../game/types";
+import { GEAR_VERSION, itemStatRange, lootTier, uniqueDefinition } from "../game/equipment";
 import type { SkillDef } from "../game/data";
 
 /* ================= ICONS ================= */
@@ -151,6 +152,32 @@ export function SkillButton({ sk, lvl, cd, locked, ready, onClick, h = "h-[64px]
   );
 }
 
+/* Плитка автоатаки: тот же слот, что у скиллов, но только чтение. КД удара —
+   это 1/скорость, а прогресс берётся из того же накопителя heroT, которым тик
+   считает удары, поэтому цифра на плитке и реальная атака не разъезжаются. */
+export function AutoAttackTile({ icon, heroT, as, title, h = "h-[64px]", iconClass = "w-5 h-5", iconStyle, nameClass = "text-[8px]", cdClass = "text-[10px]" }: {
+  icon: string; heroT: number; as: number; title: string;
+  h?: string; iconClass?: string; iconStyle?: CSSProperties; nameClass?: string; cdClass?: string;
+}) {
+  const swing = 1 / Math.max(0.01, as);
+  const progress = Math.max(0, Math.min(1, heroT));
+  const remain = (1 - progress) * swing;
+  return (
+    <div title={title} aria-label={title}
+      className={`relative btn btn-dark py-2.5 px-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center ${h}`}>
+      <Icon n={icon} className={iconClass} style={iconStyle} />
+      <span className={`leading-tight text-fog font-body font-semibold px-0.5 ${nameClass}`}>Атака</span>
+      <span className="text-[9px] text-dim font-body tabular-nums">{swing.toFixed(2)} с</span>
+      {remain > 0.05 && (
+        <span className="absolute inset-x-0 bottom-0 bg-abyss/85 border-t border-line flex items-end justify-center pointer-events-none"
+          style={{ height: (1 - progress) * 100 + "%" }}>
+          <span className={`font-display text-fog pb-0.5 ${cdClass}`}>{remain.toFixed(2)}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 /* ================= BARS ================= */
 export function Bar({ v, max, color, h = "h-3", shine = false, className = "" }: {
   v: number; max: number; color: string; h?: string; shine?: boolean; className?: string;
@@ -172,7 +199,54 @@ export function Bar({ v, max, color, h = "h-3", shine = false, className = "" }:
 /* ================= RARITY & ITEMS ================= */
 export const rarColor = (r: number) => RARITY[r]?.color ?? "#9aa4b2";
 
-export function ItemRow({ it, delta, children }: { it: Item; delta?: number | null; children?: ReactNode }) {
+const statNumber = (value: number) => value.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+
+/** Подробности общие для рюкзака и надетых вещей; диапазоны не загромождают список. */
+export function ItemDetails({ it }: { it: Item }) {
+  const unique = uniqueDefinition(it);
+  const hasRanges = it.gearVersion === GEAR_VERSION && !it.isTool;
+  return (
+    <div className="mt-2.5 space-y-2.5">
+      {!it.isTool && (
+        <div className="rounded-lg border border-line/60 bg-abyss/60 px-2.5 py-2 text-[11px] text-dim">
+          {it.lootDepth !== undefined
+            ? <><Icon n="gate" className="inline w-3.5 h-3.5 mr-1 text-[#ff6b8d]" />Бездна · тир {lootTier(it.lootDepth)} · глубина {it.lootDepth}</>
+            : it.abyss ? "Бездна · исходная глубина неизвестна" : `Кампания · уровень добычи ${it.ilvl}`}
+          {(it.abyss || it.lootDepth !== undefined) && <p className="text-[9px] mt-1">Источник добычи, не бонус за комплект.</p>}
+        </div>
+      )}
+      <div className="space-y-1.5">
+        {hasRanges && <div className="text-[9px] text-dim">Выпавшее значение · диапазон мин.–макс.</div>}
+        {(Object.entries(it.stats || {}) as [StatKey, number][]).map(([key, value]) => {
+          const range = hasRanges ? itemStatRange(it, key) : null;
+          return (
+            <div key={key} className="flex justify-between items-baseline gap-2 text-[12px]">
+              <span className="text-fog">{STAT_LABEL[key] ?? key}</span>
+              <span className="text-right shrink-0">
+                <b className="text-mana tabular-nums">{value >= 0 ? "+" : ""}{statNumber(value)}</b>
+                {range && <span className="block text-[10px] text-dim tabular-nums">{statNumber(range[0])}–{statNumber(range[1])}</span>}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {(["resist", "armorPen", "magicPen"] as StatKey[]).some(key => it.stats?.[key] !== undefined) && (
+        <p className="text-[9px] text-dim">Сопротивление и пробивание прибавляются в процентных пунктах.</p>
+      )}
+      {!hasRanges && !it.isTool && <p className="text-[9px] text-dim">Старая версия предмета: исходные диапазоны не сохранены.</p>}
+      {unique && (
+        <div className="rounded-lg border border-gold/40 bg-gold/5 px-2.5 py-2">
+          <div className="text-[11px] font-display text-gold flex items-center gap-1.5"><Icon n="star" className="w-3.5 h-3.5" />УНИКАЛЬНЫЙ ЭФФЕКТ · {unique.name}</div>
+          <p className="text-[11px] text-fog leading-relaxed mt-1">{unique.description}</p>
+        </div>
+      )}
+      {(it.sockets ?? 0) > 0 && <p className="text-[10px] text-cyan-300/90">Гнёзд: {it.sockets} · вставка рун на экране «Руны».</p>}
+      {it.isTool && <p className="text-[11px] text-dim">Инструмент для добавления гнезда. Выбери предмет в рюкзаке.</p>}
+    </div>
+  );
+}
+
+export function ItemRow({ it, delta, onInspect, children }: { it: Item; delta?: number | null; onInspect?: () => void; children?: ReactNode }) {
   const rarity = RARITY[it.rarity] ?? RARITY[0];
   const c = rarity.color;
   const cmp = delta == null ? null : delta > 0 ? "better" : delta < 0 ? "worse" : "equal";
@@ -184,9 +258,14 @@ export function ItemRow({ it, delta, children }: { it: Item; delta?: number | nu
         <img src={itemSprite(it)} alt={it.name} draggable={false} className="w-10 h-10 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold text-[13px] leading-tight" style={{ color: c }}>{it.name}</div>
+        {onInspect ? (
+          <button type="button" onClick={onInspect} aria-label={`Подробнее: ${it.name}`}
+            className="flex w-full items-center gap-1 text-left font-semibold text-[13px] leading-tight py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold rounded" style={{ color: c }}>
+            <span className="truncate">{it.name}</span>{(it.plus ?? 0) > 0 && <span className="shrink-0 text-[10px] font-display px-1 rounded bg-gold/15 text-gold">+{it.plus}</span>}<Icon n="info" className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        ) : <div className="truncate font-semibold text-[13px] leading-tight" style={{ color: c }}>{it.name}{(it.plus ?? 0) > 0 && <span className="ml-1 text-[10px] font-display px-1 rounded bg-gold/15 text-gold">+{it.plus}</span>}</div>}
         <div className="text-[11px] text-dim leading-tight mt-0.5">
-          <span style={{ color: c }}>{rarity.name}</span> · мощь {it.ilvl} · {Object.entries(it.stats || {}).map(([k, v]) => `${STAT_LABEL[k as keyof typeof STAT_LABEL] ?? k} +${v}`).join(", ")}
+          <span style={{ color: c }}>{uniqueDefinition(it) ? "Уникальный" : rarity.name}</span> · мощь {it.ilvl} · {Object.entries(it.stats || {}).map(([k, v]) => `${STAT_LABEL[k as keyof typeof STAT_LABEL] ?? k} ${v >= 0 ? "+" : ""}${statNumber(v)}`).join(", ")}
         </div>
         {(it.sockets ?? 0) > 0 && (
           <div className="text-[10px] text-cyan-300/90 leading-tight mt-0.5">◈ гнёзд: {it.sockets} — руны вставляются на экране «Руны»</div>
@@ -194,14 +273,14 @@ export function ItemRow({ it, delta, children }: { it: Item; delta?: number | nu
       </div>
       {cmp && (
         <div className="flex flex-col items-center gap-0.5 shrink-0 px-1"
-          title={cmp === "better" ? "Лучше надетого" : cmp === "worse" ? "Хуже надетого" : "Одинаково с надетым"}>
+          title={`${cmp === "better" ? "Расчётная мощь выше" : cmp === "worse" ? "Расчётная мощь ниже" : "Расчётная мощь равна"}. Уникальные эффекты и их цену сравнивай в карточке.`}>
           <span className="text-[16px] leading-none"
             style={{ color: cmp === "better" ? "#3fd0b6" : cmp === "worse" ? "#e5484d" : "#8b98a9" }}>
             {cmp === "better" ? "▲" : cmp === "worse" ? "▼" : "="}
           </span>
           {delta !== 0 && (
             <span className="text-[8px] tabular-nums leading-none" style={{ color: cmp === "better" ? "#3fd0b6" : "#e5484d" }}>
-              +{delta}
+              {(delta ?? 0) > 0 ? "+" : ""}{delta}
             </span>
           )}
         </div>

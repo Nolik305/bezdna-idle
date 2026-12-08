@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, SKILLS, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, ABYSS_PRESSURE_FLOOR } from "../game/data";
-import { fmt, runStats, featureUnlocked, orbRarity, abyssPressure, abyssHeldDepth, portalEntryCost, portalFocusDepth, todayStr } from "../game/logic";
-import { Icon, Bar, SectionTitle, Overlay } from "./bits";
+import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, skillsFor, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP } from "../game/data";
+import { fmt, runStats, featureUnlocked, orbRarity, portalEntryCost, portalFocusDepth, todayStr } from "../game/logic";
+import { lootTier } from "../game/equipment";
+import { Icon, Bar, SectionTitle, Overlay, AutoAttackTile } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
 import { AdButton } from "./AdButton";
@@ -31,7 +32,7 @@ function RunOverModal() {
               : m.fled ? `Дистанция — волна ${m.wave}. Награда унесена, Кровь на входе сгорела.`
               : `Ты пал на волне ${m.wave}. Бездна подождёт.`}
           </p>
-          <div className="flex justify-center gap-3 mb-5">
+          <div className="flex flex-wrap justify-center gap-3 mb-5">
             <div className="panel px-4 py-3">
               <div className="font-display text-lg text-fog">{m.wave}<span className="text-dim text-xs">/{RUN_WAVES}</span></div>
               <div className="text-[10px] text-dim">волна</div>
@@ -40,16 +41,14 @@ function RunOverModal() {
               <>
                 <div className="panel px-4 py-3">
                   <div className="font-display text-lg flex items-center gap-1" style={{ color: "#ff4d6d" }}>
-                    <Icon n="gate" className="w-4 h-4" />{m.win ? "+сет" : "лут"}
+                    <Icon n="gate" className="w-4 h-4" />{m.win ? "+предмет" : "лут"}
                   </div>
-                  <div className="text-[10px] text-dim">{m.win ? "Сет Бездны + 15 кр." : "что успел унести"}</div>
+                  <div className="text-[10px] text-dim">Тир {lootTier(s.run.depth)} · глубина {s.run.depth}</div>
                 </div>
-                {/* Премия за давление: спуск выше держателя платит осколками даже
-                    тогда, когда до финала герой не дошёл. */}
                 {m.shards > 0 && (
                   <div className="panel px-4 py-3">
                     <div className="font-display text-lg text-mana flex items-center gap-1"><Icon n="shard" className="w-4 h-4" filled />{fmt(m.shards)}</div>
-                    <div className="text-[10px] text-dim">за давление</div>
+                    <div className="text-[10px] text-dim">осколков</div>
                   </div>
                 )}
                 {/* Первопрохождение ступени: платит один раз и больше никогда. */}
@@ -80,8 +79,8 @@ function RunOverModal() {
           </div>
           <button onClick={() => d({ type: "RUN_CLOSE" })} className="btn btn-gold w-full py-3.5 text-[15px]">ВЕРНУТЬСЯ</button>
           <p className="text-[10px] text-dim/70 mt-2">
-            {portal ? (m.win ? "Сет Бездны уже в рюкзаке. Надень — именно он держит глубину."
-              : "Кусок сета отдаёт только полный проход; с боссов — как повезёт.")
+            {portal ? (m.win ? "Награда выдана. Сравни характеристики и уникальные эффекты предметов в рюкзаке."
+              : "Полный проход даёт предмет; добыча с боссов зависит от удачи.")
               : "Осколки трать в Алтаре — бонусы остаются навсегда."}
           </p>
         </div>
@@ -96,15 +95,12 @@ function ActiveRun() {
   const R = s.run;
   const e = R.enemy;
   const rs = runStats(s);
-  const skills = SKILLS.filter(k => k.classId === s.hero.classId);
+  const skills = skillsFor(s.hero.classId, s.path);
   const bossesAhead = RUN_WAVES / RUN_BOSS_EVERY;
   const portal = R.kind === "portal";
   const accent = portal ? "#ff4d6d" : "#3fd0b6";
+  const daily = s.daily.date === todayStr() ? s.daily : undefined;
   const runTier = portal ? ZONES.length - 1 : Math.min(Math.floor((R.wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
-  // Давление видно изнутри забега: игрок должен понимать, на сколько волн его
-  // хватит, а не узнавать это по факту смерти на двенадцатой.
-  const press = portal ? abyssPressure(s, R.depth) : null;
-  const pressColor = !press ? "#8797ab" : press.pull > 0.3 ? "#e5484d" : press.pull > 0.15 ? "#f0b429" : "#4ade80";
 
   return (
     <div className="flex flex-col gap-3">
@@ -130,6 +126,11 @@ function ActiveRun() {
           })}
         </div>
         <div className="text-[9px] text-dim/80 mt-1 text-right">боссы на 5 · 10 · 15 · 20</div>
+        <div className="text-[10px] text-dim mt-1">
+          {portal
+            ? `Кристаллы за дистанцию и фокус: ${daily?.portalGems || 0}/${PORTAL_GEM_DAILY_CAP} сегодня · первопрохождение вне лимита`
+            : `Кровь Экспедиции: ${daily?.expBlood || 0}/${EXP_BLOOD_DAILY_CAP} сегодня · общий лимит всех этапов`}
+        </div>
       </div>
 
       {/* арена: герой против твари */}
@@ -138,16 +139,16 @@ function ActiveRun() {
           <span className="font-display text-[13px] tracking-wide" style={{ color: accent }}>
             {portal ? "ВНУТРИ ПОРТАЛА" : "РАЗЛОМ БЕЗДНЫ"}
           </span>
-          {press ? (
-            <span className="text-[10px] tabular-nums" style={{ color: pressColor }}>
-              давление −{Math.round(press.pull * 100)}% пояса за бой
+          {portal ? (
+            <span className="text-[10px] text-dim tabular-nums">
+              Глубина {R.depth} · тир добычи {lootTier(R.depth)}
             </span>
           ) : (
             <span className="text-[10px] text-dim italic">фарм на паузе</span>
           )}
         </div>
         {/* Порог шага и id волны обязательны: без канала fx арена узнаёт об ударе
-            только по здоровью, а яд капает каждый тик. Без hpStep на пороге в
+            только по здоровью, а уязвимость живёт каждый тик. Без hpStep на пороге в
             1 хп шар стреляет 10 раз в секунду вместо реальных ~1 уд/с, а без id
             тварь не доигрывает смерть и волны сливаются в кашу. */}
         <BattleStage
@@ -156,7 +157,18 @@ function ActiveRun() {
           vs="text-dim/25"
           hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, hpStep: Math.max(1, R.maxHp * 0.05), classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
           foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
-        />
+        >
+          <div
+            className="absolute top-2 left-3 flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
+            style={{ opacity: R.vulnT > 0 ? 1 : 0 }}>
+            <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(R.vulnPct || 0)}% · {Math.ceil(R.vulnT)}с
+          </div>
+          <div
+            className="absolute top-2 left-[104px] flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+            style={{ opacity: (R.frozenT || 0) > 0 ? 1 : 0 }}>
+            <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(R.frozenT || 0)}с
+          </div>
+        </BattleStage>
         <div className="relative px-4 pb-3">
           {e && (
             <>
@@ -166,6 +178,11 @@ function ActiveRun() {
                 <span className="ml-auto text-[11px] text-dim tabular-nums">{fmt(Math.max(0, e.hp))}/{fmt(e.maxHp)}</span>
               </div>
               <Bar v={e.hp} max={e.maxHp} color={e.boss ? "#e5484d" : "#ff6b3d"} h="h-4" shine />
+              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-dim tabular-nums" aria-label="Характеристики врага">
+                <span className="inline-flex items-center gap-1"><Icon n={e.damageType === "magic" ? "staff" : "sword"} className="w-3 h-3" />{e.damageType === "magic" ? "Магический" : "Физический"} урон: {fmt(e.dmg)}</span>
+                <span className="inline-flex items-center gap-1"><Icon n="shield" className="w-3 h-3" />Броня: {fmt(e.armor ?? 0)}</span>
+                <span className="inline-flex items-center gap-1"><Icon n="spark" className="w-3 h-3" />Сопротивление: {(e.resist ?? 0).toFixed(1)}%</span>
+              </div>
             </>
           )}
           <div className="mt-2">
@@ -178,7 +195,10 @@ function ActiveRun() {
       </div>
 
       {/* скилы: кастуются сами, готовый можно выжать вручную */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 min-[400px]:grid-cols-5 gap-2">
+        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={R.heroT} as={rs.as}
+          title={`Автоатака: ${fmt(rs.dmg)} урона за удар · ${rs.crit.toFixed(0)}% крит · ${rs.as.toFixed(2)} атак/с`}
+          iconStyle={{ color: accent }} />
         {skills.map(sk => {
           const cd = R.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
@@ -227,25 +247,21 @@ function StartScreen() {
   const [selectedDepth, setSelectedDepth] = useState(1);
   const hasBlood = s.blood > 0;
   const portalOpen = featureUnlocked(s, "portal");
-  const depth = Math.min(selectedDepth, s.portalDepth);
-  /* Русские формы: «2 куска», а не «2 кусок» — счётчик висит в панели давления. */
+  const openDepth = Math.max(1, Math.min(s.portalDepth, PORTAL_MAX_DEPTH));
+  const depth = Math.min(selectedDepth, openDepth);
   const plural = (n: number, forms: [string, string, string]) =>
     n % 10 === 1 && n % 100 !== 11 ? forms[0] : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? forms[1] : forms[2];
-  // Держатель — надетый Сет Бездны, а не уровень героя: выбор глубины обязан
-  // показывать стену до входа, а не после смерти на двенадцатой волне.
-  const heldDepth = abyssHeldDepth(s);
-  const sel = abyssPressure(s, depth);
-  const selPull = sel.pull;
-  const selNeed = sel.need;
   const bloodCost = portalEntryCost(depth);
   // Рекорд снимается ровно один раз: ступень считается первопрохождением, пока
   // выбрана открытая вершина лестницы (ниже — уже пройдено, выше — не войти).
-  const freshRung = depth === s.portalDepth && s.portalDepth < PORTAL_MAX_DEPTH;
+  const clearedDepth = s.portalCleared ?? Math.max(0, s.portalDepth - 1);
+  const freshRung = depth > clearedDepth;
   const recordPay = freshRung ? PORTAL_RECORD_GEMS * depth : 0;
   // Фокус дня — ступень, которую Портал выделяет сегодня. Считается по дате и по
   // открытой лестнице, поэтому совпадает у игрока и у подсказки без поля в сейве.
   const focusDepth = portalFocusDepth(s.portalDepth, todayStr());
   const focusPaid = s.daily.portalFocusDate === todayStr();
+  const daily = s.daily.date === todayStr() ? s.daily : undefined;
   // Этапы Экспедиции: открыты до expeditionDepth, ключ — руна нужного тира.
   const openTier = Math.min(Math.max(1, s.expeditionDepth ?? 1), EXPEDITION_MAX_TIER);
   const [selectedTier, setSelectedTier] = useState(openTier);
@@ -306,6 +322,7 @@ function StartScreen() {
               Экспедиций сегодня: {s.daily.expRuns}/{EXP_DAILY_FULL}
               {s.daily.expRuns >= EXP_DAILY_FULL ? " — награды за забеги дальше мягче" : ""}
             </div>
+            <div>Кровь Экспедиции: {daily?.expBlood || 0}/{EXP_BLOOD_DAILY_CAP} сегодня · общий лимит всех этапов</div>
           </div>
           <button disabled={tier > 1 && !keyOk} onClick={() => d({ type: "START_RUN", kind: "exp", depth: tier })} className="btn btn-arc w-full py-3.5 text-[15px]">
             НАЧАТЬ ЭКСПЕДИЦИЮ {tierDef.roman}{tier > 1 ? " (−1 руна)" : ""}
@@ -324,12 +341,15 @@ function StartScreen() {
             {s.run.kind === "portal" && <span className="text-[9px] font-display text-[#ff4d6d] border border-[#ff4d6d55] rounded px-1">активен</span>}
           </div>
           <p className="text-[12px] text-dim leading-relaxed mb-3">
-            Тот же рогалик, но злее: твари Бездны, жирнее золото, а с боссов падает
-            <b style={{ color: "#ff4d6d" }}> Сет Бездны</b> (редкость «Бездна») — 7 вещей с бонусом за комплект.
-            Кристаллы платят за <b className="text-mana">пройденную дистанцию</b>, кусок сета — только за полный
-            проход, а первопрохождение ступени оплачивается отдельно и навсегда.
-            Раз в сутки Портал выделяет одну ступень — её первый забег платит вдвое.
+            20 глубин с фиксированной силой врагов: они не подстраиваются под героя.
+            Глубже — выше тир добычи: <b style={{ color: "#ff4d6d" }}>редкие, эпические и легендарные предметы</b>,
+            а также уникальные вещи с сильным эффектом и ценой для сборки.
+            Метка «Бездна» означает источник, а не обязательный комплект.
+            Кристаллы платят за <b className="text-mana">пройденную дистанцию</b>, предмет — за полный проход;
+            добыча с боссов зависит от удачи. Первопрохождение оплачивается отдельно.
+            Раз в сутки Портал выделяет ступень — её первый завершённый забег платит вдвое в пределах дневного лимита.
           </p>
+          <p className="text-[10px] text-dim mb-3">Кристаллы за дистанцию и фокус: {daily?.portalGems || 0}/{PORTAL_GEM_DAILY_CAP} сегодня · первопрохождение вне лимита</p>
           {!portalOpen ? (
             // Гейт похода: Портал открывается актом IV, а не «когда накопал крови».
             <div className="border border-[#ff4d6d33] rounded-xl p-3 text-center bg-[#ff4d6d0a]">
@@ -341,36 +361,31 @@ function StartScreen() {
                 смотрите дорожную карту на вкладке «Поход».
               </p>
             </div>
-          ) : hasBlood ? (
-            <>
+          ) : (
+            <div className="text-[10px] text-dim mb-3">
+              Кровь Демона: с боссов Экспедиции {(expeditionBloodChance(1) * 100).toFixed(0)}% на первом этапе и {(expeditionBloodChance(EXPEDITION_MAX_TIER) * 100).toFixed(0)}% на последнем,
+              ещё {(FARM_BLOOD_CHANCE * 100).toFixed(0)}% со стражи зоны — до {BLOOD_DAILY_CAP} капель с фермы в сутки.
+            </div>
+          )}
+          <>
               <div className="mb-2">
-                <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {s.portalDepth}/{PORTAL_MAX_DEPTH}</div>
+                <div className="text-[10px] text-dim mb-1.5">Открытая глубина: {portalOpen ? openDepth : 0}/{PORTAL_MAX_DEPTH}</div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {/* Ступени выше держателя помечены ценой боя: без маркировки
-                      глубина выглядит «ещё одной кнопкой», а не стеной, и игрок
-                      узнаёт про держателя уже по факту смерти на 12-й волне. */}
-                  {/* Кнопки — до s.portalDepth, без Math.min(..., 8): лестница
-                      открывалась дальше, престиж платил эссенцией за каждую
-                      пройденную глубину, а кнопки кончались на восьмой — глубины
-                      9+ оставались закрытым контентом, и замер симулятора (он
-                      бегает portalDepth) описывал забег, который игрок начать не
-                      может. */}
-                  {Array.from({ length: s.portalDepth }, (_, index) => index + 1).map(level => {
-                    const p = abyssPressure(s, level);
-                    const beyond = level > heldDepth;
-                    const cleared = level < s.portalDepth;
+                  {Array.from({ length: openDepth }, (_, index) => index + 1).map(level => {
+                    const cleared = level <= clearedDepth;
                     const price = portalEntryCost(level);
                     const isFocus = level === focusDepth;
                     return (
-                      <button key={level} onClick={() => setSelectedDepth(level)}
-                        className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : isFocus ? "border-[#f0b429aa] bg-[#f0b4290f]" : beyond ? "border-[#e5484d55] text-[#e5484d]/85" : "border-line/60 text-dim"}`}>
-                        БЕЗДНА {level}{cleared && <span className="text-[8px] opacity-70"> ✓</span>}
+                      <button key={level} onClick={() => setSelectedDepth(level)} disabled={!portalOpen}
+                        aria-pressed={depth === level}
+                        className={`rounded-lg border py-1.5 text-[10px] font-display ${depth === level ? "border-[#ff4d6d] bg-[#ff4d6d22] text-[#ff6b8d]" : isFocus ? "border-[#f0b429aa] bg-[#f0b4290f]" : "border-line/60 text-dim"}`}>
+                        БЕЗДНА {level}{cleared && <Icon n="check" className="inline w-3 h-3 ml-0.5 opacity-70" />}
                         {isFocus && (
                           <span className="block text-[8px]" style={focusPaid ? { opacity: 0.6 } : { color: "#f0b429" }}>
                             {focusPaid ? "фокус снят" : `★ фокус ×${PORTAL_FOCUS_PAY}`}
                           </span>
                         )}
-                        {(beyond || p.pull > ABYSS_PRESSURE_FLOOR) && <span className="block text-[8px] opacity-75">−{Math.round(p.pull * 100)}% за бой</span>}
+                        <span className="block text-[8px] opacity-75">тир добычи {lootTier(level)}</span>
                         {price > 1 && <span className="block text-[8px] opacity-70">кровь ×{price}</span>}
                       </button>
                     );
@@ -378,26 +393,20 @@ function StartScreen() {
                 </div>
                 <div className="mt-2 border border-line/60 rounded-lg px-2.5 py-2">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-dim">Давление Бездны {depth}</span>
-                    <span className="font-display tabular-nums" style={{ color: selPull > 0.3 ? "#e5484d" : selPull > 0.15 ? "#f0b429" : "#4ade80" }}>
-                      −{Math.round(selPull * 100)}% пояса за бой
-                    </span>
+                    <span className="text-dim">Бездна {depth}</span>
+                    <span className="font-display text-[#ff6b8d] tabular-nums">Тир добычи {lootTier(depth)}</span>
                   </div>
                   <p className="text-[9px] text-dim/80 mt-1">
-                    Сет держит глубину до {Math.floor(heldDepth)}.{" "}
-                    {selNeed > 0
-                      ? `Нужно ещё ${selNeed} ${plural(selNeed, ["кусок", "куска", "кусков"])} комплекта, иначе спуск оплачивается здоровьем.`
-                      : "Ниже держателя ступень дешевле, но свою цену здоровья берёт: чем глубже, тем дороже. Кусок сета доносит лестницу глубже."}
+                    Сила врагов задана глубиной. Подбирай урон, броню, сопротивление и пробивание;
+                    происхождение предмета само по себе не даёт защиты. Диапазоны характеристик и
+                    цена уникального эффекта указаны в карточке предмета.
                   </p>
-                  {/* Рекорд — единственная причина спускаться ниже держателя:
-                      дешёвый фарм дна лестницы больше ничего не даёт. */}
                   <p className="text-[9px] text-dim/80 mt-1">
                     {freshRung
-                      ? <>Первопрохождение Бездны {depth} оплатит <b className="text-mana">+{recordPay} кристаллов</b>{depth % PORTAL_RECORD_BLOOD_EVERY === 0 ? " и каплю Крови Демона" : ""}. Дальше ступени не переживают себя.</>
-                      : <>Бездна {depth} уже пройдена: первопрохождение оплачено, остался только платёж за дистанцию.</>}
+                      ? <>Первопрохождение Бездны {depth} оплатит <b className="text-mana">+{recordPay} кристаллов</b>{depth % PORTAL_RECORD_BLOOD_EVERY === 0 ? " и каплю Крови Демона" : ""}.{depth < PORTAL_MAX_DEPTH ? " Победа открывает следующую глубину." : " Это последняя глубина."}</>
+                      : <>Первопрохождение Бездны {depth} уже оплачено: ищи лучшие предметы и получай кристаллы за дистанцию.</>}
                   </p>
-                  {/* Фокус дня — единственная причина спускаться по уже открытой
-                      лестнице: ступени ниже держателя больше ничего не дают. */}
+                  {/* Фокус дня дополняет поиск более удачных предметов на пройденных глубинах. */}
                   <p className="text-[9px] text-dim/80 mt-1">
                     {focusPaid
                       ? <>Фокус дня — Бездна {focusDepth} — уже оплачен. Новая ступень завтра.</>
@@ -405,21 +414,17 @@ function StartScreen() {
                   </p>
                 </div>
               </div>
-              <button onClick={() => d({ type: "START_RUN", kind: "portal", depth })} disabled={s.blood < bloodCost}
-                className={`btn btn-ember w-full py-3.5 text-[15px] flex items-center justify-center gap-2 ${s.blood < bloodCost ? "opacity-45 pointer-events-none" : ""}`}>
-                <Icon n="drop" className="w-4 h-4" filled />{s.blood < bloodCost
-                  ? `Нужно ещё ${bloodCost - s.blood} ${plural(bloodCost - s.blood, ["капля", "капли", "капель"])}`
-                  : `ВОЙТИ В ПОРТАЛ ${depth} (−${bloodCost} ${plural(bloodCost, ["капля", "капли", "капель"])})${depth === focusDepth && !focusPaid ? " · фокус ×2" : ""}`}
+              <button onClick={() => d({ type: "START_RUN", kind: "portal", depth })} disabled={!portalOpen || s.blood < bloodCost}
+                className="btn btn-ember w-full py-3.5 text-[15px] flex items-center justify-center gap-2">
+                <Icon n="drop" className="w-4 h-4" filled />ВОЙТИ В ПОРТАЛ {depth}
               </button>
-            </>
-          ) : (
-            <div className="border border-[#ff4d6d33] rounded-xl p-3 text-center bg-[#ff4d6d0a]">
-              <div className="flex items-center justify-center gap-1.5 text-[#ff4d6d] font-display text-[13px] mb-1">
-                <Icon n="lock" className="w-4 h-4" />ПРОХОД ЗАПЕЧАТАН
-              </div>
-              <p className="text-[10px] text-dim">Нужна <b style={{ color: "#ff4d6d" }}>Кровь Демона</b>: с боссов Экспедиции {(expeditionBloodChance(1) * 100).toFixed(0)}% на первом этапе и {(expeditionBloodChance(EXPEDITION_MAX_TIER) * 100).toFixed(0)}% на последнем, ещё {(FARM_BLOOD_CHANCE * 100).toFixed(0)}% со стражи зоны — но не больше {BLOOD_DAILY_CAP} капель с фермы в сутки.</p>
-            </div>
-          )}
+              <p className="text-[10px] text-dim mt-1.5 text-center">
+                {!portalOpen ? `Доступно с акта ${UNLOCK.portal}`
+                  : s.blood < bloodCost
+                    ? `Нужно ещё ${bloodCost - s.blood} ${plural(bloodCost - s.blood, ["капля", "капли", "капель"])} Крови Демона`
+                    : `Цена: ${bloodCost} ${plural(bloodCost, ["капля", "капли", "капель"])} Крови Демона${depth === focusDepth && !focusPaid ? ` · фокус ×${PORTAL_FOCUS_PAY}` : ""}`}
+              </p>
+          </>
         </div>
       </div>
     </>

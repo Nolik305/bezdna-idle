@@ -145,6 +145,13 @@
   transform-origin: 50px 65px;
 }
 
+/* Правый боец дуэли — тот же герой, а он нарисован лицом вправо. Зеркало
+   живёт на обёртке, а не на svg: собственная анимация дыхания перетёрла бы
+   инлайновый transform. */
+.rtl-flip {
+  transform: scaleX(-1);
+}
+
 .hero-hurt {
   animation: hero-hurt 0.3s ease-out;
   transform-origin: 50px 65px;

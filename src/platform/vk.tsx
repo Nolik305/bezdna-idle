@@ -2,6 +2,16 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import bridge from "@vkontakte/vk-bridge";
 import type { ClassId, GameState, Item, PartyBotProfile } from "../game/types";
 import { AD_UNLOCK_MS } from "../game/data";
+import { readSkillAttempt, skillAttemptKey, SkillMutationBarrier, type PendingSkillAttempt } from "./skill-transaction";
+
+export interface SkillEnhancementResult {
+  state?: GameState | null;
+  revision?: number;
+  error?: string;
+  outcome?: { eventId: string; skillId: string; success: boolean; rankBefore: number; rankAfter: number; cost: number };
+}
+
+type SkillHydrate = (state: GameState) => Promise<void>;
 
 export interface VkUser {
   id: number;
@@ -38,6 +48,8 @@ export interface RewardGrant {
   xp?: number;
   potions?: number;
   shards?: number;
+  bpXp?: number;
+  mats?: Record<string, number>;
   remaining?: number;
 }
 
@@ -93,7 +105,7 @@ interface VkContextValue {
   cloudConflict: "" | "revision" | "progress";
   /** Взять сейв из облака и играть дальше от него (несинхронизированный локальный прогресс теряется). */
   pullCloudState: () => Promise<GameState | null>;
-  /** Записать сейв этого устройства поверх облака разово, с обходом защиты от отката. */
+  /** Разово перезаписать облако сейвом этого устройства: сервер даёт по этому праву только откат вниз, клампы остаются. */
   pushLocalOverCloud: (state: GameState) => Promise<boolean>;
   diag: string;
   initStage: string;
@@ -106,10 +118,18 @@ interface VkContextValue {
   /** До этого момента слоты молчат: сервер отбил выдачу или бюджет выбран весь. */
   adMutedUntil: number;
   syncProfile: (profile: { classId: ClassId; level: number; power: number }) => Promise<void>;
-  loadGameState: () => Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }>;
+  loadGameState: (signal?: AbortSignal) => Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }>;
   saveGameState: (state: GameState) => Promise<boolean>;
   deleteAccount: (expectedLevel: number) => Promise<{ ok: boolean; error?: string; retryAfterSec?: number }>;
   claimActivity: () => Promise<ActivityClaimResult>;
+  enhancementPending: boolean;
+  enhancementBusy: boolean;
+  pendingSkillId: string | null;
+  isEnhancementLocked: () => boolean;
+  canStartEnhancement: () => boolean;
+  enhanceSkill: (state: GameState, skillId: string, hydrate: SkillHydrate) => Promise<SkillEnhancementResult>;
+  /** Снять паузу зависшей попытки усиления: серверные ранги и траты это не меняет. */
+  abandonEnhancementAttempt: () => Promise<void>;
   getPartyBots: (tier: number) => Promise<PartyBotProfile[]>;
   getDuelOpponent: (mmr: number) => Promise<DuelOpponent | null>;
   reportDuelResult: (opponentId: number, win: boolean) => Promise<DuelResultReport | null>;
@@ -259,7 +279,23 @@ function takeSessionToken(response: Response) {
 }
 
 /** Любой запрос к API уходит с токеном, а новый токен забирается из ответа.*/
-async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+const skillBarrier = new SkillMutationBarrier();
+
+async function apiFetch(url: string, init?: RequestInit, privileged = false): Promise<Response> {
+  const mutation = init?.method && init.method !== "GET";
+  if (!mutation) return authenticatedFetch(url, init);
+  return skillBarrier.run(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await authenticatedFetch(url, { ...init, signal: controller.signal });
+      const bytes = await response.arrayBuffer();
+      return new Response(response.status === 204 ? null : bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } finally { clearTimeout(timer); }
+  }, privileged);
+}
+
+async function authenticatedFetch(url: string, init?: RequestInit): Promise<Response> {
   const response = await sendApi(url, init);
   takeSessionToken(response);
   if (response.status === 401) {
@@ -271,6 +307,7 @@ async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
       try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
       takeSessionToken(await sendApi(`${API_URL}/api/session`, {
         method: "POST",
+        signal: init?.signal,
         headers: { "x-vk-launch-params": knownLaunchParams || launchParamsFromUrl() },
       }).catch(() => response));
       return sendApi(url, init);
@@ -358,23 +395,45 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const [adMutedUntil, setAdMutedUntil] = useState(0);
   const [bootAt] = useState(() => Date.now());
   const stateRevision = useRef(0);
+  const stateLoading = useRef(0);
   const saveQueue = useRef<{ state: GameState; waiters: Array<(saved: boolean) => void> } | null>(null);
   const saveRunning = useRef(false);
+  const saveTask = useRef<Promise<void>>(Promise.resolve());
+  const [enhancementPending, setEnhancementPending] = useState(false);
+  const [enhancementBusy, setEnhancementBusy] = useState(false);
+  const [pendingSkillId, setPendingSkillId] = useState<string | null>(null);
+  const enhancementRunning = useRef(false);
+  const pendingAttempt = useRef<PendingSkillAttempt | null>(null);
+  const pendingAccount = useRef(0);
+  const pendingStorageError = useRef(false);
   const [cloudConflict, setCloudConflict] = useState<"" | "revision" | "progress">("");
   // saveGameState вызывают таймеры, у которых в замыкании старый рендер провайдера,
   // поэтому признак конфликта держим в ref, а не в state.
   const conflictRef = useRef<"" | "revision" | "progress">("");
-  // cloudReset — одноразовая инструкция серверу, она не должна оседать в состоянии
-  // игрока: иначе защита от записи пустого/отставшего сейва выключается навсегда.
-  const forceReset = useRef(false);
-  // Значение cloudReset, которое сервер уже принял. RESET пишет флаг прямо в
-  // состояние, и без этой метки он повторялся бы в каждом последующем сейве: перенос
-  // снимает сверку с прошлым принятым сейвом, то есть выключает отказы по дельте.
-  const resetSpent = useRef(0);
+  // Разрешение перезаписать облако локальным сейвом («записать поверх облака»)
+  // выдаёт сервер: флаг внутри состояния (`meta.cloudReset`) игрок подставил бы
+  // сам, а вместе с ним получил бы откат счётчиков и снисходительные клампы.
+  // Нonce одноразовый — сгорает в том же PUT, который его использовал.
+  const resetNonce = useRef("");
   // На время удаления персонажа автосейвы ставятся на паузу: облако в этот момент
   // пустеет на сервере, и опоздавший PUT с жирным состоянием выглядел бы как
   // конфликт второго устройства.
   const savePaused = useRef(false);
+  const accountId = Number(new URLSearchParams(launchParams || launchParamsFromUrl()).get("vk_user_id")) || 0;
+  if (accountId && pendingAccount.current !== accountId && !enhancementRunning.current) {
+    pendingAccount.current = accountId;
+    pendingStorageError.current = false;
+    pendingAttempt.current = null;
+    try { pendingAttempt.current = readSkillAttempt(localStorage, accountId); }
+    catch { pendingStorageError.current = true; }
+    skillBarrier.locked = Boolean(pendingAttempt.current);
+    savePaused.current = skillBarrier.locked;
+    setEnhancementPending(skillBarrier.locked);
+    setPendingSkillId(pendingAttempt.current?.skill_id ?? null);
+  }
+  const isEnhancementLocked = () => skillBarrier.locked;
+  const canStartEnhancement = () => !enhancementRunning.current && stateLoading.current === 0
+    && !skillBarrier.otherMutationRunning && (!savePaused.current || Boolean(pendingAttempt.current));
   // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
   const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
@@ -608,29 +667,41 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(t);
   }, [inVk, bootAt]);
 
+  // Пауза слота живёт минуту, а React сам не перерисовывается: без этого таймера
+  // кнопка рекламы оставалась спрятанной и после того, как срок вышел.
+  useEffect(() => {
+    if (!adMutedUntil) return undefined;
+    const left = adMutedUntil - Date.now();
+    if (left <= 0) { setAdMutedUntil(0); return undefined; }
+    const t = window.setTimeout(() => setAdMutedUntil(0), left + 50);
+    return () => window.clearTimeout(t);
+  }, [adMutedUntil]);
+
   const showRewardedAd = async (rewardKind: string): Promise<RewardGrant | null> => {
     if (!inVk || !launchParams) return null;
-    const result = await bridge.send("VKWebAppShowNativeAds", { ad_format: "reward" }).catch(() => null);
-    if (!result) return null;
-    const eventId = crypto.randomUUID();
-    const claim = await apiFetch(`${API_URL}/api/rewards/claim`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
-      body: JSON.stringify({ event_id: eventId, reward_kind: rewardKind }),
+    // Резервируем и показ: иначе усиление может заблокировать уже обещанную награду.
+    return skillBarrier.run(async () => {
+      const result = await bridge.send("VKWebAppShowNativeAds", { ad_format: "reward" }).catch(() => null);
+      if (!result) return null;
+      const claim = await apiFetch(`${API_URL}/api/rewards/claim`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+        body: JSON.stringify({ event_id: eventId(), reward_kind: rewardKind }),
+      }).catch(() => null);
+      if (!claim?.ok) {
+        // «Лимит выбран» или «удваивать нечего»: гасим слоты на минуту, иначе игрок
+        // крутит ролик впустую и получает пустоту вместо награды.
+        if (claim?.status === 429 || claim?.status === 409) setAdMutedUntil(Date.now() + 60_000);
+        return null;
+      }
+      const payload = await claim.json().catch(() => null) as { granted?: boolean; reward?: RewardGrant | null; remaining?: number } | null;
+      if (!payload?.granted || !payload.reward) return null;
+      // Сервер сказал, что лимит выбран весь, — прячем слоты, не дожидаясь отказа.
+      if (payload.remaining === 0) setAdMutedUntil(Date.now() + 60_000);
+      // Пул роликов после показа мог опустеть — обновляем доступность сразу.
+      void checkRewardedAds();
+      return { ...payload.reward, remaining: payload.remaining };
     }).catch(() => null);
-    if (!claim?.ok) {
-      // «Лимит выбран» или «удваивать нечего»: гасим слоты на минуту, иначе игрок
-      // крутит ролик впустую и получает пустоту вместо награды.
-      if (claim?.status === 429 || claim?.status === 409) setAdMutedUntil(Date.now() + 60_000);
-      return null;
-    }
-    const payload = await claim.json().catch(() => null) as { granted?: boolean; reward?: RewardGrant | null; remaining?: number } | null;
-    if (!payload?.granted || !payload.reward) return null;
-    // Сервер сказал, что лимит выбран весь, — прячем слоты, не дожидаясь отказа.
-    if (payload.remaining === 0) setAdMutedUntil(Date.now() + 60_000);
-    // Пул роликов после показа мог опустеть — обновляем доступность сразу.
-    void checkRewardedAds();
-    return { ...payload.reward, remaining: payload.remaining };
   };
 
   const syncProfile = async (profile: { classId: ClassId; level: number; power: number }) => {
@@ -656,47 +727,48 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return payload?.bots ?? [];
   };
 
-  const loadGameState = async (): Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }> => {
-    if (!inVk || !launchParams) return { ok: false, state: null };
-    const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
-      headers: { "x-vk-launch-params": launchParams },
-    }), 8000).catch(() => null);
-    if (!response?.ok) return { ok: false, state: null };
-    const payload = await response.json().catch(() => null) as
-      { state?: GameState | null; revision?: number; server_now?: number; saved_at?: number | null } | null;
-    stateRevision.current = Number.isSafeInteger(payload?.revision) ? Number(payload?.revision) : 0;
-    // Офлайн-окно считается по серверным часам: server_now и saved_at оба приходят
-    // с сервера, поэтому локальное время игрока на награду не влияет.
-    const serverNow = Number(payload?.server_now);
-    const savedAt = payload?.saved_at == null ? NaN : Number(payload.saved_at);
-    const offline = Number.isFinite(serverNow) && Number.isFinite(savedAt)
-      ? { offlineSec: Math.max(0, (serverNow - savedAt) / 1000), serverNow }
-      : {};
-    return { ok: true, state: payload?.state ?? null, revision: stateRevision.current, ...offline };
+  const loadGameState = async (signal?: AbortSignal): Promise<{ ok: boolean; state: GameState | null; revision?: number; offlineSec?: number; serverNow?: number }> => {
+    if (!inVk || !launchParams || enhancementRunning.current || signal?.aborted) return { ok: false, state: null };
+    stateLoading.current++;
+    try {
+      const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
+        headers: { "x-vk-launch-params": launchParams },
+        signal,
+      }), 8000).catch(() => null);
+      if (!response?.ok || signal?.aborted) return { ok: false, state: null };
+      const payload = await response.json().catch(() => null) as
+        { state?: GameState | null; revision?: number; server_now?: number; saved_at?: number | null } | null;
+      if (signal?.aborted) return { ok: false, state: null };
+      stateRevision.current = Number.isSafeInteger(payload?.revision) ? Number(payload?.revision) : 0;
+      // Офлайн-окно считается по серверным часам: server_now и saved_at оба приходят
+      // с сервера, поэтому локальное время игрока на награду не влияет.
+      const serverNow = Number(payload?.server_now);
+      const savedAt = payload?.saved_at == null ? NaN : Number(payload.saved_at);
+      const offline = Number.isFinite(serverNow) && Number.isFinite(savedAt)
+        ? { offlineSec: Math.max(0, (serverNow - savedAt) / 1000), serverNow }
+        : {};
+      return { ok: true, state: payload?.state ?? null, revision: stateRevision.current, ...offline };
+    } finally { stateLoading.current--; }
   };
 
   const performSave = async (state: GameState): Promise<boolean> => {
     if (!inVk || !launchParams) return false;
     setCloudStatus(conflictRef.current ? "conflict" : "syncing");
     setCloudDetail("Сохранение…");
-    // Перенос объявляем ровно один раз: либо по кнопке «поверх облака», либо по
-    // флагу из RESET — и только пока сервер его не принял. После 200 значение
-    // помечается израсходованным, следующие автосейвы идут обычным окном догона.
-    const carried = Number(state.meta?.cloudReset) || 0;
-    const declaresReset = forceReset.current || (carried > 0 && carried !== resetSpent.current);
-    const resetStamp = carried || Date.now();
-    const stamped = {
-      ...state,
-      meta: { ...(state.meta || {}), savedAt: Date.now(), ...(declaresReset ? { cloudReset: resetStamp } : {}) },
-    };
-    const resetAttempt = declaresReset;
-    forceReset.current = false;
+    // Разрешение переноса держим в ref, а не в сейве: сервер выдаёт одноразовый
+    // nonce, и тот же PUT его сжигает. Автосейвы идут без него.
+    const nonce = resetNonce.current;
+    const stamped = { ...state, meta: { ...(state.meta || {}), savedAt: Date.now() } };
     const put = async () => {
-      const response = await withTimeout(apiFetch(`${API_URL}/api/state`, {
+      const response = await apiFetch(`${API_URL}/api/state`, {
         method: "PUT",
         headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
-        body: JSON.stringify({ state: stamped, baseRevision: stateRevision.current }),
-      }), 8000).catch(() => null);
+        body: JSON.stringify({
+          state: stamped,
+          baseRevision: stateRevision.current,
+          ...(nonce ? { resetNonce: nonce } : {}),
+        }),
+      }, true).catch(() => null);
       const payload = await response?.json().catch(() => null) as
         { revision?: number; error?: string; detail?: string; heal?: boolean } | null;
       return { response, payload };
@@ -706,7 +778,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     // прошлой поправкой и теперь даёт один полный догон. Повторяем этот же сейв
     // молча: раньше здесь игрок получал листовку «облако или устройство», и оба
     // её варианта цикл только возобновляли.
-    if (response?.status === 400 && payload?.heal && !resetAttempt) {
+    if (response?.status === 400 && payload?.heal && !nonce) {
       setCloudDetail("Догоняем облако…");
       await new Promise(resolve => setTimeout(resolve, 1200));
       ({ response, payload } = await put());
@@ -719,8 +791,8 @@ export function VkProvider({ children }: { children: ReactNode }) {
         return false;
       }
       stateRevision.current = Number(revision);
-      // Инструкция выполнена: облако приняло именно этот сброс/перенос.
-      if (declaresReset) resetSpent.current = resetStamp;
+      // Нonce потрачен: следующий сейв проверяется на общих основаниях.
+      if (nonce) resetNonce.current = "";
       conflictRef.current = "";
       setCloudConflict("");
       setCloudStatus("saved");
@@ -733,7 +805,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
       // где долечного окна ещё нет.
       const isRevision = response?.status === 409;
       const isBehind = response?.status === 400 && payload?.error === "invalid_progress_delta";
-      if ((isRevision || isBehind) && !resetAttempt) {
+      if ((isRevision || isBehind) && !nonce) {
         if (Number.isSafeInteger(payload?.revision)) stateRevision.current = Number(payload?.revision);
         const why: "revision" | "progress" = isRevision ? "revision" : "progress";
         conflictRef.current = why;
@@ -756,8 +828,11 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // Разрешение конфликта «в пользу облака»: тянем сейв с сервера и отдаём его
   // игре; облачная линия становится локальной, сохранение снова работает.
   const pullCloudState = async (): Promise<GameState | null> => {
+    if (skillBarrier.locked) return null;
     const res = await loadGameState();
     if (!res.ok || !res.state) return null;
+    // Раз игрок выбрал облако, перенос вниз больше не нужен.
+    resetNonce.current = "";
     conflictRef.current = "";
     setCloudConflict("");
     setCloudStatus("saved");
@@ -765,21 +840,47 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return res.state;
   };
 
-  // Разрешение конфликта «в пользу этого устройства». cloudReset больше не
-  // обходит клампы: сервер разрешает ему только ОТКАТ (уровень, счётчики, пустой
-  // сейв), а ресурсы и структуру всё равно сверяет с часами сервера. Ревизию
-  // берём из облака прямо перед записью — иначе PUT упрётся в 409 «устаревшая
-  // ревизия», и выбор игрока молча пропадёт.
+  // Разрешение перенести локальный сейв поверх облака выдаёт сервер: игрок нажимает
+  // кнопку в диалоге конфликта, и только тогда приходит одноразовый nonce. Флаг
+  // внутри состояния он подставил бы сам. Неразобранный nonce сервер отдаёт
+  // повторно, поэтому второй вызов из того же диалога не упирается в кулдаун.
+  const requestResetIntent = async (): Promise<string | null> => {
+    if (!inVk || !launchParams) return null;
+    if (resetNonce.current) return resetNonce.current;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/state/reset-intent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+      body: "{}",
+    }), 8000).catch(() => null);
+    if (!response) {
+      setCloudDetail("Перенос недоступен: нет соединения");
+      return null;
+    }
+    const payload = await response.json().catch(() => null) as
+      { nonce?: string; retry_after_sec?: number } | null;
+    if (!response.ok || typeof payload?.nonce !== "string") {
+      const wait = Math.ceil(Number(payload?.retry_after_sec) || 0);
+      setCloudDetail(wait >= 60 ? "Перенос будет доступен через час" : `Перенос через ${wait || 1} с`);
+      return null;
+    }
+    resetNonce.current = payload.nonce;
+    return payload.nonce;
+  };
+
+  // Разрешение конфликта «в пользу этого устройства». Сервер разрешает переносу
+  // только ОТКАТ (уровень, счётчики, пустой сейв): ресурсы и структуру всё равно
+  // сверяет с часами сервера. Ревизию берём из облака прямо перед записью — иначе
+  // PUT упрётся в 409 «устаревшая ревизия», и выбор игрока молча пропадёт.
   const pushLocalOverCloud = async (state: GameState): Promise<boolean> => {
+    if (skillBarrier.locked) return false;
     const wasConflict = conflictRef.current;
     const head = await loadGameState();
     if (!head.ok) return false;
+    if (!await requestResetIntent()) return false;
     conflictRef.current = "";
     setCloudConflict("");
-    forceReset.current = true;
     const ok = await saveGameState(state);
     if (!ok) {
-      forceReset.current = false;
       conflictRef.current = wasConflict || "revision";
       setCloudConflict(conflictRef.current);
       setCloudStatus("conflict");
@@ -803,17 +904,120 @@ export function VkProvider({ children }: { children: ReactNode }) {
     });
     if (!saveRunning.current) {
       saveRunning.current = true;
-      void (async () => {
-        while (saveQueue.current) {
+      saveTask.current = (async () => {
+        while (saveQueue.current && !savePaused.current && !conflictRef.current) {
           const batch = saveQueue.current;
           saveQueue.current = null;
           const saved = await performSave(batch.state);
           batch.waiters.forEach(resolve => resolve(saved));
         }
+        saveQueue.current?.waiters.forEach(resolve => resolve(false));
+        saveQueue.current = null;
         saveRunning.current = false;
       })();
     }
     return promise;
+  };
+
+  const enhanceSkill = async (state: GameState, skillId: string, hydrate: SkillHydrate): Promise<SkillEnhancementResult> => {
+    if (!canStartEnhancement()) return { error: "busy" };
+    if (!inVk || !launchParams || !accountId || (typeof navigator !== "undefined" && !navigator.onLine)) return { error: "online_required" };
+    if (pendingStorageError.current) return { error: "pending_storage_unavailable" };
+    try {
+      const durable = readSkillAttempt(localStorage, accountId);
+      if (!pendingAttempt.current && durable) {
+        pendingAttempt.current = durable;
+        skillBarrier.locked = true;
+        savePaused.current = true;
+        setEnhancementPending(true);
+        setPendingSkillId(durable.skill_id);
+      }
+    } catch { return { error: "pending_storage_unavailable" }; }
+    if (conflictRef.current && !pendingAttempt.current) return { error: "save_conflict" };
+    if (pendingAttempt.current && pendingAttempt.current.skill_id !== skillId) return { error: "pending_other_skill" };
+    enhancementRunning.current = true;
+    skillBarrier.locked = true;
+    savePaused.current = true;
+    setEnhancementPending(true);
+    setEnhancementBusy(true);
+    saveQueue.current?.waiters.forEach(resolve => resolve(false));
+    saveQueue.current = null;
+    try {
+      // Сначала заканчиваем реальный PUT, а не только его таймер ожидания.
+      await saveTask.current;
+      await skillBarrier.drain();
+      if (conflictRef.current && !pendingAttempt.current) return { error: "save_conflict" };
+      if (!pendingAttempt.current) {
+        if (!await performSave(state)) return { error: "save_failed" };
+        const durable = readSkillAttempt(localStorage, accountId);
+        const attempt = durable ?? { event_id: eventId(), skill_id: skillId, baseRevision: stateRevision.current };
+        if (!durable) localStorage.setItem(skillAttemptKey(accountId), JSON.stringify(attempt));
+        pendingAttempt.current = attempt;
+        setPendingSkillId(attempt.skill_id);
+        if (attempt.skill_id !== skillId) return { error: "pending_other_skill" };
+      }
+      const response = await apiFetch(`${API_URL}/api/skills/enhance`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+        body: JSON.stringify(pendingAttempt.current),
+      }, true).catch(() => null);
+      const result = await response?.json().catch(() => null) as SkillEnhancementResult | null;
+      // После неопределённого исхода хранится тот же UUID и то же тело, даже после перезагрузки.
+      if (!response || !result || !Number.isSafeInteger(result.revision) || !("state" in result)) return { error: result?.error || "outcome_unknown" };
+      if (result.error === "state_revision_conflict") {
+        conflictRef.current = "revision";
+        setCloudConflict("revision");
+        setCloudStatus("conflict");
+        setCloudDetail("Сейв изменился. Загрузите облако перед новой попыткой.");
+      } else {
+        stateRevision.current = Number(result.revision);
+        // Состояние может не прийти (старый сервер, сжатый ответ). Пустое состояние
+        // hydrate растиражировал бы по игре и локальному сейву: герой исчез на
+        // глазах. Усиление при этом живёт в серверной копии и PUT его вернёт.
+        if (result.state) await hydrate(result.state);
+        else setCloudDetail("Усиление подтверждено, обновим цифры при следующем сейве");
+        conflictRef.current = "";
+        setCloudConflict("");
+        setCloudStatus("saved");
+        setCloudDetail("Результат усиления подтверждён сервером");
+      }
+      const stored = readSkillAttempt(localStorage, accountId);
+      if (stored?.event_id === pendingAttempt.current?.event_id) localStorage.removeItem(skillAttemptKey(accountId));
+      pendingAttempt.current = null;
+      setPendingSkillId(null);
+      return result;
+    } catch {
+      return { error: pendingAttempt.current ? "outcome_unknown" : "pending_storage_unavailable" };
+    } finally {
+      enhancementRunning.current = false;
+      setEnhancementBusy(false);
+      const pending = Boolean(pendingAttempt.current);
+      skillBarrier.locked = pending;
+      savePaused.current = pending;
+      setEnhancementPending(pending);
+    }
+  };
+
+  /* Зависшая попытка усиления блокировала игру навсегда: ключ лежит в
+     localStorage, перезагрузка восстанавливает его, а «проверить ту же попытку»
+     требует облака, которого как раз и нет. Отказ безопасен: серверные
+     skillEnhancements PUT возвращает обратно, а списанные кристаллы уже списаны в
+     облачной копии — отменить значит перестать ждать ответ, а не развидеть то, что
+     сервер успел сделать. */
+  const abandonEnhancementAttempt = async (): Promise<void> => {
+    if (enhancementRunning.current) return;
+    if (accountId) {
+      try { localStorage.removeItem(skillAttemptKey(accountId)); } catch { /* хранилище закрыто — снимаем паузу хотя бы в памяти */ }
+    }
+    pendingAttempt.current = null;
+    pendingStorageError.current = false;
+    skillBarrier.locked = false;
+    savePaused.current = false;
+    setEnhancementPending(false);
+    setPendingSkillId(null);
+    setEnhancementBusy(false);
+    setCloudStatus(conflictRef.current ? "conflict" : "offline");
+    setCloudDetail("Пауза снятия: играем дальше");
   };
 
   /* Полное удаление персонажа на сервере. Отличие от RESET в том, что RESET —
@@ -822,8 +1026,11 @@ export function VkProvider({ children }: { children: ReactNode }) {
      с пустым составом». Бан и бюджет рекламы при этом не трогаются. */
   const deleteAccount = async (expectedLevel: number): Promise<{ ok: boolean; error?: string; retryAfterSec?: number }> => {
     if (!inVk || !launchParams) return { ok: false, error: "vk_unavailable" };
+    if (skillBarrier.locked) return { ok: false, error: "skill_transaction_pending" };
     savePaused.current = true;
+    saveQueue.current?.waiters.forEach(resolve => resolve(false));
     saveQueue.current = null;
+    await saveTask.current;
     const response = await withTimeout(apiFetch(`${API_URL}/api/account/delete`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
@@ -839,6 +1046,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
       // упёрся бы в 409 «устаревшая ревизия», и игрок получил бы листовку конфликта
       // сразу после того, как собственноручно всё сжёг.
       await loadGameState();
+      resetNonce.current = "";
       conflictRef.current = "";
       setCloudConflict("");
       setCloudStatus("saved");
@@ -1141,7 +1349,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

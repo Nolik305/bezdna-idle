@@ -2,11 +2,13 @@ export type ClassId = "mage" | "archer";
 
 export type BaseSlot = "weapon" | "helm" | "amulet" | "armor" | "gloves" | "boots" | "ring";
 export type Slot = Exclude<BaseSlot, "ring"> | "ring1" | "ring2";
-export type Rarity = 0 | 1 | 2 | 3 | 4 | 5; // 5 = «Бездна» (сет Портала)
+export type Rarity = 0 | 1 | 2 | 3 | 4 | 5;
+export type UniqueId = "venom_oath" | "ember_clock" | "iron_covenant";
+export type DamageType = "physical" | "magic";
 
 export type StatKey =
   | "dmg" | "dmgPct" | "hp" | "hpPct" | "armor" | "crit" | "critDmg"
-  | "as" | "goldPct" | "xpPct" | "luck" | "regen";
+  | "as" | "goldPct" | "xpPct" | "luck" | "regen" | "resist" | "armorPen" | "magicPen";
 
 export interface Item {
   uid: number;
@@ -16,11 +18,14 @@ export interface Item {
   ilvl: number;
   stats: Partial<Record<StatKey, number>>;
   sell: number;
-  abyss?: boolean; // предмет Сета Бездны
+  abyss?: boolean;
+  gearVersion?: number;
+  lootDepth?: number;
+  uniqueId?: UniqueId;
   set?: string; // id сета (атлас)
   sockets?: number; // гнёзда под руны (роллятся при генерации, сверлятся сверлом)
   isTool?: boolean; // инструмент, защищенный от автопродажи
-
+  plus?: number; // точка предмета (0..ITEM_PLUS_MAX), множит собственные статы
 }
 
 export interface Enemy {
@@ -47,6 +52,9 @@ export interface Enemy {
    * бронёй. Отсутствует у старых сейвов и у мобов дуэлей/пати — читается как 0.
    */
   pierce?: number;
+  armor?: number;
+  resist?: number;
+  damageType?: DamageType;
 }
 
 export interface Fx {
@@ -95,8 +103,11 @@ export interface BattleS {
   enemy: Enemy | null;
   heroT: number;
   enemyT: number;
-  dotDps: number;
-  dotT: number;
+  /** «Уязвимость»: на сколько процентов цель получает больше урона (см. SkillDef.vuln). */
+  vulnPct: number;
+  vulnT: number;
+  /** «Абсолютный ноль»: секунд, в которые цель не замахивается (см. SkillDef.freeze). */
+  frozenT: number;
   skillT: number; // таймер авто-каста скила
   cds: Record<string, number>;
   fx: Fx[];
@@ -142,6 +153,13 @@ export interface DailyS {
   claimed: string[];
   tickets: number; // билеты пати-подземелий (восполняются ежедневно)
   expRuns: number; // завершённые экспедиции за день (после лимита награды мягче)
+  craftGems?: number;
+  expBlood?: number;
+  portalGems?: number;
+  /** Искры Пустоты, найденные сегодня: фарм, Портал, Экспедиция (у каждого свой потолок). */
+  sparkFarm?: number;
+  portalSparks?: number;
+  expSparks?: number;
   /** Дата последнего сброса: престиж — решение не чаще одного раза в сутки. */
   prestigeDate?: string;
   /** Кровь Демона, найденная на повторных зачистках зон сегодня (BLOOD_DAILY_CAP). */
@@ -212,8 +230,10 @@ export interface DuelS {
   foeT: number;
   skillT: number;
   foeSkillT: number;
-  dotDps: number;
-  dotT: number;
+  vulnPct: number;
+  vulnT: number;
+  /** Секунды, в которые соперник не атакует («Абсолютный ноль»). */
+  frozenT: number;
   cds: Record<string, number>;
   fx: Fx[];
   log: string[];
@@ -271,8 +291,10 @@ export interface RunS {
   heroT: number;
   enemyT: number;
   skillT: number;
-  dotDps: number;
-  dotT: number;
+  vulnPct: number;
+  vulnT: number;
+  /** Секунды, в которые враг в забеге не атакует («Абсолютный ноль»). */
+  frozenT: number;
   hp: number;
   maxHp: number;
   cds: Record<string, number>;
@@ -496,6 +518,8 @@ export interface GameState {
   equip: Record<Slot, Item | null>;
   inv: Item[];
   skills: Record<string, number>;
+  skillEnhancements?: Record<string, number>;
+  balanceVersion?: number;
   passives: Record<string, number>;
   battle: BattleS;
   zones: number;
@@ -527,6 +551,7 @@ export interface GameState {
   godstone: number | null; // Камень Бога: null — не пробуждён, иначе уровень 0..∞
   duel: DuelS; // дуэли с MMR
   portalDepth: number; // открытая глубина Портала (1 = Бездна I)
+  portalCleared?: number; // рекорд побед, сохраняется при престиже
   expeditionDepth: number; // открытый этап Экспедиции (1..8), эндгейм-лестница под руны
   path: string | null; // выбранное восхождение (ascendancy)
   pathXp: number; // опыт атласа (1 очко = 1 уровень пути)
@@ -535,6 +560,13 @@ export interface GameState {
   autoSellRarities: Record<string, boolean>; // редкости для автопродажи
   seasonal: SeasonalS; // прогресс сезонного ивента
   shopBuys: Record<string, number>;
+  /**
+   * Витрина лавки. Набор карточек выводится из сида (соль сейва + период ротации +
+   * номер обновления), поэтому одинаков для всех и не переролливается перезагрузкой.
+   * `key` — сид последнего показанного набора: по нему видно, что ротация сменилась
+   * и счётчик платных обновлений пора сбросить.
+   */
+  shop: ShopS;
   lastSeen: number;
   uidSeq: number;
   fxSeq: number;
@@ -549,12 +581,22 @@ export interface GameState {
   bestiary: BestiaryS; // коллекция/бестиарий
   guildBoss: GuildBossS | null; // гильдейский босс
   battlePass: BattlePassS; // боевой пропуск
+  /** Титулы — награда Боевого пропуска. Поле необязательное: у старых сейвов
+      его просто нет, и migrateState не обязан их переписывать. */
+  titles?: { owned: string[]; active: string | null };
   pet: PetS; // питомцы
   tournament: TournamentS; // PvP турниры
   runes: RunesS; // руны/самоцветы
   base: BaseS; // idle-ферма/база
   social: SocialS; // социальные функции
   campaign: CampaignS; // поход: какие акты уже сданы
+}
+
+export interface ShopS {
+  salt: number; // соль сейва: без неё у всех игроков была бы одна и та же витрина
+  period: number; // период ротации, на котором посчитан текущий набор
+  refresh: number; // сколько раз витрину обновляли в этой ротации (цены растут)
+  bought: string[]; // id купленных карточек
 }
 
 export interface Stats {
@@ -566,6 +608,9 @@ export interface Stats {
   critDmg: number;
   maxHp: number;
   armor: number;
+  resist: number;
+  armorPen: number;
+  magicPen: number;
   mit: number;
   goldPct: number;
   xpPct: number;
@@ -574,7 +619,8 @@ export interface Stats {
   offline: number;
   lifesteal: number;
   dodge: number;
-  dotPct: number;
+  /** Прибавка в процентных пунктах к силе уязвимости твоего набора. */
+  vulnBonus: number;
   cooldownPct: number;
   extraSkillDamagePct: number;
   /** Сырые пулы до свёртки: базовый крит против «% увеличено/больше». Нужны
@@ -597,6 +643,12 @@ export type Action =
   | { type: "SELL_JUNK" }
   | { type: "TOGGLE_AUTO_SELL"; rarity: number }
   | { type: "BUY_SHOP"; id: string }
+  /** Точка конкретного предмета: работает и для надетого, и для лежащего в рюкзаке. */
+  | { type: "UPGRADE_ITEM"; uid: number }
+  /** Купить карточку витрины. */
+  | { type: "BUY_OFFER"; id: string }
+  /** Обновить витрину за кристаллы (за рекламу — CLAIM_AD с kind "shop_refresh"). */
+  | { type: "SHOP_REFRESH" }
   | { type: "LEVEL_SKILL"; id: string }
   | { type: "LEVEL_PASSIVE"; id: string }
   | { type: "CLAIM_QUEST"; id: string }
@@ -629,7 +681,8 @@ export type Action =
   | { type: "ATLAS_UP"; id: string }
   | { type: "PARTY_START"; tier: number; bots?: PartyBotProfile[] }
   | { type: "PARTY_CLOSE" }
-  | { type: "CLAIM_AD"; kind: string; gold?: number; xp?: number; potions?: number; shards?: number }
+  | { type: "CLAIM_AD"; kind: string; gold?: number; xp?: number; potions?: number; shards?: number; bpXp?: number; mats?: Record<string, number>; sparks?: number }
+  | { type: "TITLE_SET"; id: string | null }
   | { type: "CLAIM_ACTIVITY" }
   | { type: "CLAIM_SEASON_TIER"; idx: number }
   | { type: "CRAFT"; id: string }

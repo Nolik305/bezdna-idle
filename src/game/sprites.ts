@@ -37,6 +37,21 @@ const MOB_ELEM: Record<string, Partial<Record<Elem, number>>> = {
   golem: { nature: 51, bone: 50, fire: 52, void: 54, abyss: 55, echo: 53 },
   acolyte: { nature: 36, bone: 37, fire: 40, void: 39, abyss: 38, echo: 37 },
   voidling: { nature: 29, bone: 30, fire: 99, void: 28, abyss: 99, echo: 30 },
+  /* Новые твары: один спрайт на все элементы (mobSprite берёт первое значение
+     как fallback), арт сам по себе тематический. */
+  mossback: { nature: 109 },
+  sporeling: { nature: 110 },
+  thornbeast: { nature: 111 },
+  owlkin: { nature: 112 },
+  bogmaw: { nature: 113 },
+  marrowcrab: { nature: 114 },
+  frostpup: { nature: 115 },
+  hollow: { nature: 116 },
+  eyeclot: { nature: 117 },
+  tentaclebeast: { nature: 118 },
+  runegolem: { nature: 119 },
+  ashcrawler: { nature: 120 },
+  gloomling: { nature: 121 },
 };
 
 /* Боссы зон — отдельный (крупный) спрайт. */
@@ -46,6 +61,15 @@ const BOSS_ELEM: Record<string, number> = {
   ataman: 104,
   devourer: 105,
   voidmaw: 106,
+  treantking: 122,
+  bonewyrm: 123,
+  magmaTitan: 124,
+  voidherald: 125,
+  abyssmaw: 126,
+  echoTwin: 127,
+  drownedTsar: 128,
+  ashTsaritsa: 129,
+  starEater: 130,
 };
 
 /** Возвращает путь к спрайту моба (или null, если для него нет спрайта). */

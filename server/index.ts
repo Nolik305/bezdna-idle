@@ -4,8 +4,9 @@ import fs from "node:fs";
 import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
-import { settleState, validateClientState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
+import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { clientIpOf } from "./client-ip.ts";
+import { transactSkillEnhancement } from "./skill-enhancement.ts";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
 import { readBuildInfo } from "../tools/build-info.mjs";
 
@@ -122,15 +123,28 @@ function countDuel(userId: number) {  const day = new Date().toISOString().slice
    2000/500. Теперь вне списка — 400. Оффлайн-слот намеренно без сумм: их
    считает сервер по запомненному окну простоя, иначе «меня не было 8 часов»
    после десяти минут захода превращается в фарм. */
-type AdSlot = { daily: number; cooldownSec: number; potions?: number; shards?: number };
+type AdSlot = { daily: number; cooldownSec: number; potions?: number; shards?: number 
+  bpXp?: number;
+  mats?: Record<string, number>;
+};
 const REWARDED_AD_REWARDS: Record<string, AdSlot> = {
   offline_bonus: { daily: 1, cooldownSec: 60 },
   potions: { daily: 2, cooldownSec: 60, potions: 3 },
   shards: { daily: 3, cooldownSec: 60, shards: 10 },
+  /* Опыт пропуска, материалы крафта, сундук и подъём после смерти. Платит за
+     них клиент по своему сейву, поэтому сервер держит только суточный лимит и
+     кулдаун — как и у зелий с осколками. Сундук предмет не выдаёт: вещь
+     генерирует клиентский редьюсер, а сервер лишь разрешает попытку. */
+  bp_xp: { daily: 2, cooldownSec: 60, bpXp: 400 },
+  craft_mats: { daily: 2, cooldownSec: 60, mats: { ore: 25, crystal: 12, herb: 15, wood: 15, bone: 12, essence: 4 } },
+  chest: { daily: 2, cooldownSec: 60 },
+  revive: { daily: 3, cooldownSec: 60 },
+  spark: { daily: 1, cooldownSec: 60 },
+  shop_refresh: { daily: 2, cooldownSec: 60 },
 };
 // Выдач на игрока в сутки по всем слотам вместе: потолок держит и спам одной
 // кнопки, и перебор по списку kind'ов.
-const AD_DAILY_TOTAL = 8;
+const AD_DAILY_TOTAL = 16;
 /*---- Гильдия: потолок общей цели ----
    target задаёт владелец и награда больше от него не зависит, но лимит всё равно
    нужен: вклад в цель идёт из клиентских дельт, а огромная цель = вечная
@@ -483,17 +497,22 @@ function dropSession(token: string, user: number) {
 }
 
 /* Долечение дефицита, который создаёт сам кламп.
-   Окно догона = время с прошлого ПРИНЯТОГО сейва. Если сервер поправил сейв
-   (срезал золото/уровень или вовсе ответил 400), облако осталось беднее
-   устройства, а следующее сохранение пришло в то же крошечное окно — и получило
-   тот же отказ. Замкнутый круг: окно «облако или устройство» возникало не из-за
-   второго устройства, а из-за собственной поправки сервера.
-   Поэтому поправка выдаёт игроку ОДНО окно по возрасту аккаунта: следующий PUT
-   догоняет облако целиком, и листовка не появляется вообще. Потолок этого окна
-   совпадает с потолком клиентского флага `meta.cloudReset`, который и так
-   объявляет сам клиент, — ширины для читера здесь не прибавляется. */
+   Окно догона = время с прошлого ПРИНЯТОГО сейва. Если сервер ОТКЛОНИЛ сейв
+   (дельта не влезла в окно), облако осталось беднее устройства, а следующее
+   сохранение пришло в то же крошечное окно — и получило тот же отказ. Замкнутый
+   круг: окно «облако или устройство» возникало не из-за второго устройства, а из-
+   за собственной поправки сервера.
+   Поэтому отказ выдаёт игроку окно догона. Ширина его ограничена сутками дохода
+   (см. HEAL_CATCHUP_SEC), опора — прошлый принятый сейв, якорь — 1. Раньше окно
+   выдавалось и за каждую поправку клампа, а якорился возраст аккаунта: подделал
+   раздутое золото → получил кламп → получил окно → следующей поделкой забрал уже
+   клампнутый потолок ×120. Поправка — это и есть отказ в лишнем, выдавать за неё
+   право на лишнее нельзя. */
 const HEAL_TTL_MS = 30 * 60_000;
 const HEAL_COOLDOWN_MS = 60_000;
+// Сколько окон долечения игрок может получить за сутки. В памяти процесса держать
+// нельзя: рестарт PM2 обнулил бы счётчик.
+const HEAL_DAILY_LIMIT = 3;
 const healGranted = new Map<number, number>(); // userId -> unix ms выдачи окна
 const healConsumed = new Map<number, number>(); // userId -> unix ms последнего расходования
 
@@ -516,11 +535,26 @@ function grantHealWindow(user: number) {
   healGranted.set(user, Date.now());
 }
 
+// Суточный лимит считается по колонке (см. heal_claim_date в schema.sql): окна
+// выдаются в том же ответе, где сервер сам отказал сейву.
+function healQuotaLeft(row: { heal_today: boolean; heal_claims_today: number | string } | undefined): boolean {
+  return (row?.heal_today ? Number(row.heal_claims_today) : 0) < HEAL_DAILY_LIMIT;
+}
+
 /* Полное удаление персонажа: как часто игрок может сжигать героя.
    Удаление сбрасывает и суточную награду за ранг, и отметку «цель забрана», и
    весь дневной цикл ивента. Без паузы «удалить → начать заново» превращается в
    конвейер: раз в несколько минут вместо раз в сутки. */
 const DELETE_COOLDOWN_SEC = 24 * 3600;
+
+/* Перенос сейва «поверх облака»: серверное разрешение вместо клиентского флага.
+   Право объявлял сам игрок — `meta.cloudReset` внутри блоба, который сервер всё
+   равно принимает целиком. Подмешав ключ, получали разом откат счётчиков, окно
+   догона по возрасту аккаунта и якорь ×120, а клампы считались от той же
+   подделки. Теперь PUT признаёт сброс только по одноразовому nonce, выданному
+   ниже, и разрешает по нему один ОТКАТ вниз: ставки и строгость аудитов не меняются. */
+const RESET_INTENT_TTL_SEC = 15 * 60;
+const RESET_INTENT_COOLDOWN_SEC = 3600;
 
 function sessionSecret(): string | null {
   return process.env.SESSION_SECRET || process.env.VK_APP_SECRET || null;
@@ -780,6 +814,8 @@ const server = http.createServer(async (req, res) => {
           SET state = '{}'::jsonb,
               mmr = 1000, wins = 0, losses = 0,
               rank_reward_date = NULL, mmr_season = '', season_best_mmr = 0,
+              activity_claim_date = NULL, activity_claim_day = 0,
+              reset_nonce = NULL, reset_expires_at = NULL,
               state_revision = state_revision + 1,
               last_delete_at = now(),
               updated_at = now()
@@ -845,8 +881,9 @@ const server = http.createServer(async (req, res) => {
       // 1) Пустой "новый" сейв не должен затирать реальный прогресс. Это защищает
       //    от ситуации, когда на устройстве очистился localStorage / открылся новый
       //    домен и игра предложила создать персонажа — такой пустой сейв НЕ должен
-      //    перезаписать существующее облачное состояние. Осознанный "СБРОСИТЬ
-      //    ПРОГРЕСС" помечает сейв флагом meta.cloudReset и обходит эту защиту.
+      //    перезаписать существующее облачное состояние. Исключение — перенос,
+      //    разрешение на который выдал СЕРВЕР: игрок нажал «записать поверх облака»
+      //    и получил одноразовый nonce в /api/state/reset-intent.
       const isEmptySave = (g) => {
         const level = Number(g?.hero?.level) || 0;
         const kills = Number(g?.totals?.kills) || 0;
@@ -855,63 +892,71 @@ const server = http.createServer(async (req, res) => {
         return level <= 1 && kills <= 0 && inv === 0 && gold <= 100;
       };
       const incomingEmpty = isEmptySave(game);
-      const explicitReset = Boolean(game?.meta?.cloudReset);
+      const requestedNonce = typeof body?.resetNonce === "string" && /^[0-9a-f]{32}$/i.test(body.resetNonce) ? body.resetNonce.toLowerCase() : "";
       const currentState = await pool.query(
-        `SELECT state->'game' AS game,
+        `SELECT state->'game' AS game, state_revision,
                 EXTRACT(EPOCH FROM updated_at) * 1000 AS saved_at,
-                EXTRACT(EPOCH FROM now() - created_at) AS age_sec
+                EXTRACT(EPOCH FROM now() - created_at) AS age_sec,
+                reset_nonce, EXTRACT(EPOCH FROM reset_expires_at - now()) AS reset_ttl,
+                (heal_claim_date = CURRENT_DATE) AS heal_today, heal_claims_today
          FROM players WHERE vk_user_id = $1`,
         [id]
       );
-      if (!currentState.rowCount) return json(res, 404, { error: "player_not_found" });
-      const prevGame = currentState.rows[0].game || null;
-      const savedAt = Number(currentState.rows[0].saved_at);
-      const ageSec = Number(currentState.rows[0].age_sec);
+      if (!currentState.rows.length) return json(res, 404, { error: "player_not_found" });
+      const cloudRow = currentState.rows[0];
+      if (Number(cloudRow.state_revision) !== baseRevision) {
+        return json(res, 409, { error: "state_revision_conflict", revision: Number(cloudRow.state_revision) });
+      }
+      const prevGame = cloudRow.game || null;
+      const savedAt = Number(cloudRow.saved_at);
+      const ageSec = Number(cloudRow.age_sec);
       const elapsedSec = () => (Number.isFinite(savedAt) ? Math.max(0, (Date.now() - savedAt) / 1000) : 0);
+      // Ключ в блобе больше ничего не значит — и в принятое состояние попадать не
+      // должен: иначе следующая загрузка из облака вернула бы привилегию игроку.
+      if (game.meta?.cloudReset !== undefined) delete game.meta.cloudReset;
+      const resetGranted = Boolean(requestedNonce) && requestedNonce === cloudRow.reset_nonce && Number(cloudRow.reset_ttl) > 0;
+      if (resetGranted) console.warn(`[state] перенос поверх облака user=${id}: откат разрешён серверным nonce`);
       // 2) Потолок приростов по СЕРВЕРНЫМ часам. Доход считает клиент, и метки
       //    времени в сейве (lastSeen, meta.savedAt) он же и пишет: без этой
       //    отсечки перемотка «сна» печатала золото на каждой перезагрузке, а
       //    PUT с ручным телом — вообще без перемотки.
       const corrections: string[] = [];
       // Долечение выдаётся ДО расчёта окна и снимается при первом же чтении:
-      // право на один полный догон после отказа сервера, а не постоянная поблажка.
-      const healing = !explicitReset && Boolean(prevGame) && takeHealWindow(id);
+      // право на один догон после отказа сервера, а не постоянная поблажка.
+      const healing = Boolean(prevGame) && takeHealWindow(id);
       // Окно = серверные часы с прошлого ПРИНЯТОГО сейва, поэтому автосейв каждые
-      // 15 секунд сам потолок не разгоняет. Первый сейв в облако и явный сброс —
-      // это перенос локального прогресса неизвестной давности: там окно равно
-      // возрасту аккаунта, иначе ветеран потерял бы банк на первом же синхроне.
+      // 15 секунд сам потолок не разгоняет. Первый сейв в облако — это перенос
+      // локального прогресса неизвестной давности: там окно равно возрасту
+      // аккаунта, иначе ветеран потерял бы банк на первом же синхроне.
       const windowSec = saveWindowSec({
         hasCloud: Boolean(prevGame),
-        explicitReset,
         elapsedSec: elapsedSec(),
         ageSec,
         heal: healing,
       });
-      // Явный сброс обнуляет прошлое, но не даёт печатать ресурсы: с этого места
-      // cloudReset разрешает только ОТКАТ вниз (isProgressSafe), а клампы работают.
-      const basis = explicitReset ? null : prevGame;
+      // Опора для аудитов и клампов — прошлый принятый сейв ВСЕГДА, даже при
+      // переносе: разрешение nonce отменяет только запрет отката вниз. Ставка,
+      // посчитанная от присланного состояния, кормится самой подделкой.
+      const basis = prevGame;
       // Сначала сверяем структуру (зона, валюты, предметы, пассивки), потом по уже
       // почищенному состоянию считаем потолок золота — иначе кламп кормится тем,
       // что подделано в этом же PUT.
-      corrections.push(...auditProgress(game, basis, windowSec));
+      corrections.push(...auditProgress(game, basis, windowSec, prevGame));
       const caps = maxGains(game, windowSec, basis ?? game);
       // Первая принята запись (облака ещё нет) — это миграция: у игрока локальный
       // сейв неизвестной давности. Потолок растянется на возраст аккаунта, иначе
       // ветеран потерял бы банк и уровень на первом же синхроне. Структуру при этом
       // чистит auditProgress, так что «заякорить» можно максимум прокачанного, но
-      // честного персонажа, и только один раз. Долечное окно якорится так же:
-      // без множителя догон закрывал бы лишь один «возраст» прогресса, и
-      // расхождение в несколько суток сходилось бы автосейвами, а не одним повтором.
-      const anchor = basis && !healing ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
+      // честного персонажа, и только один раз.
+      const anchor = basis ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
       // Уровень: честный опыт по часам сервера ИЛИ авторизованный пол акта похода
       // (сданный впервые и подтверждённый возрастом аккаунта). Без второй части
       // кламп срезал бы сдачу «Трона Пустоты» до +10 уровней.
       const prevLevel = Number(basis?.hero?.level) || 1;
-      // Уровни в maxGains считаются ОТ состояния-опоры. При переносе (облака нет
-      // или явный сброс) опорой оказывался сам присланный сейв, и потолок
-      // превращался в «1 + сколько уровней даётся выше 30-го» — локального
-      // ветерана сбрасывало до 13-го уровня вместо переноса. Для переноса считаем
-      // бюджет от новичка: тогда потолок = уровень, которого аккаунт этого
+      // Уровни в maxGains считаются ОТ состояния-опоры. При первом сейве опоры нет,
+      // и потолок превращался бы в «1 + сколько уровней даётся выше 30-го» —
+      // локального ветерана сбрасывало до 13-го уровня вместо переноса. Для переноса
+      // считаем бюджет от новичка: тогда потолок = уровень, которого аккаунт этого
       // возраста мог достичь за свою жизнь.
       const levelBudget = basis
         ? caps.levels
@@ -926,9 +971,9 @@ const server = http.createServer(async (req, res) => {
         corrections.push(`level ${game.hero.level}→${Math.max(1, Math.floor(levelMax))}`);
         game.hero.level = Math.max(1, Math.floor(levelMax));
       }
-      // Откат уровня/счётчиков вниз — единственное, что даёт cloudReset; выше по
-      // прошлому принятому сейву он не поднимает ничего.
-      if (!isProgressSafe(game, basis, levelMax) && !explicitReset) {
+      // Откат уровня/счётчиков вниз — единственное, что даёт разрешение переноса;
+      // выше по прошлому принятому сейву оно не поднимает ничего.
+      if (!resetGranted && !isProgressSafe(game, basis, levelMax)) {
         // Отказ по дельте = прогресс устройства впереди облака настолько, что в
         // честное окно не влезает. Повтор этого же сейва ничего бы не изменил,
         // поэтому отказ сразу выдаёт долечное окно: сервер сам признаёт, что
@@ -939,21 +984,27 @@ const server = http.createServer(async (req, res) => {
         // секунды: окно тут не поможет, игрока обманывать «догоняем облако…»
         // нельзя, а лишняя щедрость сервера тем более.
         const healHelps = isProgressSafe(game, basis, Number.MAX_SAFE_INTEGER);
-        const granted = !healing && healHelps;
-        if (granted) grantHealWindow(id);
+        const granted = !healing && healHelps && healQuotaLeft(cloudRow);
+        if (granted) {
+          grantHealWindow(id);
+          // Счётчик живёт на строке аккаунта: в памяти процесса его обнулил бы
+          // рестарт PM2, а окно выдаёт валюту.
+          await pool.query(`
+            UPDATE players
+            SET heal_claim_date = CURRENT_DATE,
+                heal_claims_today = CASE WHEN heal_claim_date = CURRENT_DATE THEN heal_claims_today + 1 ELSE 1 END
+            WHERE vk_user_id = $1
+          `, [id]);
+        }
         console.warn(`[state] reject user=${id} elapsed=${Math.round(windowSec)}s: дельта не влезла${granted ? ", выдано долечное окно" : healHelps ? ", долечение уже израсходовано" : ", окно не поможет"}`);
         return json(res, 400, { error: "invalid_progress_delta", heal: granted });
       }
-      if (incomingEmpty && !explicitReset && prevGame && !isEmptySave(prevGame)) {
-        // В облаке реальный прогресс, а пришёл пустой сейв без явного сброса —
-        // отклоняем, чтобы не потерять прогресс.
+      if (incomingEmpty && !resetGranted && prevGame && !isEmptySave(prevGame)) {
+        // В облаке реальный прогресс, а пришёл пустой сейв без серверного
+        // разрешения — отклоняем, чтобы не потерять прогресс.
         const revision = await pool.query("SELECT state_revision FROM players WHERE vk_user_id = $1", [id]);
         return json(res, 409, { error: "empty_save_conflict", revision: Number(revision.rows[0]?.state_revision) || 0 });
       }
-      // cloudReset — одноразовая инструкция, а не свойство сейва. Если оставить её
-      // в записанном состоянии, следующая загрузка из облака вернёт флаг игроку, и
-      // защита от записи пустого или отставшего прогресса начнёт обходиться сама.
-      if (explicitReset && game?.meta) delete game.meta.cloudReset;
       {
         const over = (value: unknown, max: number) => Number.isFinite(Number(value)) && Number(value) > max;
         const prevGold = (Number(basis?.hero?.gold) || 0) + caps.gold * anchor;
@@ -967,20 +1018,33 @@ const server = http.createServer(async (req, res) => {
         if (game.campaign) {
           corrections.push(...sanitizeRaid(basis, game, ageSec));
         }
-        // Кламп — это тоже «облако осталось беднее устройства», просто вежливое:
-        // сейв принят, но с поправкой. Без окна следующий автосейв словил бы её
-        // снова, и расхождение жило бы в облаке месяцами.
-        if (corrections.length && !healing) grantHealWindow(id);
         if (corrections.length) console.warn(`[state] clamp user=${id} elapsed=${Math.round(windowSec)}s: ${corrections.join(" ")}`);
       }
+      // Кламп — это тоже «облако осталось беднее устройства», просто вежливое. Раньше
+      // за каждую поправку сервер выдавал долечное окно, и цепочка «подделал →
+      // получил кламп → получил окно → забрал клампнутый потолок ×120» становилась
+      // конвейером. Теперь окно даёт только настоящий отказ.
+      // Окно простоя для «×2 за рекламу»: по серверным часам между принятыми
+      // сейвами. Прежний источник записи — мёртвый /api/settle — считал его от
+      // клиентского lastTick, поэтому слот не платил вообще (или платил за простой,
+      // которого не было). Пишем только настоящий уход: автосейв каждые 15 секунд не
+      // должен стирать окно раньше, чем игрок досмотрит ролик.
+      const awaySec = Math.min(OFFLINE_CAP_SEC, Math.round(elapsedSec()));
+      const offline = prevGame && awaySec >= OFFLINE_MIN_SEC
+        ? { sec: awaySec, ...getOfflineIncome(game, awaySec), at: Date.now() }
+        : null;
       const updated = await pool.query(`
         UPDATE players
-        SET state = jsonb_set(state, '{game}', $2::jsonb, true),
+        SET state = CASE WHEN $5::boolean
+                THEN jsonb_set(jsonb_set(state, '{game}', $2::jsonb, true), '{offline}', $6::jsonb, true)
+                ELSE jsonb_set(state, '{game}', $2::jsonb, true) END,
             state_revision = state_revision + 1,
-            updated_at = now()
+            updated_at = now(),
+            reset_nonce = CASE WHEN $4::boolean THEN NULL ELSE reset_nonce END,
+            reset_expires_at = CASE WHEN $4::boolean THEN NULL ELSE reset_expires_at END
         WHERE vk_user_id = $1 AND state_revision = $3
         RETURNING state_revision
-      `, [id, JSON.stringify(game), baseRevision]);
+      `, [id, JSON.stringify(game), baseRevision, resetGranted, Boolean(offline), JSON.stringify(offline ?? {})]);
       if (!updated.rowCount) {
         const current = await pool.query("SELECT state_revision FROM players WHERE vk_user_id = $1", [id]);
         if (!current.rowCount) return json(res, 404, { error: "player_not_found" });
@@ -989,32 +1053,104 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, revision: Number(updated.rows[0].state_revision), corrected: corrections.length ? corrections : undefined });
     }
 
+    /* Право перезаписать облако локальным сейвом — ответ на диалог конфликта
+       «записать этот прогресс поверх облака». Живёт 15 минут и выдаётся не чаще
+       раза в час: без паузы кнопка стала бы постоянным пропуском к откату
+       счётчиков. Незаряженный nonce отдаётся повторно, чтобы второй вызов из того
+       же диалога не упирался в кулдаун. Разрешает сервер по нему только ОТКАТ
+       вниз — ставки клампов и строгость аудитов остаются обычными. */
+    if (req.method === "POST" && req.url === "/api/state/reset-intent") {
+      const row = await pool.query(`
+        SELECT reset_nonce,
+               EXTRACT(EPOCH FROM reset_expires_at - now())::int AS ttl_sec,
+               EXTRACT(EPOCH FROM (now() - reset_issued_at))::int AS since_issue
+        FROM players WHERE vk_user_id = $1
+      `, [id]);
+      if (!row.rowCount) return json(res, 404, { error: "player_not_found" });
+      const held = row.rows[0];
+      if (held.reset_nonce && Number(held.ttl_sec) > 0) {
+        return json(res, 200, { nonce: held.reset_nonce, expires_in_sec: Number(held.ttl_sec) });
+      }
+      const since = Number(held.since_issue);
+      if (Number.isFinite(since) && held.since_issue != null && since < RESET_INTENT_COOLDOWN_SEC) {
+        return json(res, 429, { error: "reset_cooldown", retry_after_sec: RESET_INTENT_COOLDOWN_SEC - since });
+      }
+      const nonce = crypto.randomUUID().replace(/-/g, "");
+      await pool.query(`
+        UPDATE players
+        SET reset_nonce = $2, reset_issued_at = now(),
+            reset_expires_at = now() + make_interval(secs => $3)
+        WHERE vk_user_id = $1
+      `, [id, nonce, RESET_INTENT_TTL_SEC]);
+      console.warn(`[state] reset-intent user=${id}: перенос поверх облака разрешён на ${RESET_INTENT_TTL_SEC}с`);
+      return json(res, 200, { nonce, expires_in_sec: RESET_INTENT_TTL_SEC });
+    }
+
+    if (req.method === "POST" && req.url === "/api/skills/enhance") {
+      const result = await transactSkillEnhancement(pool, id, await readBody(req));
+      return json(res, result.status, result.body);
+    }
+
     if (req.method === "POST" && req.url === "/api/activity/claim") {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        const result = await client.query("SELECT state->'game' AS game FROM players WHERE vk_user_id = $1 FOR UPDATE", [id]);
+        // «Сегодня», «вчера» и номер дня берутся из часов PostgreSQL и с колонки
+        // аккаунта: раньше гейт читал activity.lastClaimDate из того же блоба,
+        // который игрок пишет сам, — награда капала столько раз, сколько успевали
+        // переписать поле, и мимо клампов на золото с гемами.
+        const result = await client.query(`
+          SELECT state->'game' AS game,
+                 CURRENT_DATE::text AS today,
+                 (activity_claim_date = CURRENT_DATE) AS claimed_today,
+                 CASE WHEN activity_claim_date = CURRENT_DATE - 1
+                      THEN LEAST(7, activity_claim_day + 1) ELSE 1 END AS next_day
+          FROM players WHERE vk_user_id = $1 FOR UPDATE
+        `, [id]);
         if (!result.rowCount || !result.rows[0].game) {
           await client.query("ROLLBACK");
           return json(res, 409, { error: "game_state_not_initialized" });
         }
         const game = result.rows[0].game;
-        const today = new Date().toISOString().slice(0, 10);
-        const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-        const activity = game.activity || { day: 1, claimed: [], lastClaimDate: "" };
-        if (activity.lastClaimDate === today) {
+        const { today, claimed_today: claimedToday, next_day: nextDay } = result.rows[0];
+        if (claimedToday) {
           await client.query("ROLLBACK");
           return json(res, 409, { error: "already_claimed" });
         }
-        const day = activity.lastClaimDate && activity.lastClaimDate !== yesterday ? 1 : Math.max(1, Math.min(7, activity.day || 1));
+        const day = Math.max(1, Math.min(7, Number(nextDay) || 1));
+        // Без сети клиент выдаёт дневную награду сам и пишет дату в блоб. Как
+        // разрешение это поле не годится, как отказ — вполне: день уже получен,
+        // платить второй раз сервер не должен. Потолок 6 держим нарочно, чтобы
+        // клиентским блобом нельзя было выставить себе день 7 на завтра.
+        if (String(game.activity?.lastClaimDate ?? "") === today) {
+          const localDay = Math.max(1, Math.min(6, Math.floor(Number(game.activity?.day) || 1) - 1));
+          await client.query(
+            "UPDATE players SET activity_claim_date = CURRENT_DATE, activity_claim_day = $2 WHERE vk_user_id = $1",
+            [id, localDay]
+          );
+          await client.query("COMMIT");
+          return json(res, 409, { error: "already_claimed", day: localDay });
+        }
+        const activity = game.activity || { claimed: [] };
         const reward = LOGIN_REWARDS[day - 1];
         game.hero.gold += reward.gold;
         game.hero.gems += reward.gems;
         game.hero.potions += reward.potions;
         game.totals.goldEarned += reward.gold;
+        // Копия для интерфейса: полоска дней читает эти поля, но решение о выплате
+        // теперь принимает колонка, а не они.
         game.activity = { day: day >= 7 ? 1 : day + 1, claimed: day >= 7 ? [] : [...(activity.claimed || []), day], lastClaimDate: today };
         game.modal = null;
-        const updated = await client.query("UPDATE players SET state = jsonb_set(state, '{game}', $2::jsonb, true), state_revision = state_revision + 1, updated_at = now() WHERE vk_user_id = $1 RETURNING state_revision", [id, JSON.stringify(game)]);
+        const updated = await client.query(`
+          UPDATE players
+          SET state = jsonb_set(state, '{game}', $2::jsonb, true),
+              activity_claim_date = CURRENT_DATE,
+              activity_claim_day = $3,
+              state_revision = state_revision + 1,
+              updated_at = now()
+          WHERE vk_user_id = $1
+          RETURNING state_revision
+        `, [id, JSON.stringify(game), day]);
         await client.query("COMMIT");
         return json(res, 200, { state: game, day, reward, revision: Number(updated.rows[0].state_revision) });
       } catch (error) {
@@ -1114,7 +1250,7 @@ const server = http.createServer(async (req, res) => {
           await client.query("ROLLBACK");
           return json(res, 429, { error: "ad_cooldown", retry_after: slot.cooldownSec - sinceLast, remaining });
         }
-        let reward: { gold?: number; xp?: number; potions?: number; shards?: number };
+        let reward: { gold?: number; xp?: number; potions?: number; shards?: number; bpXp?: number; mats?: Record<string, number> };
         if (rewardKind === "offline_bonus") {
           const off = player.rows[0].offline;
           const sec = Number(off?.sec) || 0;
@@ -1139,6 +1275,8 @@ const server = http.createServer(async (req, res) => {
           reward = {};
           if (slot.potions) reward.potions = slot.potions;
           if (slot.shards) reward.shards = slot.shards;
+          if (slot.bpXp) reward.bpXp = slot.bpXp;
+          if (slot.mats) reward.mats = slot.mats;
         }
         const result = await client.query(`
           INSERT INTO reward_events (event_id, vk_user_id, kind, reward)
@@ -1831,86 +1969,6 @@ const server = http.createServer(async (req, res) => {
         ? await pool.query("DELETE FROM guild_chat_messages WHERE id = $1 AND guild_id = $2 RETURNING id", [mid, gid])
         : await pool.query("DELETE FROM guild_chat_messages WHERE id = $1 AND guild_id = $2 AND vk_user_id = $3 RETURNING id", [mid, gid, id]);
       return json(res, 200, { ok: result.rowCount > 0 });
-    }
-
-    /* ---- Settle эндпоинт (пакетная обработка) ---- */
-    if (req.method === "POST" && req.url === "/api/settle") {
-      const body = await readBody(req);
-      const { clientState, baseRevision } = body || {};
-      const lastTick = Number(body?.lastTick);
-      if (!clientState) {
-        return json(res, 400, { error: "missing_client_state" });
-      }
-      // Валидация входного состояния
-      const validationError = validateClientState(clientState);
-      if (validationError) {
-        return json(res, 400, { error: validationError });
-      }
-      // Получаем сохранённое состояние из БД
-      const currentResult = await pool.query(
-        "SELECT state->'game' AS game, state_revision FROM players WHERE vk_user_id = $1", [id]
-      );
-      if (!currentResult.rowCount) {
-        return json(res, 404, { error: "player_not_found" });
-      }
-      const savedState = currentResult.rows[0].game;
-      const savedRevision = Number(currentResult.rows[0].state_revision) || 0;
-      if (!savedState) {
-        return json(res, 409, { error: "game_state_not_initialized" });
-      }
-      // lastTick приходит от клиента, поэтому он задаёт не длительность, а максимум:
-      // «будущее» и разрыв больше суточного окна считаются перемоткой часов.
-      const now = Date.now();
-      const tick = Number.isFinite(lastTick) ? Math.min(lastTick, now) : now - 0;
-      const elapsedCap = Math.min(now - tick, 24 * 3600_000);
-      if (elapsedCap < 0) {
-        return json(res, 400, { error: "timestamp_in_the_future" });
-      }
-      // Проверка прогресса
-      if (!isProgressSafe(clientState, savedState)) {
-        return json(res, 400, { error: "invalid_progress_delta" });
-      }
-      // Серверная симуляция
-      const settleResult = settleState(savedState, clientState, tick, tick + elapsedCap);
-      if (settleResult.rejected) {
-        return json(res, 400, { error: "simulation_rejected", corrections: settleResult.corrections });
-      }
-      // Обновляем состояние в БД
-      const updated = await pool.query(`
-        UPDATE players
-        SET state = jsonb_set(state, '{game}', $2::jsonb, true), state_revision = state_revision + 1, updated_at = now()
-        WHERE vk_user_id = $1 AND state_revision = $3
-        RETURNING state_revision
-      `, [id, JSON.stringify(settleResult.state), baseRevision ?? savedRevision]);
-      if (!updated.rowCount) {
-        return json(res, 409, { error: "state_revision_conflict", revision: savedRevision });
-      }
-      const newRevision = Number(updated.rows[0].state_revision);
-      if (settleResult.corrections.length > 0) {
-        console.log(`[settle] user=${id} corrections:`, settleResult.corrections);
-      }
-      const offlineSeconds = (now - savedState.lastSeen) / 1000;
-      const cappedOfflineSec = Math.min(OFFLINE_CAP_SEC, Math.max(0, Math.round(offlineSeconds)));
-      const offlineIncome = getOfflineIncome(settleResult.state, cappedOfflineSec);
-      // Запоминаем окно простоя на сервере: reward-эндпоинт платит «×2 за рекламу»
-      // по этой записи, а не по цифре из запроса — иначе клиент может принести
-      // восьмичасовой офлайн, которого никогда не было. Пишем только настоящий уход
-      // (не меньше OFFLINE_MIN_SEC): автосейв каждые четверть минуты иначе стёр бы
-      // окно ещё до того, как игрок досмотрит ролик.
-      if (cappedOfflineSec >= OFFLINE_MIN_SEC) {
-        await pool.query(`
-          UPDATE players
-          SET state = jsonb_set(state, '{offline}', $2::jsonb, true)
-          WHERE vk_user_id = $1
-        `, [id, JSON.stringify({ sec: cappedOfflineSec, gold: offlineIncome.gold, xp: offlineIncome.xp, at: now })]);
-      }
-      return json(res, 200, {
-        state: settleResult.state,
-        revision: newRevision,
-        serverTime: settleResult.serverTime,
-        corrections: settleResult.corrections.length > 0 ? settleResult.corrections : undefined,
-        offlineIncome,
-      });
     }
 
     /* ---- Админка (только ADMIN_VK_IDS) ---- */

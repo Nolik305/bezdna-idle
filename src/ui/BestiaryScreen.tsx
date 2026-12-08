@@ -7,14 +7,14 @@ import { BESTIARY_BONUSES, BESTIARY_STUDY_GOLD, BESTIARY_STUDY_KILLS, MOBS, ZONE
 // Порядок показа — по зонам: игрок видит сначала тех, кого уже встречает.
 const MOB_ORDER = (() => {
   const seen: string[] = [];
-  for (const z of ZONES) for (const k of [...z.mobs, z.boss]) if (MOBS[k] && !seen.includes(k)) seen.push(k);
+  for (const z of ZONES) for (const k of [...z.mobs, z.boss, z.bossAlt]) if (k && MOBS[k] && !seen.includes(k)) seen.push(k);
   for (const k of Object.keys(MOBS)) if (!seen.includes(k)) seen.push(k);
   return seen;
 })();
 
-const BOSS_KEYS = new Set(ZONES.map(z => z.boss));
+const BOSS_KEYS = new Set(ZONES.flatMap(z => [z.boss, z.bossAlt]));
 const FIRST_ZONE: Record<string, number> = {};
-ZONES.forEach((z, i) => { for (const k of [...z.mobs, z.boss]) if (FIRST_ZONE[k] == null) FIRST_ZONE[k] = i; });
+ZONES.forEach((z, i) => { for (const k of [...z.mobs, z.boss, z.bossAlt]) if (k && FIRST_ZONE[k] == null) FIRST_ZONE[k] = i; });
 
 export function BestiaryScreen() {
   const { s, d } = useGame();

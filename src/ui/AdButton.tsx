@@ -55,7 +55,7 @@ export function AdButton({
     setBusy(true);
     try {
       const r = await vk.showRewardedAd(kind);
-      if (r) d({ type: "CLAIM_AD", kind, gold: r.gold, xp: r.xp, potions: r.potions, shards: r.shards });
+      if (r) d({ type: "CLAIM_AD", kind, gold: r.gold, xp: r.xp, potions: r.potions, shards: r.shards, bpXp: r.bpXp, mats: r.mats });
     } finally {
       setBusy(false);
     }

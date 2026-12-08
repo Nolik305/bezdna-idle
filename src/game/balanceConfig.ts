@@ -9,8 +9,8 @@ import type { Rarity, StatKey } from "./types";
 export interface StatBaseOverride { base: number; perIlvl: number; }
 
 export interface BalanceConfig {
-  rarityWeights: number[];     // 5 элементов: обычный..легендарный
-  rarityLuckScale: number[];   // 5 элементов: коэфф. влияния удачи (знак как в коде)
+  rarityWeights: number[];     // 6 элементов: обычный..бездна (0..5)
+  rarityLuckScale: number[];   // 6 элементов: множитель удачи на 100 очков (см. rarityWeight)
   rarityMult: number[];        // 6 элементов: множители редкости 0..5
   statRollMin: number;
   statRollMax: number;
@@ -45,8 +45,19 @@ export interface DropPoolEntry {
 }
 
 export const DEFAULT_BALANCE: BalanceConfig = {
-  rarityWeights: [46, 27, 15, 8, 4],
-  rarityLuckScale: [-0.2, 0, 0.1, 0.08, 0.05],
+  /* Редкость — событие, а не фон. Было [46,27,15,8,4] с аддитивной удачей: при
+     3 100 боссов в сутки (каждый с гарантированным дропом) и 26 удачи из Атласа
+     легенда шла с ~5% каждого дропа, то есть сотнями в день, — «золото падает
+     как снег». Теперь легендарка и Бездна в принципе не выпадают из обычного
+     кольца фермы (потолок задаёт источник, см. RARITY_SOURCE_CAP), а смесь
+     верхних ступеней пересобрана: эпик 3%, легенда 1.3%, Бездна 0.1%.
+     Соотношение эпик/легенда важно для окна с полом 3 (Портал, крафт, платный
+     ларец): там шкала обрезана снизу, и 1.3/3 даёт ~30% легендарки — как до
+     правки, иначе умеренный набор из Портала не вытягивает родной тир. В окне
+     с полом 2 (обычный дроп Портала) та же смесь даёт ~8% легендарки вместо
+     прежних 15%, а из кольца фермы легенда не падает вовсе. */
+  rarityWeights: [56, 26, 12, 3, 1.3, 0.1],
+  rarityLuckScale: [-0.3, 0, 0.35, 0.7, 1, 1.2],
   rarityMult: [1, 1.35, 1.8, 2.4, 3.2, 4.4],
   statRollMin: 0.85,
   statRollMax: 1.15,
@@ -113,6 +124,9 @@ const DEFAULT_STAT_BASE: Record<StatKey, { base: number; perIlvl: number }> = {
   hp: { base: 9, perIlvl: 2.1 },
   hpPct: { base: 2, perIlvl: 0 },
   armor: { base: 1.5, perIlvl: 0.45 },
+  resist: { base: 2, perIlvl: 0 },
+  armorPen: { base: 1, perIlvl: 0 },
+  magicPen: { base: 1, perIlvl: 0 },
   // Крит растёт с ilvl только как база оружия (оружейный аффикс), на остальных
   // слотах то же число читается как «% увеличено» — поэтому шаг небольшой:
   // на пушке первого акта ≈ 10%, в глубине Бездны ≈ 15%.
@@ -207,11 +221,20 @@ export function getDropPools(): DropPoolEntry[] {
   return dropPools;
 }
 
-/** Вес редкости с учётом удачи. */
+/** Потолок удачи, который вообще влияет на редкость: дальше шкала мертва. */
+export const RARITY_LUCK_CAP = 120;
+
+/**
+ * Вес редкости с учётом удачи. Удача — множитель с потолком, а не прибавка в
+ * процентные пункты: на аддитивной шкале 26 удачи из Атласа поднимали легенду
+ * с 4% до 5.3%, а 100+ удачи (Камень Бога + сеты + ветка фарма) превращали
+ * любой мусорный дроп в золото — легендарки сыпались как снег.
+ */
 export function rarityWeight(i: number, luck: number): number {
   const w = balance.rarityWeights[i] ?? DEFAULT_BALANCE.rarityWeights[i] ?? 0;
   const s = balance.rarityLuckScale[i] ?? 0;
-  return Math.max(0, w + luck * s);
+  const l = Math.max(0, Math.min(RARITY_LUCK_CAP, Number.isFinite(luck) ? luck : 0));
+  return Math.max(0, w * (1 + (l / 100) * s));
 }
 
 /** Множитель редкости. */

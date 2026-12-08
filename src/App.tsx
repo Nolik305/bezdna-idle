@@ -6,7 +6,8 @@ import { Icon } from "./ui/bits";
 import { BattleScreen } from "./ui/BattleScreen";
 import { HeroTab, InventoryTab } from "./ui/HeroScreens";
 import { SkillsScreen } from "./ui/SkillsScreen";
-import { MoreScreen } from "./ui/MoreScreen";
+import { MoreScreen, type MoreSegment } from "./ui/MoreScreen";
+import { HubScreen } from "./ui/HubScreen";
 import { BUILD_VERSION, BUILD_DATE } from "./buildInfo";
 import { RunScreen } from "./ui/RunScreen";
 import { DuelScreen } from "./ui/DuelScreen";
@@ -38,7 +39,7 @@ function ScreenFallback() {
   );
 }
 
-type Tab = "campaign" | "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
+type Tab = "hub" | "campaign" | "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
 type ActiveScreen = Tab | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social";
 
 function CloudBadge({ onOpen }: { onOpen: () => void }) {
@@ -71,23 +72,21 @@ function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
   const { user } = useVk();
   const cls = CLASSES[s.hero.classId];
   const hpPct = (s.hero.hp / stats.maxHp) * 100;
-  const poisonT = Math.max(s.battle.dotT, s.run.dotT, s.duel.dotT);
+  const vuln = [s.battle, s.run, s.duel].find(b => b.vulnT > 0);
   return (
     <div className="panel px-3 py-2 safe-t">
       <div className="flex items-center gap-2.5">
-        <div className="relative w-10 h-10 shrink-0 rounded-xl grid place-items-center border overflow-hidden"
-          style={{ borderColor: cls.color + "77", background: `linear-gradient(160deg, ${cls.color}26, ${cls.color}0a)`, color: cls.color }}>
+        <div className={`relative w-10 h-10 shrink-0 rounded-xl grid place-items-center border overflow-hidden ${s.vip > 0 ? "vip-avatar" : ""}`}
+          style={{ borderColor: s.vip > 0 ? "#ff316f" : cls.color + "77", background: `linear-gradient(160deg, ${cls.color}26, ${cls.color}0a)`, color: cls.color }}>
           {user?.photo_100 ? <img src={user.photo_100} alt="" className="w-full h-full object-cover" /> : <Icon n={s.hero.classId === "mage" ? "staff" : "bow"} className="w-5 h-5" />}
-          <span className="absolute -bottom-1.5 -right-1.5 bg-gold text-ink text-[9px] font-display px-1 rounded-md border border-ink leading-tight py-px">
-            {s.hero.level}
-          </span>
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-1.5">
             <span className="font-display text-[13px] text-fog truncate flex items-center gap-1.5">
               {s.hero.name}
+              <span className="text-[9px] text-gold shrink-0">УР. {s.hero.level}</span>
               {s.vip > 0 && VIP_LEVELS[Math.min(s.vip, VIP_LEVELS.length) - 1] && (
-                <span className="text-[8px] font-display px-1 py-px rounded border leading-none flex items-center gap-0.5"
+                <span className="text-[8px] font-display px-1 py-px rounded border leading-none flex items-center gap-0.5 shrink-0"
                   style={{
                     color: VIP_LEVELS[Math.min(s.vip, VIP_LEVELS.length) - 1].color,
                     borderColor: VIP_LEVELS[Math.min(s.vip, VIP_LEVELS.length) - 1].color + "66",
@@ -115,11 +114,9 @@ function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
               {fmt(Math.max(0, s.hero.hp))} / {fmt(stats.maxHp)}
             </span>
           </div>
-          {/* Строка яда всегда занимает своё место: без reserve она появляется и
-              исчезает, и весь HUD подпрыгивает на 13 px при каждом вешании DoT. */}
           <div className="mt-0.5 h-[13px] leading-[13px] text-[9px] text-[#ff6b8d] tabular-nums transition-opacity duration-200"
-            style={{ opacity: poisonT > 0 ? 1 : 0 }}>
-            Яд: {Math.ceil(poisonT)}с
+            style={{ opacity: vuln ? 1 : 0 }}>
+            УЯЗВ +{Math.round(vuln?.vulnPct || 0)}% · {Math.ceil(vuln?.vulnT || 0)}с
           </div>
         </div>
         <div className="shrink-0 text-right space-y-0.5">
@@ -189,7 +186,7 @@ function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => 
   const { s } = useGame();
   const claimReady = ACTS.some(a => actClaimable(s, a));
   const items: { id: ActiveScreen; n: string; i: string; badge?: boolean }[] = [
-    { id: "campaign", n: "Поход", i: "map", badge: claimReady },
+    { id: "hub", n: "База", i: "home", badge: claimReady },
     { id: "battle", n: "Бой", i: "sword" },
     { id: "run", n: "Рогалик", i: "route", badge: (s.shards > 0 || s.blood > 0) && !s.run.active },
     { id: "duel", n: "Дуэли", i: "crossed", badge: s.duel.tokens > 0 && s.duel.state === "idle" },
@@ -209,6 +206,7 @@ function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => 
         return (
           <button key={it.id} disabled={locked} onClick={() => setTab(it.id)}
             title={hint ? `${it.n} — откроется: ${hint}` : it.n}
+            aria-current={active ? "page" : undefined}
             className={`relative py-1.5 rounded-xl flex flex-col items-center gap-0.5 transition-all duration-150 ${active ? "text-gold bg-gold/12 border border-gold/30" : "text-dim border border-transparent"} ${locked ? "opacity-45" : ""}`}>
             <Icon n={locked ? "lock" : it.i} className="w-4 h-4" />
             <span className="text-[7.5px] font-display tracking-wide leading-none">{it.n}</span>
@@ -230,20 +228,20 @@ function CloudConflictSheet({ open, onClose }: { open: boolean; onClose: () => v
   const { s, d } = useGame();
   const { cloudConflict, pullCloudState, pushLocalOverCloud } = useVk();
   const [busy, setBusy] = useState<"" | "pull" | "push">("");
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"" | "pull" | "push">("");
   if (!open || !cloudConflict) return null;
   const pull = async () => {
-    setBusy("pull"); setFailed(false);
+    setBusy("pull"); setFailed("");
     const cloud = await pullCloudState();
     setBusy("");
     if (cloud) { d({ type: "HYDRATE_STATE", state: cloud }); onClose(); }
-    else setFailed(true);
+    else setFailed("pull");
   };
   const push = async () => {
-    setBusy("push"); setFailed(false);
+    setBusy("push"); setFailed("");
     const ok = await pushLocalOverCloud(s);
     setBusy("");
-    if (!ok) setFailed(true); else onClose();
+    if (!ok) setFailed("push"); else onClose();
   };
   return (
     <div className="fixed inset-0 z-[70] bg-black/75 grid place-items-center p-4" onClick={onClose}>
@@ -255,7 +253,11 @@ function CloudConflictSheet({ open, onClose }: { open: boolean; onClose: () => v
             : "В облаке больше прогресса, чем на этом устройстве — обычно так бывает, когда играете и на телефоне, и на компьютере."}
         </div>
         <div className="mt-1.5 text-[11px] text-dim">Сохранение с этого устройства приостановлено, пока вы не выберете, что считать настоящим.</div>
-        {failed && <div className="mt-2 text-[11px] text-blood">Не получилось: облако не ответило. Попробуйте ещё раз.</div>}
+        {failed && <div className="mt-2 text-[11px] text-blood">
+          {failed === "pull"
+            ? "Не получилось: облако не ответило. Попробуйте ещё раз."
+            : "Сервер не пропустил перенос: он выдаётся не чаще раза в час. Попробуйте позже."}
+        </div>}
         <div className="mt-4 flex flex-col gap-2">
           <button onClick={() => void pull()} disabled={busy !== ""}
             className="px-3 py-2.5 rounded-xl font-display text-[12px] text-ink bg-gold border border-gold/50 disabled:opacity-60">
@@ -279,7 +281,8 @@ function CloudConflictSheet({ open, onClose }: { open: boolean; onClose: () => v
 function Shell() {
   const { s, cloudBooted, cloudUnreachable, playOffline } = useGame();
   const { cloudConflict } = useVk();
-  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active ? "run" : "battle");
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active ? "run" : "hub");
+  const [moreSeg, setMoreSeg] = useState<MoreSegment>("opt");
   const [conflictOpen, setConflictOpen] = useState(false);
   // Новый конфликт ("" → причина) снова открывает подсказку; закрытая подсказка
   // при том же конфликте не всплывает назойливым повтором.
@@ -295,8 +298,12 @@ function Shell() {
       <div className="relative z-10 h-full max-w-md mx-auto w-full flex flex-col">
         <div className="px-3 pt-2"><HUD onCloudOpen={() => setConflictOpen(true)} /></div>
         <main className="flex-1 overflow-y-auto scroll-slim overscroll-contain px-3 py-3">
-          <div key={activeScreen} className="anim-rise">
+          <div key={activeScreen} className="anim-screen">
             <Suspense fallback={<ScreenFallback />}>
+            {activeScreen === "hub" && <HubScreen onNavigate={(target, segment) => {
+              if (segment) setMoreSeg(segment);
+              setActiveScreen(target);
+            }} />}
             {activeScreen === "campaign" && <CampaignScreen onGoToBattle={() => setActiveScreen("battle")} />}
             {activeScreen === "battle" && <BattleScreen />}
             {activeScreen === "run" && <RunScreen />}
@@ -305,7 +312,7 @@ function Shell() {
             {activeScreen === "hero" && <HeroTab />}
             {activeScreen === "inv" && <InventoryTab />}
             {activeScreen === "skills" && <SkillsScreen />}
-            {activeScreen === "more" && <MoreScreen />}
+            {activeScreen === "more" && <MoreScreen initialSeg={moreSeg} />}
             {activeScreen === "prestige" && <PrestigeScreen />}
             {activeScreen === "afk" && <AFKRewardsScreen />}
             {activeScreen === "bestiary" && <BestiaryScreen />}
@@ -320,7 +327,10 @@ function Shell() {
           </div>
           <div className="h-2" />
         </main>
-        <Nav tab={activeScreen} setTab={setActiveScreen} />
+        <Nav tab={activeScreen} setTab={target => {
+          if (target === "more") setMoreSeg("opt");
+          setActiveScreen(target);
+        }} />
       </div>
       <Toasts />
       <Modals />

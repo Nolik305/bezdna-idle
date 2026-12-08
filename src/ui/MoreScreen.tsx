@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
-import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, RARITY, shopCost, VIP_LEVELS, type QuestDef } from "../game/data";
-import { featureLockLabel, featureUnlocked, fmt, getMetric, saveGame } from "../game/logic";
+import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, type QuestDef } from "../game/data";
+import { fmt, getMetric, saveGame, currentShopOffers } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
+import { AdButton } from "./AdButton";
 import { useVk, API_URL } from "../platform/vk";
 import { SoundSeg } from "./SoundSeg";
 import { BUILD_VERSION, BUILD_DATE } from "../buildInfo";
@@ -26,7 +27,10 @@ const SocialScreen = lazy(() => import("./SocialScreen").then(m => ({ default: m
 const AtlasScreen = lazy(() => import("./AtlasScreen").then(m => ({ default: m.AtlasScreen })));
 const JournalScreen = lazy(() => import("./JournalScreen").then(m => ({ default: m.JournalScreen })));
 
-type Seg = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
+export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
+
+/** Иконки витрины: часть — имена спрайтов, часть — готовые эмодзи ресурсов. */
+const isEmoji = (icon: string) => /\p{Extended_Pictographic}/u.test(icon);
 
 function QuestRow({ def, done, progress, onClaim }: { def: QuestDef; done: boolean; progress: number; onClaim: () => void }) {
   if (done) return null; // забранные — скрываем, чтобы не мешали
@@ -154,38 +158,79 @@ function VipPanel() {
 
 function ShopSeg() {
   const { s, d } = useGame();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+  const view = currentShopOffers(s, now);
+  const refreshCost = shopRefreshCost(view.refresh);
+  const untilNext = SHOP_ROTATION_MS - (now % SHOP_ROTATION_MS);
+  const sparks = s.resources.voidspark || 0;
   return (
     <div className="flex flex-col gap-3">
       <VipPanel />
       <div className="panel p-3">
-      <SectionTitle icon="goblin" right={<span className="text-[10px] text-dim italic">«скидки не будет»</span>}>ЛАВКА ГОБЛИНА</SectionTitle>
-      <div className="grid grid-cols-2 gap-2.5">
-        {SHOP.map(def => {
-          const cost = shopCost(def, s.shopBuys[def.id] || 0);
-          const gold = def.currency === "gold";
-          const afford = gold ? s.hero.gold >= cost : s.hero.gems >= cost;
-          const minR = def.minRarity ?? 0;
-          return (
-            <div key={def.id} className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col">
-              <div className="w-12 h-12 mx-auto mb-2 rounded-xl grid place-items-center border border-gold/30 bg-gold/8 text-gold">
-                <Icon n={def.icon} className="w-7 h-7" />
+        <SectionTitle icon="goblin" right={<span className="text-[10px] text-dim">смена через {Math.floor(untilNext / 3600_000)} ч {Math.floor(untilNext / 60_000) % 60} мин</span>}>
+          ВИТРИНА
+        </SectionTitle>
+        <div className="grid grid-cols-2 gap-2.5">
+          {view.offers.map(offer => {
+            const gold = offer.currency === "gold";
+            const bought = view.bought.includes(offer.id);
+            const afford = gold ? s.hero.gold >= offer.cost : s.hero.gems >= offer.cost;
+            return (
+              <div key={offer.id} className={`bg-abyss/60 border rounded-xl p-3 flex flex-col ${offer.kind === "abyss" ? "border-arc/60" : "border-line/60"}`}>
+                <div className={`w-12 h-12 mx-auto mb-2 rounded-xl grid place-items-center border ${offer.kind === "abyss" ? "border-arc/40 bg-arc/10 text-arc" : "border-gold/30 bg-gold/8 text-gold"}`}>
+                  {isEmoji(offer.icon) ? <span className="text-[22px] leading-none">{offer.icon}</span> : <Icon n={offer.icon} className="w-7 h-7" />}
+                </div>
+                <div className="font-display text-[12px] text-fog text-center leading-tight">{offer.name}</div>
+                <div className="text-[10px] text-dim text-center mt-1 flex-1">{offer.desc}</div>
+                <button disabled={bought || !afford} onClick={() => d({ type: "BUY_OFFER", id: offer.id })}
+                  aria-label={bought ? `Уже куплено: ${offer.name}` : `Купить: ${offer.name}`}
+                  className={`btn ${gold ? "btn-gold" : "btn-arc"} w-full py-2 text-[12px] mt-2 flex items-center justify-center gap-1`}>
+                  {bought ? "Куплено" : <><Icon n={gold ? "coin" : "gem"} className="w-3.5 h-3.5" filled />{fmt(offer.cost)}</>}
+                </button>
               </div>
-              <div className="font-display text-[12px] text-fog text-center leading-tight">{def.name}</div>
-              <div className="text-[10px] text-dim text-center mt-1 flex-1">{def.desc}</div>
-              {def.kind === "box" && minR > 0 && (
-                <div className="text-[9px] text-center mt-1" style={{ color: RARITY[minR].color }}>минимум: {RARITY[minR].name}</div>
-              )}
-              <button disabled={!afford} onClick={() => d({ type: "BUY_SHOP", id: def.id })}
-                className={`btn ${gold ? "btn-gold" : "btn-arc"} w-full py-2 text-[12px] mt-2 flex items-center justify-center gap-1`}>
-                <Icon n={gold ? "coin" : "gem"} className="w-3.5 h-3.5" filled />{fmt(cost)}
-              </button>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2 mt-3">
+          <button disabled={s.hero.gems < refreshCost} onClick={() => d({ type: "SHOP_REFRESH" })}
+            className="btn btn-arc px-3 py-2 text-[11px] flex items-center gap-1">
+            <Icon n="gem" className="w-3.5 h-3.5" filled />Обновить за {refreshCost}
+          </button>
+          <AdButton kind="shop_refresh" label="Обновить за ролик" />
+        </div>
+        <p className="text-[10px] text-dim/70 text-center mt-2">
+          Витрина меняется сама каждые 6 часов. Снаряжение Бездны попадается редко — и только на глубине, следующей за открытой.
+        </p>
       </div>
-      <p className="text-[10px] text-dim/70 text-center mt-3">
-        Сундуки дорожают с каждой покупкой. Гоблин называет это «динамическим ценообразованием».
-      </p>
+      <div className="panel p-3">
+        <SectionTitle icon="coin" right={<span className="text-[10px] text-dim">Искр Пустоты: {fmt(sparks)}</span>}>ПОСТОЯННЫЕ ТОВАРЫ</SectionTitle>
+        <div className="grid grid-cols-2 gap-2.5">
+          {SHOP.map(def => {
+            const gold = def.currency === "gold";
+            const afford = gold ? s.hero.gold >= def.cost : s.hero.gems >= def.cost;
+            return (
+              <div key={def.id} className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col">
+                <div className="w-12 h-12 mx-auto mb-2 rounded-xl grid place-items-center border border-gold/30 bg-gold/8 text-gold">
+                  <Icon n={def.icon} className="w-7 h-7" />
+                </div>
+                <div className="font-display text-[12px] text-fog text-center leading-tight">{def.name}</div>
+                <div className="text-[10px] text-dim text-center mt-1 flex-1">{def.desc}</div>
+                <button disabled={!afford} onClick={() => d({ type: "BUY_SHOP", id: def.id })}
+                  className={`btn ${gold ? "btn-gold" : "btn-arc"} w-full py-2 text-[12px] mt-2 flex items-center justify-center gap-1`}>
+                  <Icon n={gold ? "coin" : "gem"} className="w-3.5 h-3.5" filled />{fmt(def.cost)}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between gap-2 mt-3">
+          <span className="text-[10px] text-dim">Искры Пустоты — ресурс точки предмета</span>
+          <AdButton kind="spark" label="+1 искра" />
+        </div>
       </div>
     </div>
   );
@@ -282,7 +327,7 @@ function OptSeg() {
       <SectionTitle icon="user" right={<span className="text-[10px] text-dim">{launchParams ? "серверная сессия" : inVk ? "WebView подключён" : "веб-превью"}</span>}>ПРОФИЛЬ VK</SectionTitle>
         {user ? (
           <div className="flex items-center gap-2.5">
-            <img src={user.photo_100} alt="" className="w-11 h-11 rounded-xl object-cover border border-gold/30" />
+            <img src={user.photo_100} alt="" className={`w-11 h-11 rounded-xl object-cover border ${s.vip > 0 ? "vip-avatar" : "border-gold/30"}`} />
             <div className="min-w-0">
               <div className="font-display text-[13px] text-fog truncate">{user.first_name} {user.last_name}</div>
               <div className="text-[10px] text-dim">id{user.id} · друзей доступно: {friends.length}</div>
@@ -443,48 +488,25 @@ function OptSeg() {
   );
 }
 
-export function MoreScreen() {
-  const { s } = useGame();
+export function MoreScreen({ initialSeg = "opt" }: { initialSeg?: MoreSegment }) {
   const { isAdmin } = useVk();
-  const [seg, setSeg] = useState<Seg>("quests");
-  const tabs: { id: Seg; n: string; i: string }[] = [
-    { id: "quests", n: "Квесты", i: "scroll" },
-    { id: "shop", n: "Лавка", i: "bag" },
-    { id: "ach", n: "Свершения", i: "trophy" },
-    { id: "craft", n: "Крафт", i: "gear" },
-    { id: "event", n: "Ивент", i: "flame" },
-    { id: "guild", n: "Гильдия", i: "users" },
-    { id: "prestige", n: "Престиж", i: "crown" },
-    { id: "atlas", n: "Атлас", i: "map" },
-    { id: "journal", n: "Летопись", i: "book" },
-    { id: "afk", n: "Офлайн", i: "ghost" },
-    { id: "bestiary", n: "Бестиарий", i: "skull" },
-    { id: "guildboss", n: "Босс ГВ", i: "crossed" },
-    { id: "battlepass", n: "БП", i: "ticket" },
-    { id: "pet", n: "Питомец", i: "paw" },
-    { id: "tournament", n: "Турнир", i: "trophy" },
-    { id: "runes", n: "Руны", i: "spark" },
-    { id: "base", n: "База", i: "home" },
-    { id: "social", n: "Социал", i: "heart" },
-    { id: "opt", n: "Опции", i: "sliders" },
-  ];
+  const [seg, setSeg] = useState<MoreSegment>(initialSeg);
+  const tabs: { id: MoreSegment; n: string; i: string }[] = [{ id: "opt", n: "Опции", i: "sliders" }];
   if (isAdmin) tabs.push({ id: "admin", n: "Админ", i: "gear" });
+  const showTabs = isAdmin && (seg === "opt" || seg === "admin");
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-4 gap-1.5 p-1.5 panel">
-        {tabs.map(t => {
-          const locked = !featureUnlocked(s, t.id);
-          const hint = locked ? featureLockLabel(s, t.id) : null;
-          return (
-          <button key={t.id} disabled={locked} onClick={() => setSeg(t.id)} title={hint ? `Откроется: ${hint}` : undefined}
-            className={`relative py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all duration-150 ${seg === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"} ${locked ? "opacity-45" : ""}`}>
-            <Icon n={locked ? "lock" : t.i} className="w-4.5 h-4.5" />
-            <span className="text-[9px] font-display tracking-wide">{t.n}</span>
-            {hint && <span className="text-[7px] text-dim leading-none">{hint}</span>}
-          </button>
-          );
-        })}
-      </div>
+      {showTabs && (
+        <div className="grid grid-cols-2 gap-1.5 p-1.5 panel">
+          {tabs.map(t => (
+            <button key={t.id} onClick={() => setSeg(t.id)}
+              className={`relative py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all duration-150 ${seg === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"}`}>
+              <Icon n={t.i} className="w-4.5 h-4.5" />
+              <span className="text-[9px] font-display tracking-wide">{t.n}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {seg === "quests" && <QuestsSeg />}
       {seg === "shop" && <ShopSeg />}
       {seg === "ach" && <AchSeg />}
@@ -494,7 +516,7 @@ export function MoreScreen() {
       <Suspense fallback={<div className="panel p-8 text-center text-[11px] text-dim">Загрузка…</div>}>
         {seg === "prestige" && <PrestigeScreen />}
         {seg === "atlas" && <AtlasScreen />}
-      {seg === "journal" && <JournalScreen />}
+        {seg === "journal" && <JournalScreen />}
         {seg === "afk" && <AFKRewardsScreen />}
         {seg === "bestiary" && <BestiaryScreen />}
         {seg === "guildboss" && <GuildBossScreen />}

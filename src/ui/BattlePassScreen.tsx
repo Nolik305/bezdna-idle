@@ -1,6 +1,22 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
-import { BATTLE_PASS_CONFIG, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed } from "../game/data";
+import { AdButton } from "./AdButton";
+import { BATTLE_PASS_CONFIG, BATTLE_PASS_REWARDS_FREE, BATTLE_PASS_REWARDS_PREMIUM, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, RARITY, SLOT_INFO, TITLES, type BpReward } from "../game/data";
+import { fmt } from "../game/logic";
+
+/** Короткая подпись подарка: в клетке трека нет места на полное название. */
+function rewardShort(r: BpReward): string {
+  switch (r.type) {
+    case "gold": return `${fmt(r.amount)} 🪙`;
+    case "gems": return `${r.amount} 💎`;
+    case "potion": return `${r.amount} 🧪`;
+    case "shards": return `${r.amount} 🔮`;
+    case "stone": return `${r.amount} 🪨 ${r.stone === "stone_rare" ? "редк" : r.stone === "stone_epic" ? "эпик" : "лег"}`;
+    case "item": return `${RARITY[r.rarity]?.name ?? "Предмет"}${r.slot ? ` · ${SLOT_INFO[r.slot]?.n ?? ""}` : ""}`;
+    case "pet": return r.name;
+    case "title": return r.name;
+  }
+}
 
 export function BattlePassScreen() {
   const { s, d } = useGame();
@@ -51,6 +67,11 @@ export function BattlePassScreen() {
         <p className="text-[8px] text-dim mt-2">
           Опыт капает с убийств: +{BP_XP_PER_KILL} за монстра, +{BP_XP_PER_BOSS} за главаря — в походе и в рогалике.
         </p>
+        {battlePass.level < maxLevel && (
+          <div className="mt-2.5">
+            <AdButton kind="bp_xp" label="+400 ОПЫТА ПРОПУСКА" hint="Ролик ради уровня пропуска: сезон короткий, убийства идут неспешно" />
+          </div>
+        )}
         {!battlePass.premium && (
           <button
             onClick={() => d({ type: "BATTLE_PASS_BUY_PREMIUM" })}
@@ -82,6 +103,7 @@ export function BattlePassScreen() {
                 <button
                   key={reward.tier}
                   disabled={!reachable || claimed}
+                  title={rewardShort(reward)}
                   onClick={() => d({ type: "BATTLE_PASS_CLAIM_FREE", tier: reward.tier })}
                   className={`aspect-square rounded-lg border flex flex-col items-center justify-center gap-0.5 ${
                     claimed ? "border-gold/30 bg-gold/5 opacity-50" :
@@ -90,7 +112,8 @@ export function BattlePassScreen() {
                   }`}
                 >
                   <Icon n={reward.icon as any} className="w-4 h-4 text-purple-300" />
-                  <span className="text-[7px] text-dim">{reward.tier}</span>
+                  <span className="text-[6px] text-fog leading-none text-center w-full truncate px-0.5">{rewardShort(reward)}</span>
+                  <span className="text-[7px] text-dim leading-none">{reward.tier}</span>
                   {claimed && <Icon n="check" className="w-3 h-3 text-gold absolute top-0 right-0" />}
                 </button>
               );
@@ -113,6 +136,7 @@ export function BattlePassScreen() {
                   <button
                     key={reward.tier}
                     disabled={!reachable || claimed}
+                    title={rewardShort(reward)}
                     onClick={() => d({ type: "BATTLE_PASS_CLAIM_PREMIUM", tier: reward.tier })}
                     className={`aspect-square rounded-lg border flex flex-col items-center justify-center gap-0.5 ${
                       claimed ? "border-gold/30 bg-gold/5 opacity-50" :
@@ -121,7 +145,8 @@ export function BattlePassScreen() {
                     }`}
                   >
                     <Icon n={reward.icon as any} className="w-4 h-4 text-gold" />
-                    <span className="text-[7px] text-dim">{reward.tier}</span>
+                    <span className="text-[6px] text-fog leading-none text-center w-full truncate px-0.5">{rewardShort(reward)}</span>
+                    <span className="text-[7px] text-dim leading-none">{reward.tier}</span>
                     {claimed && <Icon n="check" className="w-3 h-3 text-gold absolute top-0 right-0" />}
                   </button>
                 );
@@ -130,6 +155,30 @@ export function BattlePassScreen() {
           </div>
         )}
       </div>
+
+      {/* Титулы — награда пропуска: без панели их нельзя ни увидеть, ни надеть */}
+      {(s.titles?.owned.length ?? 0) > 0 && (
+        <div className="panel p-3">
+          <h3 className="text-sm font-display text-fog mb-2">Титулы</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {s.titles!.owned.map(id => {
+              const active = s.titles!.active === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => d({ type: "TITLE_SET", id: active ? null : id })}
+                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-display transition-all ${
+                    active ? "border-gold/60 bg-gold/10 text-gold" : "border-line/60 bg-abyss/60 text-fog hover:bg-black/40"
+                  }`}
+                >
+                  {TITLES[id] || id}{active ? " · надет" : ""}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[8px] text-dim mt-2">Титул показывается рядом с именем героя. Повторный клик снимает его.</p>
+        </div>
+      )}
 
       {/* Info */}
       <div className="panel p-3 text-center">

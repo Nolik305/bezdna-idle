@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settleState, isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
+import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec, HEAL_CATCHUP_SEC } from "./state-simulator.ts";
 import { newGame, reducer, getStats, farmRates } from "../src/game/logic.ts";
 import { ACTS, ACT_DONE_CLEARS, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
 import type { GameState } from "../src/game/types.ts";
@@ -11,59 +11,6 @@ function tick(s: GameState, dt = 0.1): GameState {
 function initState(): GameState {
   return reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
 }
-
-describe("settleState", () => {
-  it("rejects future timestamps", () => {
-    const now = Date.now();
-    const result = settleState(newGame(), newGame(), now + 1000, now);
-    expect(result.rejected).toBe(true);
-    expect(result.corrections).toContain("timestamp_in_the_future");
-  });
-
-  it("returns no corrections for valid state", () => {
-    const base = initState();
-    const previous = tick(base, 0.1);
-    const now = Date.now();
-    const result = settleState(previous, previous, now - 1000, now);
-    expect(result.rejected).toBe(false);
-  });
-
-  it("rejects future timestamp", () => {
-    const state = initState();
-    const now = Date.now();
-    const result = settleState(state, state, now + 1000, now);
-    expect(result.rejected).toBe(true);
-    expect(result.corrections).toContain("timestamp_in_the_future");
-  });
-
-  it("corrects level jump in server simulation", () => {
-    // Создаём previous с высоким уровнем, симуляция сервера не добавляет уровней,
-    // поэтому level_jump не сработает без врагов. Проверяем что функция не кидает ошибку.
-    const state = initState();
-    const now = Date.now();
-    const result = settleState(state, state, now - 1000, now);
-    expect(result).toHaveProperty("corrections");
-    expect(result).toHaveProperty("rejected");
-    expect(result).toHaveProperty("state");
-    expect(result).toHaveProperty("serverTime");
-  });
-
-  it("detects gold drift from client vs server", () => {
-    const state = initState();
-    const now = Date.now();
-    const clientInflated = { ...state, hero: { ...state.hero, gold: 1_000_000 } };
-    const result = settleState(state, clientInflated, now - 1000, now);
-    expect(result.corrections.some(c => c.startsWith("gold_drift"))).toBe(true);
-  });
-
-  it("detects kills inflated from client vs server", () => {
-    const state = initState();
-    const now = Date.now();
-    const clientInflated = { ...state, totals: { ...state.totals, kills: 1000 } };
-    const result = settleState(state, clientInflated, now - 1000, now);
-    expect(result.corrections.some(c => c.startsWith("kills_inflated"))).toBe(true);
-  });
-});
 
 describe("isProgressSafe", () => {
   it("returns true for first state (no previous)", () => {
@@ -89,31 +36,35 @@ describe("saveWindowSec: перенос сейва не должен спори�
   const AGE = 3 * 86400;
 
   it("обычный автосейв ограничен временем с прошлого принятого сейва", () => {
-    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 15, ageSec: AGE })).toBe(15);
+    expect(saveWindowSec({ hasCloud: true, elapsedSec: 15, ageSec: AGE })).toBe(15);
   });
 
-  it("первый сейв и явный сброс берут возраст аккаунта", () => {
-    expect(saveWindowSec({ hasCloud: false, explicitReset: false, elapsedSec: 2, ageSec: AGE })).toBe(AGE);
-    expect(saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE })).toBe(AGE);
+  it("первый сейв в облако берёт возраст аккаунта", () => {
+    expect(saveWindowSec({ hasCloud: false, elapsedSec: 2, ageSec: AGE })).toBe(AGE);
   });
 
   it("отрицательное время не превращается в награду", () => {
-    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: -50, ageSec: 10 })).toBe(0);
-    expect(saveWindowSec({ hasCloud: false, explicitReset: false, elapsedSec: 5, ageSec: -1 })).toBe(0);
+    expect(saveWindowSec({ hasCloud: true, elapsedSec: -50, ageSec: 10 })).toBe(0);
+    expect(saveWindowSec({ hasCloud: false, elapsedSec: 5, ageSec: -1 })).toBe(0);
     // Долечение не изобретает время: аккаунт создан минуту назад — окно минуту.
-    expect(saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: -1, heal: true })).toBe(0);
+    expect(saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: -1, heal: true })).toBe(0);
   });
 
-  it("долечное окно не шире явного сброса", () => {
-    // Сервер выдаёт его после собственной поправки, поэтому окно не может быть
-    // щедрее флага cloudReset, который клиент и так объявляет сам. Потолок даже
-    // жёстче: при долечении опорой остаётся принятый сейв облака, и откат
-    // счётчиков по-прежнему отклоняется, а cloudReset обнуляет опору целиком.
-    const heal = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE, heal: true });
-    expect(heal).toBe(AGE);
-    expect(heal).toBe(saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE }));
-    // Откат счётчиков при долечении по-прежнему отклоняется, а при cloudReset — нет:
-    // при долечении опорой остаётся принятый сейв облака, а не null.
+  it("долечное окно ограничено сутками догона, а не возрастом аккаунта", () => {
+    // Потолок окна был равен возрасту аккаунта и умножался на якорь до ×120, а
+    // выдавалось окно за каждую поправку клампа. Итог: подделал раздутое золото →
+    // получил кламп → получил окно → следующим сейвом забрал уже клампнутый
+    // потолок, умноженный на возраст. Теперь догон — не больше суток дохода.
+    expect(saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: AGE, heal: true })).toBe(2 + HEAL_CATCHUP_SEC);
+    // Ветерану это не мешает: разрыв, из-за которого сервер отказал, измеряется
+    // временем между сейвами, а не ста днями жизни аккаунта.
+    expect(saveWindowSec({ hasCloud: true, elapsedSec: 10, ageSec: 60, heal: true })).toBe(60);
+  });
+
+  it("откат счётчиков чинит серверный nonce, а не окно", () => {
+    // Долечение опору не меняет: прошлый принятый сейв остаётся опорой, поэтому
+    // откат вниз по-прежнему отклоняется. Разрешение переноса — отдельное право,
+    // и снимает оно только эту проверку.
     const ahead = { ...initState(), totals: { ...initState().totals, kills: 500 } };
     const behind = { ...initState(), totals: { ...initState().totals, kills: 10 } };
     expect(isProgressSafe(behind, ahead, 999)).toBe(false);
@@ -134,7 +85,7 @@ describe("saveWindowSec: перенос сейва не должен спори�
     const device = { ...cloud, hero: { ...cloud.hero, level: 30 } };
     // 1) Честное окно = 2 секунды автосейва. Уровень режется почти до облачного,
     //    поправка принята, но облако осталось беднее устройства.
-    const trickle = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE });
+    const trickle = saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: AGE });
     const clamped = Math.max(1, Math.floor(1 + maxGains(device, trickle, cloud).levels));
     expect(clamped).toBeLessThan(30);
     // 2) Без долечения следующий сейв приходит в такое же окно: догон снова
@@ -142,13 +93,17 @@ describe("saveWindowSec: перенос сейва не должен спори�
     //    цикл и поднимал листовку после любой кнопки.
     const nextBasis = { ...cloud, hero: { ...cloud.hero, level: clamped } };
     expect(1 + maxGains(device, trickle, nextBasis).levels).toBeLessThan(30);
-    // 3) Отказ выдаёт окно по возрасту аккаунта — этот же сейв проходит целиком.
-    //    Формула сервера: уровень = облако + бюджет за окно × якорь по возрасту.
-    const healed = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE, heal: true });
-    const anchor = Math.min(120, Math.max(1, Math.ceil(healed / 86400)));
-    const levelMax = 1 + maxGains(device, healed, cloud).levels * anchor;
-    expect(levelMax).toBeGreaterThanOrEqual(30);
-    expect(isProgressSafe(device, cloud, levelMax)).toBe(true);
+    // 3) Отказ выдаёт окно догона: разрыв закрывается сутками честного дохода, а
+    //    не возрастом аккаунта. Прежняя щедрость (окно = возраст, якорь ×120)
+    //    превращала собственную поправку сервера в печатный станок.
+    const healed = saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: AGE, heal: true });
+    const levelMax = 1 + maxGains(device, healed, cloud).levels;
+    expect(levelMax).toBeGreaterThan(clamped);
+    expect(levelMax).toBeLessThan(1 + maxGains(device, AGE, cloud).levels * 120);
+    // Остаток сверх окна режет кламп, а не отказ: сейв принимается, и листовка
+    // «облако или устройство» не всплывает повторно.
+    const stored = { ...device, hero: { ...device.hero, level: Math.floor(levelMax) } };
+    expect(isProgressSafe(stored, cloud, levelMax)).toBe(true);
   });
 
   it("лишний уровень режет кламп, а не отклонение сейва", () => {
@@ -159,7 +114,7 @@ describe("saveWindowSec: перенос сейва не должен спори�
     const cloud = initState();
     cloud.hero.level = 1;
     const device = { ...cloud, hero: { ...cloud.hero, level: 2 } };
-    const caps = maxGains(device, saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE }), cloud);
+    const caps = maxGains(device, saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: AGE }), cloud);
     const levelMax = cloud.hero.level + caps.levels;
     expect(isProgressSafe(device, cloud, levelMax)).toBe(false);
     // Сервер теперь сперва отрезает уровень до потолка, и сейв проходит.
@@ -167,23 +122,24 @@ describe("saveWindowSec: перенос сейва не должен спори�
     expect(isProgressSafe(stored, cloud, levelMax)).toBe(true);
   });
 
-  it("явный сброс переносит прокачанный локальный сейв без обрезания", () => {
-    const cloud = initState();
-    cloud.hero.level = 1;
-    const device = { ...cloud, hero: { ...cloud.hero, level: 30 }, battle: { ...cloud.battle, zone: 3 } };
-    const windowSec = saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 2, ageSec: AGE });
+  it("щедрый перенос остаётся у первого сейва в пустое облако", () => {
+    // Прокачанный локальный сейв при отсутствии облака — миграция: бюджет опыта
+    // считается от новичка и растягивается на возраст аккаунта. Старая формула
+    // (уровни от самого сейва) резала 30-й уровень до 13-го.
+    const device = { ...initState(), hero: { ...initState().hero, level: 30 }, battle: { ...initState().battle, zone: 3 } };
+    const windowSec = saveWindowSec({ hasCloud: false, elapsedSec: 2, ageSec: AGE });
     const anchor = Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
-    // Формула сервера при переносе: бюджет опыта от новичка, растянутый на возраст
-    // аккаунта. Старая (уровни от самого сейва) резала 30-й уровень до 13-го.
     const levelMax = 1 + maxGains(device, windowSec, { ...device, hero: { ...device.hero, level: 1 } }).levels * anchor;
     expect(levelMax).toBeGreaterThanOrEqual(30);
     expect(isProgressSafe(device, null, levelMax)).toBe(true);
-    // Без окна по возрасту аккаунта тот же сейв упёрся бы в двухсекундный догон.
-    const trickle = saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 2, ageSec: AGE });
-    expect(1 + maxGains(device, trickle, cloud).levels).toBeLessThan(30);
+    // С облаком-опорой тот же сейв в двухсекундное окно не влезает: разрешение
+    // переноса nonce ставок не меняет.
+    const cloud = initState();
+    cloud.hero.level = 1;
+    expect(1 + maxGains(device, saveWindowSec({ hasCloud: true, elapsedSec: 2, ageSec: AGE }), cloud).levels).toBeLessThan(30);
   });
 
-  it("сейв из замера 07.12 после сброса прилетает в облако целиком", () => {
+  it("сейв из замера 07.12: аудит работает и при переносе", () => {
     // 905 ревизий подряд облако жило на 19к золота и 157 осколках: догон
     // считался от 10-секундного окна автосейва, поэтому каждая поправка опускала
     // базу всё ниже, а следующий автосейв приносил те же самые цифры.
@@ -200,18 +156,23 @@ describe("saveWindowSec: перенос сейва не должен спори�
     device.totals.goldEarned = 44_486;
 
     const trickle = structuredClone(device) as GameState;
-    expect(auditProgress(trickle, cloud, saveWindowSec({ hasCloud: true, explicitReset: false, elapsedSec: 10, ageSec: AGE }))
+    expect(auditProgress(trickle, cloud, saveWindowSec({ hasCloud: true, elapsedSec: 10, ageSec: AGE }))
       .some(c => c.startsWith("shards 368→"))).toBe(true);
     expect(trickle.shards).toBeLessThan(368);
 
-    const reset = structuredClone(device) as GameState;
-    const windowSec = saveWindowSec({ hasCloud: true, explicitReset: true, elapsedSec: 10, ageSec: AGE });
-    expect(auditProgress(reset, null, windowSec)).toEqual([]);
-    expect(reset.shards).toBe(368);
-    expect(reset.hero.gold).toBe(44_486);
-    const anchor = Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
-    expect(44_486).toBeLessThanOrEqual(maxGains(reset, windowSec, reset).gold * anchor);
-    expect(isProgressSafe(reset, null, 1 + maxGains(reset, windowSec, { ...reset, hero: { ...reset.hero, level: 1 } }).levels * anchor)).toBe(true);
+    // Перенос поверх облака аудит не отменяет: опора — прошлый принятый сейв,
+    // иначе «разрешение откатиться» стало бы разрешением напечатать валюту.
+    const withNonce = structuredClone(device) as GameState;
+    expect(auditProgress(withNonce, cloud, saveWindowSec({ hasCloud: true, elapsedSec: 10, ageSec: AGE }))
+      .some(c => c.startsWith("shards 368→"))).toBe(true);
+    expect(withNonce.totals.kills).toBe(cloud.totals.kills);
+    // Сам откат nonce разрешает (опора снимается только у проверки вниз), а
+    // долечное окно ещё и пропускает честный прогресс устройства целиком.
+    expect(isProgressSafe({ ...device, totals: { ...device.totals, kills: 10 } }, null, 999)).toBe(true);
+    const healed = saveWindowSec({ hasCloud: true, elapsedSec: 10, ageSec: AGE, heal: true });
+    const caps = maxGains(device, healed, cloud);
+    expect(device.hero.gold).toBeLessThanOrEqual(cloud.hero.gold + caps.gold);
+    expect(auditProgress(structuredClone(device) as GameState, cloud, healed)).toEqual([]);
   });
 });
 
@@ -264,13 +225,19 @@ describe("maxGains: серверные секунды задают потоло�
 
   it("короткий интервал не покрывает часа честного фарма", () => {
     const s = farmer();
-    expect(maxGains(s, 15).gold).toBeLessThan(getOfflineIncome(s, 3600).gold);
+    const activeHour = farmRates(6, 15).gold * (1 + getStats(s).goldPct / 100) * 3600;
+    expect(maxGains(s, 15).gold).toBeLessThan(activeHour);
   });
 
-  it("восьмичасовая сессия проходит кламп: потолок щедрее честной игры", () => {
+  it("восьмичасовая сессия проходит кламп при обычном автосохранении", () => {
     const s = farmer();
     const honest = farmRates(6, 15).gold * (1 + getStats(s).goldPct / 100) * 8 * 3600;
-    expect(maxGains(s, 8 * 3600).gold).toBeGreaterThanOrEqual(Math.ceil(honest));
+    expect(maxGains(s, 15).gold * (8 * 3600 / 15)).toBeGreaterThanOrEqual(Math.ceil(honest));
+  });
+
+  it("возврат после восьми часов покрывает честный офлайн даже слабого билда", () => {
+    const s = farmer();
+    expect(maxGains(s, 8 * 3600).gold).toBeGreaterThanOrEqual(getOfflineIncome(s, 8 * 3600).gold);
   });
 
   it("уровни считаются по кривой опыта, а не на глаз", () => {

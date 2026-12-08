@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { RESOURCES, RESOURCE_ICON, CRAFT_RECIPES, EXPEDITION_RUNE_RECIPES, ZONE_RESOURCES, RARITY, SLOT_INFO, type CraftRecipe } from "../game/data";
-import { fmt, SLOTS } from "../game/logic";
+import { RESOURCES, RESOURCE_ICON, CRAFT_RECIPES, CRAFT_GEM_DAILY_CAP, EXPEDITION_RUNE_RECIPES, ZONE_RESOURCES, RARITY, SLOT_INFO, type CraftRecipe } from "../game/data";
+import { fmt, SLOTS, todayStr } from "../game/logic";
 import { Icon, SectionTitle } from "./bits";
+import { AdButton } from "./AdButton";
 import { slotItemSprite } from "../game/sprites";
 import type { Slot, BaseSlot } from "../game/types";
 
@@ -21,13 +22,16 @@ function RecipeCard({ r }: { r: CraftRecipe }) {
   const [slot, setSlot] = useState<Slot>("weapon");
   const miss = r.mats.find(m => (s.resources[m.type] || 0) < m.amount);
   const isSlotRecipe = r.result.kind === "item"; // только ковка требует выбор слота
+  const isGemRecipe = r.result.kind === "gem";
+  const gemRemaining = Math.max(0, CRAFT_GEM_DAILY_CAP - (s.daily.date === todayStr() ? s.daily.craftGems || 0 : 0));
+  const disabled = !!miss || (isGemRecipe && (r.result.value ?? 0) > gemRemaining);
   const craft = () => {
     if (isSlotRecipe) d({ type: "CRAFT_SLOT", id: r.id, slot });
     else d({ type: "CRAFT", id: r.id });
   };
   return (
-    <div className={`bg-abyss/60 border rounded-xl p-3 ${miss ? "border-line/60" : "border-gold/40"}`}
-      style={!miss ? { boxShadow: "0 0 14px rgba(240,180,41,0.12)" } : undefined}>
+    <div className={`bg-abyss/60 border rounded-xl p-3 ${disabled ? "border-line/60" : "border-gold/40"}`}
+      style={!disabled ? { boxShadow: "0 0 14px rgba(240,180,41,0.12)" } : undefined}>
       <div className="flex items-center gap-2.5">
         <div className="w-11 h-11 shrink-0 rounded-xl grid place-items-center text-2xl border border-line/60 bg-black/30">
           {r.icon}
@@ -35,9 +39,10 @@ function RecipeCard({ r }: { r: CraftRecipe }) {
         <div className="flex-1 min-w-0">
           <div className="font-display text-[13px] text-fog">{r.name}</div>
           <div className="text-[10px] text-dim leading-snug">{r.desc}</div>
+          {isGemRecipe && <div className="text-[10px] text-dim">Конвертация: осталось {gemRemaining}/{CRAFT_GEM_DAILY_CAP} кристаллов сегодня</div>}
         </div>
-        <button disabled={!!miss} onClick={craft}
-          className={`btn shrink-0 px-3 py-2 text-[11px] ${miss ? "btn-dark" : "btn-gold"}`}>
+        <button disabled={disabled} onClick={craft}
+          className={`btn shrink-0 px-3 py-2 text-[11px] ${disabled ? "btn-dark" : "btn-gold"}`}>
           Создать
         </button>
       </div>
@@ -98,6 +103,11 @@ export function CraftSeg() {
               </div>
             );
           })}
+        </div>
+        {/* Ролик за материалы и за сундук: крафт упирается в ресурсы чаще, чем в золото */}
+        <div className="flex gap-1.5 mt-2">
+          <AdButton kind="craft_mats" />
+          <AdButton kind="chest" />
         </div>
       </div>
 

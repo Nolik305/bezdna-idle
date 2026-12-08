@@ -25,6 +25,26 @@ ALTER TABLE players ADD COLUMN IF NOT EXISTS state_revision BIGINT NOT NULL DEFA
 -- удаление обнуляло бы собственную защиту от конвейера.
 ALTER TABLE players ADD COLUMN IF NOT EXISTS last_delete_at TIMESTAMPTZ;
 
+-- Разрешение перезаписать облако локальным сейвом. Раньше это право объявлял сам
+-- клиент флагом meta.cloudReset в блобе: подмешав ключ, игрок получал разом и
+-- откат счётчиков, и окно догона по возрасту аккаунта, и клампы, считающиеся от
+-- собственной подделки. Теперь сервер выдаёт одноразовый nonce с коротким сроком
+-- и часовым кулдауном, и разрешает по нему только ОТКАТ вниз.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS reset_nonce TEXT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS reset_issued_at TIMESTAMPTZ;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS reset_expires_at TIMESTAMPTZ;
+
+-- Сколько «долечных» окон догона игрок получил за сутки. В памяти процесса держать
+-- нельзя: рестарт PM2 обнулял счётчик, а окно печатает валюту.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS heal_claim_date DATE;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS heal_claims_today INTEGER NOT NULL DEFAULT 0;
+
+-- Награда за активность. Дата живёт на строке аккаунта, а не в сейве: гейт
+-- «уже сегодня забрали» читался из того же блоба, который игрок может переписать,
+-- и /api/activity/claim платил золото с гемами в обход клампов сколько угодно раз.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS activity_claim_date DATE;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS activity_claim_day INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS reward_events (
   event_id UUID PRIMARY KEY,
   vk_user_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,

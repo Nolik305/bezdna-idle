@@ -44,7 +44,7 @@ function BalanceTab({ onChanged }: { onChanged: () => void }) {
     { value: "global", label: "Везде" },
     ...ZONES.map((z, i) => ({ value: `zone:${i}`, label: `Зона ${i + 1}: ${z.name}` })),
     ...[...new Set(ZONES.flatMap(z => z.mobs))].map(k => ({ value: `enemy:${k}`, label: `Враг: ${MOBS[k]?.n ?? k}` })),
-    ...[...new Set(ZONES.map(z => z.boss))].map(k => ({ value: `boss:${k}`, label: `Босс: ${MOBS[k]?.n ?? k}` })),
+    ...[...new Set(ZONES.flatMap(z => [z.boss, z.bossAlt]))].filter(Boolean).map(k => ({ value: `boss:${k}`, label: `Босс: ${MOBS[k!]?.n ?? k}` })),
   ];
   const contentOptions = SETS.map(s => ({ value: s.id, label: `Сет: ${s.name}` }));
   const srcLabel = (v: string) => sourceOptions.find(o => o.value === v)?.label ?? v;

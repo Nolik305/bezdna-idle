@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "../game/useGame";
-import { SKILLS, mmrRank } from "../game/data";
+import { skillsFor, mmrRank } from "../game/data";
 import { fmt, getStats, orbRarity } from "../game/logic";
-import { Icon, Bar, SectionTitle } from "./bits";
+import { Icon, Bar, SectionTitle, AutoAttackTile } from "./bits";
 import { HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
 import { useVk, type VkLeaderboardItem } from "../platform/vk";
@@ -61,7 +61,7 @@ export function DuelScreen() {
   const stats = getStats(s);
   const rank = mmrRank(D.mmr);
   const nxt = nextRank(D.mmr);
-  const skills = SKILLS.filter(k => k.classId === s.hero.classId);
+  const skills = skillsFor(s.hero.classId, s.path);
   const reported = useRef<Set<number>>(new Set());
   const [seasonNotice, setSeasonNotice] = useState<string | null>(null);
   const [rankRewardMsg, setRankRewardMsg] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function DuelScreen() {
             <div className="flex items-center justify-center gap-4 mb-3">
               <div className="w-24 h-28"><HeroArt classId={s.hero.classId} equip={s.equip} /></div>
               <span className="font-display text-blood/40 text-lg">VS</span>
-              <div className="w-24 h-28"><HeroArt classId={foe.classId} /></div>
+              <div className="w-24 h-28"><HeroArt classId={foe.classId} side="foe" /></div>
             </div>
             <div className="font-display text-lg text-fog text-outline mb-1">{foe.name}</div>
             <div className="text-[11px] text-gold mb-3">{foe.isBot ? "Бот арены" : "Реальный игрок"} · MMR {foe.mmr} · {mmrRank(foe.mmr)}</div>
@@ -164,7 +164,13 @@ export function DuelScreen() {
             hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as, classId: s.hero.classId, rarity: orbRarity(s) }}
             foe={{ node: foe ? <HeroArt classId={foe.classId} side="foe" /> : null, className: "w-26 h-32", as: foe?.as, classId: foe?.classId }}
             fx={D.fx}
-          />
+          >
+            <div
+              className="absolute top-2 left-3 flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+              style={{ opacity: (D.frozenT || 0) > 0 ? 1 : 0 }}>
+              <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(D.frozenT || 0)}с
+            </div>
+          </BattleStage>
           <div className="relative px-4 pb-3 space-y-2">
             <div>
               <div className="flex justify-between text-[10px] mb-0.5">
@@ -189,7 +195,10 @@ export function DuelScreen() {
         <div key={D.log[0] ?? ""} className="anim-rise text-[11px] text-dim/90 px-1 h-4 truncate">{D.log[0] ?? "Бой начался..."}</div>
 
         {/* скилы игрока: авто-каст плюс ручной удар по готовности */}
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
+          <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={D.heroT} as={stats.as}
+            title={`Автоатака: ${fmt(stats.dmg)} урона за удар · ${stats.crit.toFixed(0)}% крит · ${stats.as.toFixed(2)} атак/с`}
+            h="h-[60px]" iconStyle={{ color: "#ff4d6d" }} />
           {skills.map(sk => {
             const cd = D.cds[sk.id] || 0;
             const locked = s.hero.level < sk.unlockLevel;

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ABYSS_SET_BONUS, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, STAT_LABEL, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP } from "../game/data";
-import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta } from "../game/logic";
-import { Icon, ItemRow, slotIcon, SectionTitle, rarColor, Bar, Overlay } from "./bits";
+import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP, TITLES, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold } from "../game/data";
+import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta, godstoneBonus, vulnFactor } from "../game/logic";
+import { Icon, ItemRow, ItemDetails, slotIcon, SectionTitle, rarColor, Bar, Overlay } from "./bits";
 import { itemSprite } from "../game/sprites";
 import { HeroArt } from "./art";
-import type { Slot } from "../game/types";
+import type { Item, Slot } from "../game/types";
 
 const SLOT_LABEL: Record<Slot, string> = {
   weapon: "Оружие", helm: "Шлем", amulet: "Амулет", armor: "Доспех",
@@ -21,7 +21,7 @@ function SlotBox({ slot }: { slot: Slot }) {
     <>
       <button
         onClick={() => it && setShow(true)}
-        className="w-14 h-14 rounded-xl border grid place-items-center relative transition-all duration-150 shrink-0"
+        className="w-12 h-12 rounded-xl border grid place-items-center relative transition-all duration-150 shrink-0"
         style={{
           borderColor: c + "66",
           color: it ? c : "#3a4656",
@@ -29,8 +29,8 @@ function SlotBox({ slot }: { slot: Slot }) {
           boxShadow: it && it.rarity >= 3 ? `0 0 12px ${c}44` : undefined,
         }}>
         {it
-          ? <img src={itemSprite(it)} alt={it.name} draggable={false} className="w-10 h-10 object-contain" />
-          : <Icon n={slotIcon(slot, s.hero.classId)} className="w-6 h-6" />}
+          ? <img src={itemSprite(it)} alt={it.name} draggable={false} className="w-9 h-9 object-contain" />
+          : <Icon n={slotIcon(slot, s.hero.classId)} className="w-5 h-5" />}
         {it && <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full" style={{ background: c, boxShadow: `0 0 6px ${c}` }} />}
         {(s.slotLevel[slot] || 0) > 0 && (
           <span className="absolute -top-1.5 -left-1.5 text-[8px] font-display px-1 py-px rounded-md bg-gold text-ink border border-ink leading-none"
@@ -41,40 +41,68 @@ function SlotBox({ slot }: { slot: Slot }) {
         <span className="absolute -bottom-0.5 inset-x-0 text-center text-[8px] text-dim leading-none">{SLOT_LABEL[slot]}</span>
         <span className="sr-only">{it?.name ?? SLOT_LABEL[slot]}</span>
       </button>
-      {show && it && <ItemPopup slot={slot} onClose={() => setShow(false)} />}
+      {show && it && <ItemPopup it={it} slot={slot} onClose={() => setShow(false)} />}
     </>
   );
 }
 
-/** Попап с характеристиками надетого предмета (что даёт шмотка). */
-function ItemPopup({ slot, onClose }: { slot: Slot; onClose: () => void }) {
+/** Единая карточка для надетого предмета и предмета в рюкзаке. */
+export function ItemPopup({ it, slot, onClose }: { it: Item; slot?: Slot; onClose: () => void }) {
   const { s, d } = useGame();
-  const it = s.equip[slot];
-  if (!it) return null;
   const c = rarColor(it.rarity);
+  const label = slot ? SLOT_LABEL[slot] : it.base === "ring" ? "Кольцо" : SLOT_LABEL[it.base];
   return (
     <Overlay className="z-50 grid place-items-center p-4" style={{ background: "rgba(0,0,0,0.62)" }} onClick={onClose}>
-      <div className="panel p-4 w-full max-w-xs" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={it.name}
+        className="panel p-4 w-full max-w-sm max-h-[85dvh] overflow-y-auto" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === "Escape") onClose(); }}>
         <div className="w-16 h-16 mx-auto mb-2 rounded-xl grid place-items-center overflow-hidden border"
           style={{ background: `linear-gradient(160deg, ${c}22, ${c}08)`, borderColor: c + "55", boxShadow: it.rarity >= 3 ? `0 0 16px ${c}44` : undefined }}>
           <img src={itemSprite(it)} alt={it.name} draggable={false} className="w-12 h-12 object-contain" />
         </div>
         <div className="text-center text-[15px] font-display leading-tight" style={{ color: c }}>{it.name}</div>
         <div className="text-center text-[11px] text-dim mt-0.5">
-          <span style={{ color: c }}>{RARITY[it.rarity].name}</span> · мощь {it.ilvl} · {SLOT_LABEL[slot]}
+          <span style={{ color: c }}>{RARITY[it.rarity]?.name ?? RARITY[0].name}</span> · мощь {it.ilvl} · {label}
         </div>
-        <div className="mt-2.5 flex flex-col gap-1.5">
-          {Object.entries(it.stats).map(([k, v]) => (
-            <div key={k} className="flex justify-between text-[12px]">
-              <span className="text-fog">{STAT_LABEL[k as keyof typeof STAT_LABEL]}</span>
-              <span className="text-mana font-semibold">+{v}</span>
+        <ItemDetails it={it} />
+        <div className="text-[10px] text-dim mt-2.5">Продажа: {it.sell} зол.{slot && ` · заточка слота +${s.slotLevel[slot] || 0} ур.`}</div>
+        {!it.isTool && (
+          <div className="mt-3 border border-line/60 rounded-xl p-2.5 bg-abyss/60">
+            <div className="flex items-center justify-between text-[10px] text-dim">
+              <span>ТОЧКА ПРЕДМЕТА</span>
+              <span className="text-fog font-bold">+{it.plus ?? 0} / +{ITEM_PLUS_MAX}</span>
             </div>
-          ))}
-        </div>
-        <div className="text-[10px] text-dim mt-2.5">Продажа: {it.sell} зол. · заточка слота +{s.slotLevel[slot] || 0} ур.</div>
+            {(() => {
+              const plus = it.plus ?? 0;
+              const maxed = plus >= ITEM_PLUS_MAX;
+              const sparks = maxed ? 0 : itemPlusSparks(plus);
+              const gold = maxed ? 0 : itemPlusGold(plus);
+              const have = s.resources.voidspark || 0;
+              const can = !maxed && have >= sparks && s.hero.gold >= gold;
+              return (
+                <>
+                  <div className="text-[10px] text-dim/80 mt-1 leading-snug">
+                    Плоские статы предмета +{ITEM_PLUS_FLAT_BONUS}% за точку, остальные аффиксы +{ITEM_PLUS_AFFIX_BONUS}%. Точка не проваливается и остаётся на предмете.
+                  </div>
+                  {maxed ? (
+                    <div className="text-[10px] text-gold text-center mt-2">Предмет на максимальной точке</div>
+                  ) : (
+                    <button disabled={!can} onClick={() => d({ type: "UPGRADE_ITEM", uid: it.uid })}
+                      className="btn btn-gold w-full py-2 text-[11px] mt-2 flex items-center justify-center gap-1.5">
+                      <Icon n="coin" className="w-3.5 h-3.5" filled />{fmt(gold)}
+                      <span className="text-ink/70">·</span>
+                      <span>✨ {sparks}</span>
+                      <span className="text-[9px] text-ink/70">({fmt(have)})</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
         <div className="flex gap-2 mt-3">
-          <button onClick={() => { d({ type: "UNEQUIP", slot }); onClose(); }} className="btn btn-dark flex-1 py-2 text-[11px]">Снять</button>
-          <button onClick={onClose} className="btn btn-arc flex-1 py-2 text-[11px]">Закрыть</button>
+          <button disabled={it.isTool} onClick={() => { d(slot ? { type: "UNEQUIP", slot } : { type: "EQUIP", uid: it.uid }); onClose(); }} className="btn btn-dark flex-1 py-2 text-[11px]">{slot ? "Снять" : "Надеть"}</button>
+          <button autoFocus onClick={onClose} className="btn btn-arc flex-1 py-2 text-[11px]">Закрыть</button>
         </div>
       </div>
     </Overlay>
@@ -173,7 +201,7 @@ function GodstonePanel() {
           <SectionTitle icon="stone" right={<span className="text-[9px] text-dim">артефакт</span>}>КАМЕНЬ БОГА</SectionTitle>
           <p className="text-[10px] text-dim/80 mb-2 leading-snug">
             Пробуди реликвию — и точи её до бесконечности: <b className="text-fog">каждый уровень усиливает ВСЕ характеристики</b>.
-            Чем выше уровень, тем меньше шанс успеха. Капа не существует.
+            Чем выше уровень, тем меньше шанс успеха и тем слабее следующий прирост. Капа не существует.
           </p>
           <button disabled={s.hero.gems < GODSTONE.price} onClick={() => d({ type: "BUY_GODSTONE" })}
             className="btn btn-gold w-full py-2.5 text-[13px] flex items-center justify-center gap-1.5">
@@ -186,6 +214,12 @@ function GodstonePanel() {
   const cost = GODSTONE.cost(gs);
   const chance = GODSTONE.chance(gs);
   const afford = s.hero.gold >= cost;
+  // Цифры берём из той же функции, что считает бой: пересказывать формулу
+  // словами в панели нельзя — прошлая версия не знала про затухание и множитель
+  // крита, поэтому обещала вдвое больше, чем Камень действительно даёт.
+  const now = godstoneBonus(gs);
+  const next = godstoneBonus(gs + 1);
+  const delta = (from: number, to: number) => (to - from).toFixed(1);
   return (
     <div className="panel p-3 relative overflow-hidden" style={{ borderColor: "rgba(251,191,36,0.35)" }}>
       <div className="absolute -top-10 -right-8 w-36 h-36 rounded-full blur-2xl pointer-events-none" style={{ background: "rgba(251,191,36,0.16)" }} />
@@ -200,8 +234,13 @@ function GodstonePanel() {
             <Icon n="stone" className="w-8 h-8" />
           </div>
           <div className="flex-1 text-[10px] text-dim leading-relaxed">
-            Сейчас даёт: <b className="text-gold">+{6 * gs}% урона и HP</b>, +{4 * gs}% золота/опыта,
-            +{(1.2 * gs).toFixed(1)}% крита, +{(1.5 * gs).toFixed(1)}% скорости, +{2 * gs}% удачи и др.
+            Сейчас даёт: <b className="text-gold">+{now.dmgPct.toFixed(1)}% урона и HP</b>, +{now.goldPct.toFixed(1)}% золота и опыта,
+            +{now.crit.toFixed(1)}% к шансу крита, +{now.asPct.toFixed(1)}% скорости, +{now.luck.toFixed(1)}% удачи,
+            +{now.critDmg.toFixed(1)}% крит. урона, +{now.armor.toFixed(1)} брони, +{now.offlinePct.toFixed(1)}% офлайна.
+            <div className="mt-1 text-gold/70">
+              Следующий уровень: +{delta(now.dmgPct, next.dmgPct)}% урона, +{delta(now.crit, next.crit)}% к криту,
+              +{delta(now.goldPct, next.goldPct)}% золота — прирост гаснет с каждым рангом.
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -323,7 +362,6 @@ export function HeroTab() {
   const cls = CLASSES[s.hero.classId];
   const ascendancy = ASCENDANCIES.find(item => item.id === s.path);
   const buffList = s.buffs;
-  const abyssWorn = SLOTS.filter(sl => s.equip[sl]?.abyss).length;
   const rows: { l: string; v: string; c?: string }[] = [
     { l: "Урон", v: fmt(stats.dmg), c: "#ff6b3d" },
     { l: "DPS", v: fmt(stats.dps), c: "#f0b429" },
@@ -333,11 +371,14 @@ export function HeroTab() {
     { l: "Здоровье", v: fmt(stats.maxHp), c: "#e5484d" },
     // Проценты снятия считаются по уровню твари в текущем бою (mitigationAt),
     // поэтому «60%» в Герое и в Бездне — разные числа: подписываем, от чего они.
-    { l: "Броня (от твари в бою)", v: `${fmt(stats.armor)} · −${(stats.mit * 100).toFixed(0)}%`, c: "#9aa4b2" },
+    { l: "Броня (физ.)", v: `${fmt(stats.armor)} · −${(stats.mit * 100).toFixed(0)}%`, c: "#9aa4b2" },
+    { l: "Сопротивление магии", v: (stats.resist ?? 0).toFixed(1) + "%", c: "#c084fc" },
+    { l: "Пробивание брони", v: (stats.armorPen ?? 0).toFixed(1) + " п.п.", c: "#ff6b3d" },
+    { l: "Пробивание магии", v: (stats.magicPen ?? 0).toFixed(1) + " п.п.", c: "#c084fc" },
+    { l: "Уязвимость", v: "+" + ((vulnFactor(s, stats) - 1) * 100).toFixed(1) + "% урона", c: "#ff6b3d" },
     { l: "Реген HP", v: stats.regen.toFixed(2) + "%/с", c: "#4ade80" },
     { l: "Вампиризм", v: stats.lifesteal.toFixed(1) + "% урона", c: "#ff6b8d" },
     { l: "Уклонение", v: stats.dodge.toFixed(1) + "%", c: "#c084fc" },
-    { l: "Урон DoT", v: (stats.dotPct * 100).toFixed(0) + "%/с", c: "#ff6b3d" },
     { l: "Сокращение КД", v: stats.cooldownPct.toFixed(0) + "%", c: "#4cc3ff" },
     { l: "Урон автокаста", v: "+" + stats.extraSkillDamagePct.toFixed(0) + "%", c: "#4ade80" },
     { l: "Золото", v: "+" + stats.goldPct.toFixed(0) + "%", c: "#f0b429" },
@@ -362,7 +403,7 @@ export function HeroTab() {
                 </span>
               )}
             </div>
-            <div className="text-[10px] text-dim">{cls.name} · «{cls.title}» · {s.hero.level} уровень</div>
+            <div className="text-[10px] text-dim">{cls.name} · «{s.titles?.active ? TITLES[s.titles.active] || cls.title : cls.title}» · {s.hero.level} уровень</div>
           </div>
           <div className="text-right">
             <div className="text-[10px] text-dim">Очки навыков</div>
@@ -387,35 +428,21 @@ export function HeroTab() {
         <div className="text-[9px] text-dim/80 mt-1">Вампиризм лечит от нанесённого урона; DoT наносит урон каждую секунду.</div>
       </div>
 
-      <div className="flex items-stretch gap-2">
-        <div className="flex flex-col gap-2 justify-center">
-          {(["weapon", "gloves", "ring1"] as Slot[]).map(sl => <SlotBox key={sl} slot={sl} />)}
+      <div className="panel relative overflow-hidden">
+        <div className="absolute inset-0" style={{ background: `radial-gradient(220px 170px at 50% 40%, ${cls.color}18, transparent 70%)` }} />
+        <div className="relative h-[230px] px-[58px]">
+          <HeroArt classId={s.hero.classId} equip={s.equip} />
         </div>
-        <div className="flex-1 panel relative overflow-hidden min-h-[210px]">
-          <div className="absolute inset-0" style={{ background: `radial-gradient(220px 160px at 50% 40%, ${cls.color}18, transparent 70%)` }} />
-          <div className="relative h-[210px] p-1">
-            <HeroArt classId={s.hero.classId} equip={s.equip} />
-          </div>
-          <div className="absolute bottom-1.5 inset-x-0 text-center text-[9px] text-dim">
-            Надето {SLOTS.filter(sl => s.equip[sl]).length}/8 · тап по шмотке = снять
-          </div>
+        <div className="absolute left-2 top-1/2 -translate-y-1/2 flex flex-col gap-2">
+          {(["weapon", "gloves", "ring1", "ring2"] as Slot[]).map(sl => <SlotBox key={sl} slot={sl} />)}
         </div>
-        <div className="flex flex-col gap-2 justify-center">
-          {(["helm", "armor", "amulet"] as Slot[]).map(sl => <SlotBox key={sl} slot={sl} />)}
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col gap-2">
+          {(["helm", "armor", "amulet", "boots"] as Slot[]).map(sl => <SlotBox key={sl} slot={sl} />)}
         </div>
       </div>
-      <div className="flex justify-center gap-2">
-        {(["ring2", "boots"] as Slot[]).map(sl => <SlotBox key={sl} slot={sl} />)}
+      <div className="text-center text-[9px] text-dim leading-snug">
+        Надето {SLOTS.filter(sl => s.equip[sl]).length}/8 · нажми на предмет: свойства и снятие
       </div>
-
-      {abyssWorn > 0 && (
-        <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl border"
-          style={{ borderColor: "#ff4d6d55", background: "rgba(255,77,109,0.08)" }}>
-          <Icon n="gate" className="w-4 h-4" style={{ color: "#ff4d6d" }} />
-          <span className="text-[11px] font-bold" style={{ color: "#ff4d6d" }}>Сет Бездны: {abyssWorn}/8</span>
-          <span className="text-[10px] text-dim">+{ABYSS_SET_BONUS * abyssWorn}% урона, HP и +{2 * abyssWorn}% удачи</span>
-        </div>
-      )}
 
       <SharpenPanel />
       <AtlasPathPanel />
@@ -433,9 +460,10 @@ export function HeroTab() {
 
       <div className="panel p-3">
         <SectionTitle icon="bolt">ХАРАКТЕРИСТИКИ</SectionTitle>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+        <p className="text-[10px] text-dim mb-2">Броня защищает от физического урона, сопротивление — от магии (не более 60%). Пробивание указано в процентных пунктах.</p>
+        <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-x-4 gap-y-1.5">
           {rows.map(r => (
-            <div key={r.l} className="flex items-baseline justify-between border-b border-line/40 pb-1">
+            <div key={r.l} className="flex items-baseline justify-between gap-2 border-b border-line/40 pb-1">
               <span className="text-[11px] text-dim">{r.l}</span>
               <span className="text-[12px] font-bold tabular-nums" style={{ color: r.c }}>{r.v}</span>
             </div>
@@ -467,6 +495,8 @@ export function HeroTab() {
 
 export function InventoryTab() {
   const { s, d } = useGame();
+  const [inspectedUid, setInspectedUid] = useState<number | null>(null);
+  const inspectedItem = s.inv.find(it => it.uid === inspectedUid);
   const items = [...s.inv].sort((a, b) => b.rarity - a.rarity || b.ilvl - a.ilvl);
   const junkCount = s.inv.filter(i => i.rarity === 0 || !!s.autoSellRarities?.[String(i.rarity)]).length;
   const hasDrill = s.inv.some(i => i.name === "Сверло «Гнездовщик»");
@@ -512,9 +542,9 @@ export function InventoryTab() {
       )}
 
       {items.map(it => (
-        <ItemRow key={it.uid} it={it} delta={equipDelta(s, it)}>
+        <ItemRow key={it.uid} it={it} delta={it.isTool ? null : equipDelta(s, it)} onInspect={() => setInspectedUid(it.uid)}>
           <div className="flex flex-col gap-1 shrink-0">
-            <button onClick={() => d({ type: "EQUIP", uid: it.uid })} className="btn btn-arc px-2.5 py-1 text-[10px]">Надеть</button>
+            <button disabled={it.isTool} onClick={() => d({ type: "EQUIP", uid: it.uid })} className="btn btn-arc px-2.5 py-1 text-[10px]">Надеть</button>
             {it.name === "Сверло «Гнездовщик»" ? (
               <span className="text-[9px] text-dim text-center leading-tight">сверло: выбери цель ниже</span>
             ) : (
@@ -528,6 +558,7 @@ export function InventoryTab() {
           </div>
         </ItemRow>
       ))}
+      {inspectedItem && <ItemPopup it={inspectedItem} onClose={() => setInspectedUid(null)} />}
       {items.length > 0 && (
         <div className="text-center text-[10px] text-dim/70 pb-1">
           Легендарки светятся. Это не баг, это уважение. ({RARITY[4].name}: {s.totals.legendaries} шт. за всё время)

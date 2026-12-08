@@ -1,22 +1,24 @@
 import {
-  CLASSES, SKILLS, PASSIVES, ZONES, MOBS, KILL_PHRASES, QUESTS, DAILIES, WEEKLIES, ACHS,
-  genItem, INV_CAP, skillCost, shopCost, SHOP, VIP_LEVELS, SLOT_UP_BONUS, SLOT_UP_MAX,
+  CLASSES, SKILLS, PASSIVES, skillsFor, skillAllowed, ZONES, MOBS, KILL_PHRASES, QUESTS, DAILIES, WEEKLIES, ACHS,
+  genItem, INV_CAP, skillCost, SHOP, VIP_LEVELS, SLOT_UP_BONUS, SLOT_UP_MAX,
+  ITEM_PLUS_MAX, plusMult, itemPlusSparks, itemPlusGold, fixItemName,
+  SPARK_KEY, FARM_SPARK_CHANCE, FARM_SPARK_BOSS_CHANCE, FARM_SPARK_ABYSS_MULT, FARM_SPARK_DAILY_CAP,
+  PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP, portalSparkChance, expSparkChance,
+  SHOP_AD_REFRESH_DAILY, shopOffers, shopPeriod, shopRefreshCost, shopSeed,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
   META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, shardReward,
-  ABYSS_SET, ABYSS_SET_BONUS, ABYSS_DUP_SHARDS, ABYSS_UPGRADE_STEP, PORTAL_SET_DROP_CHANCE,
-  ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PIECE_ILVL_BASE, ABYSS_PIECE_ILVL_BONUS_DIV,
-  ABYSS_PIECE_ILVL_BONUS_CAP, ABYSS_PRESSURE_FLOOR, ABYSS_PRESSURE_SLOPE, ABYSS_PRESSURE_CAP,
-  ABYSS_PRESSURE_DEPTH_SLOPE, ABYSS_SUSTAIN_SLOPE, ABYSS_SUSTAIN_DEPTH_SLOPE, ABYSS_SUSTAIN_FLOOR,
-  PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS,
+  PORTAL_BASES, PORTAL_SET_DROP_CHANCE,
+  PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
   PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY,
   GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
-  SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO,
+  SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO, RARITY_SOURCE_CAP,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, STAT_LABEL,
   JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, journalModLabel,
   ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
   RAID_MAX_TIER, RAID_ZONE_CLEARS, RAID_POINTS, ACT_POINTS, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, raidMods, abyssPassChance,
-  FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, POISON_T,
+  FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, VULN_T,
+  CRAFT_GEM_DAILY_CAP, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP,
   FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, PORTAL_MAX_DEPTH,
   AD_SLOTS, AD_DAILY_TOTAL,
   ZONE_MOB_LEVEL, XP_LEVEL_GAP, XP_LEVEL_CUT, XP_LEVEL_FLOOR, PATH_XP_KEEP,
@@ -41,9 +43,12 @@ import {
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
   OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, OFFLINE_SHARE,
 } from "./data";
-import type { Action, BaseSlot, BestiaryEntry, Buff, CampaignS, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, Slot, StatKey, Stats, TournamentS } from "./types";
+import type { Action, BaseSlot, BestiaryEntry, Buff, CampaignS, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, RunS, ShopS, Slot, StatKey, Stats, TournamentS } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
-import { autoIlvl, getBalance, getDropPools, statValue, statRoll } from "./balanceConfig";
+import { autoIlvl, getBalance, getDropPools } from "./balanceConfig";
+import { GEAR_VERSION, lootTier, normalizeLootDepth, portalItemLevel, rollEquipmentStats, UNIQUE_ITEMS, uniqueDefinition } from "./equipment";
+import { BALANCE_VERSION, MAGIC_RESIST_CAP, PENETRATION_CAP, PORTAL_ENCOUNTERS, armorReduction, damageToEnemy, enemyDamageReduction, heroDamageType } from "./combatBalance";
+import { SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, SKILL_ENHANCE_STEP } from "./data";
 
 // genItem живёт в data.ts (там же rollSockets/rarityMult) — реэкспорт для тестов/UI.
 export { genItem } from "./data";
@@ -173,8 +178,7 @@ export const SATURATION = {
  * невидимым — за месяц 0 смертей и 14 выпитых зелий (замер симулятора).
  */
 export function mitigationAt(armor: number, mobLvl: number): number {
-  const a = Math.max(0, armor || 0);
-  return a / (a + 110 + Math.max(1, mobLvl || 1) * 12);
+  return armorReduction(Math.max(0, armor || 0), mobLvl || 1);
 }
 
 /**
@@ -188,7 +192,7 @@ export function mitigationAt(armor: number, mobLvl: number): number {
  */
 export function mitigationVs(armor: number, mobLvl: number, pierce = 0): number {
   const p = Math.max(0, Math.min(0.9, Number.isFinite(pierce) ? pierce : 0));
-  return mitigationAt(armor, mobLvl) * (1 - p);
+  return Math.max(0, mitigationAt(armor, mobLvl) - p);
 }
 
 /* =============== derived stats =============== */
@@ -211,6 +215,22 @@ export function sharpenMult(key: StatKey, slotLevel: number): number {
  */
 const PASSIVE_RANK_MAX: Record<string, number> = Object.fromEntries(PASSIVES.map(p => [p.id, p.max]));
 
+/**
+ * Что даёт Камень Бога на уровне L. Шкала бесконечная, но с притуплением: без
+ * `dim` один слот перевешивает заточку, сеты, руны и питомцев. Источник правды
+ * один — отсюда считают и getStats, и панель героя, иначе UI расходится с тем,
+ * что реально получает бой.
+ */
+export function godstoneBonus(level: number) {
+  const L = Math.max(0, Math.floor(Number(level) || 0));
+  const dim = 1 / (1 + 0.15 * (L - 1)); // +15% затухания за уровень
+  return {
+    dmgPct: 6 * L * dim, hpPct: 6 * L * dim, goldPct: 4 * L * dim, xpPct: 4 * L * dim,
+    crit: 3 * L * dim, asPct: 1.5 * L * dim, luck: 2 * L * dim, armor: 3 * L * dim,
+    critDmg: 8 * L * dim, regen: 0.3 * L * dim, offlinePct: 2 * L * dim,
+  };
+}
+
 export function getStats(s: GameState): Stats {
   const c = CLASSES[s.hero.classId].base;
   let flatDmg = 0, dmgPct = 0, flatHp = 0, hpPct = 0,
@@ -220,20 +240,28 @@ export function getStats(s: GameState): Stats {
     critBase = c.crit, critInc = 0, critMore = 0,
     critDmgBase = 150, critDmgInc = 0,
     asPct = 0, goldPct = 0, xpPct = 0, luck = 0, armor = 0, regen = 0, offlinePct = 0,
-    lifesteal = 0, dodge = 0, dotPct = 0, cooldownPct = 0, extraSkillDamagePct = 0;
+    lifesteal = 0, dodge = 0, cooldownPct = 0, extraSkillDamagePct = 0, vulnBonus = 0,
+    resist = 0, armorPen = 0, magicPen = 0;
+  const uniques = new Set(SLOTS.map(slot => s.equip[slot] && uniqueDefinition(s.equip[slot]!)?.id).filter(Boolean));
 
   for (const slot of SLOTS) {
     const it = s.equip[slot];
-    if (!it) continue;
+    if (!it || it.isTool) continue;
     // заточка слота: бонус живёт в слоте, а не в предмете
     const slotLv = s.slotLevel[slot] || 0;
+    // точка предмета множит его собственные статы и не трогает заточку слота
+    const plus = it.plus ?? 0;
     for (const [k, v] of Object.entries(it.stats)) {
-      const val = (v ?? 0) * sharpenMult(k as StatKey, slotLv);
+      const val = (v ?? 0) * sharpenMult(k as StatKey, slotLv) * plusMult(k as StatKey, plus);
       switch (k) {
         case "dmg": flatDmg += val; break;
         case "dmgPct": dmgPct += val; break;
         case "hp": flatHp += val; break;
         case "armor": armor += val; break;
+        case "hpPct": hpPct += val; break;
+        case "resist": resist += val; break;
+        case "armorPen": armorPen += val; break;
+        case "magicPen": magicPen += val; break;
         // Только оружие и перчатки задают базовый крит и базовый крит-урон;
         // на остальных слотах эта же аффикса читается как «% увеличено».
         case "crit": if (slot === "weapon") critBase += val; else critInc += val; break;
@@ -247,6 +275,9 @@ export function getStats(s: GameState): Stats {
     }
   }
   const P = (id: string) => Math.min(Number(s.passives[id]) || 0, PASSIVE_RANK_MAX[id] ?? 0);
+  // Ветки восхождения: ранги лежат в сейве и на другом пути не работают (но
+  // ждут возвращения, поэтому смена пути не требует респека очков).
+  const PP = (id: string, path: string) => (s.path === path ? P(id) : 0);
   // Пассивки: значения согласованы с desc в PASSIVES (data.ts). Держим потолок:
   // золото/опыт ≤3% за ранг, скорость атаки ≤2.5%, иначе экспонента урона/фарма
   // ломает весь остальной баланс (боссы, забеги, крафт).
@@ -261,8 +292,16 @@ export function getStats(s: GameState): Stats {
   xpPct += 2 * P("wisdom") + 2 * P("mana_surge");
   luck += 1.5 * P("fortune"); offlinePct += 2 * P("treasury");
   asPct += 2 * P("rapid_fire");
-  dotPct += 0.04 * P("venomcraft");
+  armorPen += 1.2 * P("venomcraft");
   cooldownPct += 1.2 * P("spell_focus");
+  // Ветки путей мага. Каждая — про свой рычаг, чтобы «Пиромант» и «Ледяной
+  // архимаг» не были двумя названиями одного и того же набора цифр.
+  dmgPct += 4 * PP("pyro_kindle", "pyro");
+  extraSkillDamagePct += 3 * PP("pyro_wildfire", "pyro");
+  magicPen += 1.2 * PP("pyro_burnthrough", "pyro");
+  critDmgInc += 14 * PP("cryo_edge", "cryo");
+  asPct += 1.5 * PP("cryo_rhythm", "cryo");
+  cooldownPct += 0.9 * PP("cryo_frostbite", "cryo");
 
   // VIP-привилегии (кумулятивные)
   if (s.vip > 0) {
@@ -271,23 +310,11 @@ export function getStats(s: GameState): Stats {
     dmgPct += vip.dmgPct; hpPct += vip.hpPct; offlinePct += vip.offlinePct;
   }
 
-  // Сет Бездны: бонус за каждую надетую вещь сета
-  let abyssWorn = 0;
-  for (const slot of SLOTS) if (s.equip[slot]?.abyss) abyssWorn += 1;
-  if (abyssWorn > 0) {
-    dmgPct += ABYSS_SET_BONUS * abyssWorn;
-    hpPct += ABYSS_SET_BONUS * abyssWorn;
-    luck += 2 * abyssWorn;
-  }
-
-  // Камень Бога: бесконечная шкала, но с притуплением — иначе один слот
-  // перевешивает все остальные системы (заточку, сеты, руны, питомцев).
   if (s.godstone != null && s.godstone > 0) {
-    const L = s.godstone;
-    const dim = 1 / (1 + 0.15 * (L - 1)); // +15% затухания за уровень
-    dmgPct += 6 * L * dim; hpPct += 6 * L * dim; goldPct += 4 * L * dim; xpPct += 4 * L * dim;
-    critInc += 3 * L * dim; asPct += 1.5 * L * dim; luck += 2 * L * dim; armor += 3 * L * dim;
-    critDmgInc += 8 * L * dim; regen += 0.3 * L * dim; offlinePct += 2 * L * dim;
+    const g = godstoneBonus(s.godstone);
+    dmgPct += g.dmgPct; hpPct += g.hpPct; goldPct += g.goldPct; xpPct += g.xpPct;
+    critInc += g.crit; asPct += g.asPct; luck += g.luck; armor += g.armor;
+    critDmgInc += g.critDmg; regen += g.regen; offlinePct += g.offlinePct;
   }
 
   // Сеты Атласа: бонусы за количество надетых вещей одного сета
@@ -321,7 +348,7 @@ export function getStats(s: GameState): Stats {
     if (adef) {
       lifesteal += adef.lifesteal ?? 0;
       dodge += adef.dodge ?? 0;
-      dotPct += adef.dotPct ?? 0;
+      vulnBonus += adef.vulnBonus ?? 0;
       cooldownPct += adef.cooldownPct ?? 0;
       extraSkillDamagePct += adef.extraSkillDamagePct ?? 0;
       for (const [k, v] of Object.entries(adef.mods)) {
@@ -335,6 +362,7 @@ export function getStats(s: GameState): Stats {
           case "goldPct": goldPct += val; break;
           case "xpPct": xpPct += val; break;
           case "luck": luck += val; break;
+          case "armorPen": armorPen += val; break;
           case "armor": armor += val; break;
           case "regen": regen += val; break;
         }
@@ -492,7 +520,6 @@ export function getStats(s: GameState): Stats {
             case "xpPct": xpPct += val; break;
             case "armor": armor += val; break;
             case "regen": regen += val; break;
-            case "dotPct": dotPct += val; break;
           }
         }
       }
@@ -530,10 +557,17 @@ export function getStats(s: GameState): Stats {
     if (b.xpMult) xpPct += (b.xpMult - 1) * 100;
   }
 
+  if (uniques.has("iron_covenant")) {
+    const converted = armor * 0.35;
+    armor -= converted;
+    armorPen += Math.min(20, converted / 15);
+    magicPen += Math.min(20, converted / 15);
+  }
+  if (uniques.has("venom_oath")) dmgPct += 25;
   const lvlMult = 1 + (s.hero.level - 1) * 0.13;
   const dmg = (c.dmg * lvlMult + flatDmg) * (1 + dmgPct / 100) * dmgBuff;
   const asShown = saturate(asPct, SATURATION.as.soft, SATURATION.as.hard, SATURATION.as.half);
-  const as = c.as * (1 + asShown / 100);
+  const as = c.as * (1 + asShown / 100) * (uniques.has("ember_clock") ? 0.85 : 1);
   const maxHp = Math.round((c.hp + s.hero.level * 22 + flatHp) * (1 + hpPct / 100));
   // Число для интерфейса: насколько броня реально режет урон прямо сейчас, а не
   // «вообще». Ровное armor/(armor+110) врали бы на глубине, где та же броня даёт
@@ -543,40 +577,78 @@ export function getStats(s: GameState): Stats {
     s.battle?.enemy?.pierce ?? 0);
   // Крит считается как в PoE: база оружия и класса, поверх — аддитивный пул
   // «% увеличено», и только редкие источники умножают его «% больше».
-  const crit = saturate(critBase * (1 + critInc / 100) * (1 + critMore / 100),
+  const crit = uniques.has("venom_oath") ? 0 : saturate(critBase * (1 + critInc / 100) * (1 + critMore / 100),
     SATURATION.crit.soft, SATURATION.crit.hard, SATURATION.crit.half);
+  // Половина крита сама по себе даёт 3–10 пунктов, и на билде без крита обмен
+  // превращался в чистый минус: 20% скорости стоят около 12% общего урона, а КД
+  // выходил 2.9 (замер mage, тир V: 498 → 474 дпс). Отсюда флэт в 15 пунктов и
+  // штраф 15% вместо 20%: навыкоцентричный билд в плюсе, ауто-билд при своих.
+  if (uniques.has("ember_clock")) cooldownPct += Math.min(25, 15 + crit / 2);
   const critDmg = saturate(critDmgBase * (1 + critDmgInc / 100),
     SATURATION.critDmg.soft, SATURATION.critDmg.hard, SATURATION.critDmg.half);
   const dps = dmg * as * (1 + (crit / 100) * (critDmg / 100 - 1));
   // Офлайн — доля реального притока фермы, а не функция от DPS: шмот растит
   // DPS быстрее, чем кран золота, и час отсутствия обгонял час игры (замер:
   // 2414 дпс = 867к золота за час против ~130к у той же стойки в бою).
-  const offline = farmRates(s.battle?.zone ?? 0, s.battle?.wave ?? 1).gold
+  const offline = farmRates(s.battle?.zone ?? 0, s.battle?.wave ?? 1, raidTier(s)).gold
     * OFFLINE_SHARE * (1 + goldPct / 100) * (1 + offlinePct / 100);
 
-  return {
+  const result: Stats = {
     dmg, dps, as, crit, critDmg, maxHp, armor, mit, goldPct, xpPct, dmgPct,
+    resist: Math.min(MAGIC_RESIST_CAP, Math.max(0, resist)),
+    armorPen: Math.min(PENETRATION_CAP, Math.max(0, armorPen)),
+    magicPen: Math.min(PENETRATION_CAP, Math.max(0, magicPen)),
     luck: luck + luckBuff, regen: saturate(regen, SATURATION.regen.soft, SATURATION.regen.hard, SATURATION.regen.half), offline,
     lifesteal: saturate(lifesteal, SATURATION.lifesteal.soft, SATURATION.lifesteal.hard, SATURATION.lifesteal.half),
     dodge: saturate(dodge, SATURATION.dodge.soft, SATURATION.dodge.hard, SATURATION.dodge.half),
-    dotPct,
+    vulnBonus,
     cooldownPct: saturate(cooldownPct, SATURATION.cooldown.soft, SATURATION.cooldown.hard, SATURATION.cooldown.half),
     extraSkillDamagePct,
     pools: { critBase, critInc, critMore, asPct, asShown, regenRaw: regen },
   };
+  result.offline *= offlineEfficiency(s, result);
+  return result;
 }
 
-/** Средний вклад авто-скиллов в режимах, где нет отдельной боевой сцены. */
-export function getSkillDps(s: GameState, stats = getStats(s)): number {
-  return SKILLS
-    .filter(def => def.classId === s.hero.classId && s.hero.level >= def.unlockLevel)
-    .reduce((total, def) => {
-      const level = s.skills[def.id] || 1;
-      const cooldown = def.cd * (1 - stats.cooldownPct / 100);
-      const direct = stats.dmg * def.mult(level) * def.hits(level) * 0.6 * (1 + stats.extraSkillDamagePct / 100) / cooldown;
-        const dot = def.dotPct ? stats.dmg * def.dotPct(level) * 5 * (1 + stats.extraSkillDamagePct / 100) / cooldown : 0;
-      return total + direct + dot;
-    }, 0);
+export function skillEnhancementMult(s: GameState, id: string): number {
+  const rank = s.skillEnhancements?.[id];
+  return 1 + Math.min(SKILL_ENHANCE_CAP, Math.max(0, Math.floor(Number.isFinite(rank) ? rank! : 0))) * SKILL_ENHANCE_STEP;
+}
+
+function skillDamageMult(s: GameState, stats: Stats, id: string): number {
+  return (1 + stats.extraSkillDamagePct / 100) * skillEnhancementMult(s, id);
+}
+
+/**
+ * Насколько «уязвимость» из твоего набора поднимает урон в среднем по времени.
+ * Считается по самому сильному источнику (дебафф один), с учётом простоя: скилл
+ * на КД 14 держит цель уязвимой VULN_T/14 времени, а не всегда.
+ */
+export function vulnFactor(s: GameState, stats: Stats): number {
+  let best = 0;
+  for (const def of skillsFor(s.hero.classId, s.path)) {
+    if (s.hero.level < def.unlockLevel || !def.vuln) continue;
+    const level = s.skills[def.id] || 1;
+    const cooldown = def.cd * (1 - stats.cooldownPct / 100);
+    best = Math.max(best, (def.vuln(level) + stats.vulnBonus) * Math.min(1, VULN_T / cooldown));
+  }
+  return 1 + best / 100;
+}
+
+export function getSkillDps(s: GameState, stats = getStats(s), enemy: Partial<Enemy> = {}): number {
+  let direct = 0;
+  for (const def of skillsFor(s.hero.classId, s.path)) {
+    if (s.hero.level < def.unlockLevel) continue;
+    const level = s.skills[def.id] || 1;
+    const cooldown = def.cd * (1 - stats.cooldownPct / 100);
+    direct += stats.dmg * def.mult(level) * def.hits(level) * 0.6 * skillDamageMult(s, stats, def.id) / cooldown;
+  }
+  return damageToEnemy(direct * vulnFactor(s, stats), stats, enemy, heroDamageType(s.hero.classId));
+}
+
+export function combatDps(s: GameState, stats = getStats(s), enemy: Partial<Enemy> = {}): number {
+  return damageToEnemy(stats.dps * vulnFactor(s, stats), stats, enemy, heroDamageType(s.hero.classId))
+    + getSkillDps(s, stats, enemy);
 }
 
 /* =============== сила предмета и сравнение с надетым =============== */
@@ -604,9 +676,10 @@ const ITEM_STAT_WEIGHT: Partial<Record<StatKey, number>> = {
 // неделю набежало 5 580 крафтовых рун при нуля вставленных (замер 05.12).
 export function itemPower(it: Item, slotLevel = 0): number {
   let p = 0;
+  const plus = it.plus ?? 0;
   for (const [k, v] of Object.entries(it.stats)) {
     const w = ITEM_STAT_WEIGHT[k as StatKey] ?? 0.5;
-    p += (v ?? 0) * sharpenMult(k as StatKey, slotLevel) * w;
+    p += (v ?? 0) * sharpenMult(k as StatKey, slotLevel) * plusMult(k as StatKey, plus) * w;
   }
   return Math.round(p * (it.rarity === 5 ? 1.15 : 1) * (1 + 0.1 * (it.sockets || 0)));
 }
@@ -863,26 +936,14 @@ export function findSetDef(setId: string): SetDef | undefined {
 }
 
 /** генерация сетовой вещи (сеты Атласа). Топ-тир: 4 строки статов + до 2 гнёзд (атлас ≥ сету по силе). */
-export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: number): Item {
+export function genSetItem(setId: string, ilvl: number, classId: ClassId, uid: number, lootDepth?: number): Item {
   const def = findSetDef(setId) ?? SETS[0];
   const base = def.pieces[Math.floor(Math.random() * def.pieces.length)];
-  const pool = [...def.bias];
-  const stats: Partial<Record<StatKey, number>> = {};
-  const nStats = Math.min(4, def.bias.length);
-  for (let i = 0; i < nStats && pool.length; i++) {
-    const idx = Math.floor(Math.random() * pool.length);
-    const key = pool.splice(idx, 1)[0];
-    let v = statValue(key, ilvl) * 3.4 * statRoll();
-    if (key === "dmg" && base === "weapon") v *= classId === "mage" ? 1.25 : 0.9;
-    // Сетовая пушка не должна выдавать половину потолка крита одна: на оружии
-    // крит — это база, а не «% увеличено», поэтому множитель срезан.
-    if (key === "crit" && base === "weapon") v = statValue(key, ilvl) * 1.5 * statRoll();
-    stats[key] = key === "dmg" || key === "hp" ? Math.round(v) : Math.round(v * 10) / 10;
-  }
-  const name = `${def.name}: ${SET_PIECE_NAMES[base]}`;
-  const sell = Math.round(60 + ilvl * 3);
-  const sockets = rollSockets(4);
-  return clampItemAffixes({ uid, base, name, rarity: 4, ilvl, stats, sell, set: def.id, ...(sockets > 0 ? { sockets } : {}) });
+  const level = lootDepth ? portalItemLevel(lootDepth) : Math.min(80, ilvl);
+  const stats = rollEquipmentStats(base, 4, level, classId, lootDepth);
+  return clampItemAffixes({ uid, base, name: `${def.name}: ${SET_PIECE_NAMES[base]}`, rarity: 4,
+    ilvl: level, stats, sell: Math.round(60 + level * 3), set: def.id, sockets: rollSockets(4),
+    gearVersion: GEAR_VERSION, ...(lootDepth ? { lootDepth, abyss: true } : {}) });
 }
 
 /* =============== enemies =============== */
@@ -913,98 +974,36 @@ export function xpLevelCut(heroLevel: number, mobLvl: number): number {
   return Math.max(floor, 1 - over * XP_LEVEL_CUT);
 }
 
-export function spawnEnemy(
-  zone: number,
-  wave: number,
-  bossLocked = false,
-  hero?: { dps: number; hp: number },
-  tier = 0,
-): Enemy {
+/**
+ * На волне главаря зона показывает одного из двух боссов: прежнего или нового.
+ * Статы не зависят от ключа (см. spawnEnemy), так что второй босс — чистая
+ * вариативность, а не скрытая сложность.
+ */
+function zoneBossKey(z: { boss: string; bossAlt?: string }): string {
+  return z.bossAlt && Math.random() < 0.5 ? z.bossAlt : z.boss;
+}
+
+export function spawnEnemy(zone: number, wave: number, bossLocked = false, tier = 0): Enemy {
   const z = ZONES[zone];
   const mods = raidMods(tier);
-  // если босс отбит, на его волне стоят усиленные стражи, пока его не призовут вручную
   const boss = wave % 10 === 0 && !bossLocked;
-  const key = boss ? z.boss : z.mobs[Math.floor(Math.random() * z.mobs.length)];
-  const guard = bossLocked && wave % 10 === 0 ? 2.2 : 1; // стражи на волне отбитого босса
+  const key = boss ? zoneBossKey(z) : z.mobs[Math.floor(Math.random() * z.mobs.length)];
+  const guard = bossLocked && wave % 10 === 0 ? 2.2 : 1;
   const b = getBalance();
-  // Волновой рост работает только в первых десяти волнах: после босса зона
-  // должна быть фермой, а не стеной ×1.085^wave, о которую герой бьётся часами.
-  // Шаг сложности между зонами даёт enemyXZoneStep.
   const ramp = Math.min(wave, 10);
-  // Награда считается по той же полосе из десяти волн: счётчик волны в ферме
-  // не ограничен, и без этой привязки 1.018^wave на 2500-й волне давало ~10^19
-  // опыта за убийство (замер: уровень героя уходил в миллиарды за час).
-  const p = zone * 12 + ramp;
-  let hp = (b.enemyHpBase + zone * b.enemyHpPerZone) * Math.pow(b.enemyHpPow, ramp) * Math.pow(b.enemyHpZoneStep, zone) * (boss ? b.bossHpMult : 1) * guard;
-  let dmg = (b.enemyDmgBase + zone * b.enemyDmgPerZone) * Math.pow(b.enemyDmgPow, ramp) * Math.pow(b.enemyDmgZoneStep, zone) * (boss ? b.bossDmgMult : 1) * (guard > 1 ? 1.4 : 1);
-  // Полоса из десяти волн — это «проход зоны», дальше начинается ферма.
-  // Абсолютная кривая годится только для кампании: на ферме она разбегается до
-  // стены, за которой герой умирает каждые полторы минуты (замер: 830 смертей в
-  // сутки на 140-й волне), а откат после смерти превращает фарм в петлю.
-  // Поэтому ферма измеряется силой героя: бой длится ttk секунд (налог на
-  // скорость, растёт до потолка), а урон — это доля здоровья за бой. Граница
-  // получается настоящая: глубина кончается там, где броня, реген и зелья
-  // перестают оплачивать урон, а откат после смерти (15% волн) не даёт ферме
-  // уехать в бесконечность.
-  // Замеры: «долля здоровья за бой» с неограниченным ростом боя давала 0 смертей
-  // за месяц и волну 2440 — урон в секунду таял, пока длился бой.
-  const eAs = boss ? 0.6 : 0.85;
-  let pierce = 0;
-  if (wave > 10) {
-    const over = wave - 10;
-    // Броня на кольце работает всё хуже: к его верхнему краю — примерно вдвое.
-    // Без этого пояс цены боя (он задан ДО брони) съедался митигацией целиком:
-    // расход зелий падал втрое ниже притока, пояс стоял 40/40 на каждом из пяти
-    // сидов, а месяц проходил со 0 [0..1] смертями (замер до пробития).
-    pierce = Math.min(0.45, z.endless ? 0.02 + over * 0.015 : over * 0.045);
-    if (hero && hero.dps > 0 && hero.hp > 0) {
-      const trashTtk = (z.endless ? 3 : 2.5) + over * 0.05;
-      const ttk = boss ? trashTtk * b.bossHpMult : trashTtk;
-      // Цена боя — доля здоровья ДО брони: mitigationVs снимает её следом (и не
-      // всю: часть брони тварь игнорирует), так что броня и уклон — это способ
-      // фармить глубже, а не способ не платить.
-      // Пояс считается от суточного снабжения, а не «на глаз». Замер 5 сидами:
-      // ~31 000 убийств в сутки, реген после потолка даёт ~1 700 поясов, зелья
-      // (шанс 0.035, по 45%) — ещё ~1 100. Прежний пояс (0.30 на верхнем краю
-      // плюс главарь 0.55 каждые десять убийств) давал 0.226 до брони и ~0.11
-      // после — 3 400 поясов в сутки против 2 700 снабжения. Дефицит оплачивался
-      // смертями, а смерть в кольце откатывает 15% волн = три убийства, поэтому
-      // слабый билд попадал в цикл: 700-950 смертей в сутки на одном сиде и
-      // 11 617 за месяц на другом (замер: 57 [1..11 617]). Среднее по циклу из
-      // десяти убийств стало 0.159 до брони, а с пробитием сверху (0.45 на верхнем
-      // краю) при митигации 0.53 это ~0.086 после — ~2 700 поясов в сутки против
-      // тех же ~2 700 снабжения. Ферма выходит вровень с приходом: пояс ходит
-      // туда-сюда, верхние ступени приходится либо варить («Настой бодрости»),
-      // либо фармить ниже.
-      const pull = boss
-        ? (z.endless ? 0.30 : 0.42)
-        : z.endless
-          ? Math.min(0.20, 0.05 + over * 0.005)
-          : Math.min(0.19, 0.06 + over * 0.013);
-      // Хп = ровно ttk секунд боя силами героя, а не «максимум из абсолютной
-      // кривой»: на глубине абсолютная кривая растёт быстрее урона, бой тянется
-      // 11 с вместо 4 — и цена выходит втрое дороже заявленной (замер: волна 30 в
-      // Бездне имела 6 781 хп при ttk 4 с).
-      hp = hero.dps * ttk * guard;
-      dmg = Math.max(1, (hero.hp * pull) / ttk / eAs);
-    } else {
-      hp *= 1 + over * (z.endless ? 0.22 : 0.08);
-      dmg *= 1 + over * (z.endless ? 0.06 : 0.03);
-    }
-  }
+  const over = Math.min(Math.max(0, wave - 10), z.endless ? 10 : 20);
+  const hp = (b.enemyHpBase + zone * b.enemyHpPerZone) * Math.pow(b.enemyHpPow, ramp)
+    * Math.pow(b.enemyHpZoneStep, zone) * (boss ? b.bossHpMult : 1) * guard * (1 + over * 0.06) * mods.hp;
+  const dmg = (b.enemyDmgBase + zone * b.enemyDmgPerZone) * Math.pow(b.enemyDmgPow, ramp)
+    * Math.pow(b.enemyDmgZoneStep, zone) * (boss ? b.bossDmgMult : 1) * (guard > 1 ? 1.4 : 1)
+    * (1 + over * 0.025) * mods.dmg;
   const gold = Math.round((4 + zone * 6 + ramp * 1.4) * (boss ? 13 : 1) * (0.9 + Math.random() * 0.2) * mods.gold);
-  // Опыт с убийства. Держим его на уровне «сутки фермы ≈ один уровень середины
-  // кривой»: при 14 тысячах убийств в сутки прежняя база (7+zone·7+ramp·1.6)
-  // давала 5-7М опыта в день, то есть 60-й уровень и 60-й Путь за два суток.
-  // Шаг по глубине — 1.005: на последней зоне это ×1.7, а не ×65 (замер: с
-  // 1.018 герой упирался в потолок опыта в первые сутки).
-  const depthReward = Math.pow(1.005, Math.max(0, p - 1));
-  const xp = Math.round((2 + zone * 1.6 + ramp * 0.7) * depthReward * (boss ? 6 : 1) * mods.gold);
-  // Тир похода ложится поверх всего: и на кампейн-полосу, и на кольцо фермы,
-  // где хп и урон уже привязаны к силе героя.
-  hp *= mods.hp;
-  dmg *= mods.dmg;
-  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, elite: guard > 1, gold, xp, lvl: mobLevel(zone, wave, tier), pierce };
+  const xp = Math.round((2 + zone * 1.6 + ramp * 0.7) * Math.pow(1.005, Math.max(0, zone * 12 + ramp - 1)) * (boss ? 6 : 1) * mods.gold);
+  const lvl = mobLevel(zone, wave, tier);
+  return { key, name: MOBS[key]?.n ?? key, hp, maxHp: hp, dmg, as: boss ? 0.6 : 0.85,
+    boss, elite: guard > 1, gold, xp, lvl, pierce: Math.min(0.15, over * 0.005 + tier * 0.003),
+    armor: zone * 10 + tier * 8, resist: Math.min(25, zone * 1.5 + tier * 0.5),
+    damageType: zone > 1 && wave % 3 === 0 ? "magic" : "physical" };
 }
 
 /**
@@ -1030,6 +1029,25 @@ export function farmRates(zone: number, wave: number, tier = 0) {
   return { gold: (9 * gold + gold * 13) / cycle, xp: (9 * xp + xp * 6) / cycle };
 }
 
+function offlineEfficiency(s: GameState, stats: Stats): number {
+  const zone = s.battle?.zone ?? 0, wave = s.battle?.wave ?? 1, tier = raidTier(s);
+  const b = getBalance(), mods = raidMods(tier), ramp = Math.min(10, wave);
+  const over = Math.min(Math.max(0, wave - 10), ZONES[zone]?.endless ? 10 : 20);
+  const hp = (b.enemyHpBase + zone * b.enemyHpPerZone) * Math.pow(b.enemyHpPow, ramp)
+    * Math.pow(b.enemyHpZoneStep, zone) * (1 + over * 0.06) * mods.hp;
+  const dmg = (b.enemyDmgBase + zone * b.enemyDmgPerZone) * Math.pow(b.enemyDmgPow, ramp)
+    * Math.pow(b.enemyDmgZoneStep, zone) * (1 + over * 0.025) * mods.dmg;
+  const target = { lvl: mobLevel(zone, wave, tier), armor: zone * 10 + tier * 8, resist: Math.min(25, zone * 1.5 + tier * 0.5), pierce: Math.min(0.15, over * 0.005 + tier * 0.003) };
+  const dps = Math.max(1, combatDps(s, stats, target));
+  const ttk = hp / dps;
+  const physical = 1 - enemyDamageReduction(stats, { ...target, damageType: "physical" });
+  const magical = 1 - enemyDamageReduction(stats, { ...target, damageType: "magic" });
+  const incoming = dmg * 0.85 * (zone > 1 ? (physical * 2 + magical) / 3 : physical) * (1 - stats.dodge / 100);
+  const loss = Math.max(0, incoming - stats.maxHp * stats.regen / 100 - dps * stats.lifesteal / 100) * ttk;
+  const survival = Math.min(1, stats.maxHp / Math.max(1, loss));
+  return Math.min(1, ((ZONES[zone]?.endless ? 3 : 2.5) + over * 0.05) * mods.hp / Math.max(0.1, ttk)) * survival;
+}
+
 /** Офлайн за секунду: доля притока фермы с поправками статов и на ферму лута. */
 export function offlineRates(s: GameState, stats = getStats(s)): { gold: number; xp: number } {
   const zone = s.battle?.zone ?? 0;
@@ -1041,19 +1059,20 @@ export function offlineRates(s: GameState, stats = getStats(s)): { gold: number;
   const cut = xpLevelCut(s.hero.level, mobLevel(zone, wave, tier));
   return {
     gold: stats.offline,
-    xp: farmRates(zone, wave, tier).xp * OFFLINE_SHARE * (1 + stats.xpPct / 100) * replay * cut,
+    xp: farmRates(zone, wave, tier).xp * OFFLINE_SHARE * offlineEfficiency(s, stats) * (1 + stats.xpPct / 100) * replay * cut,
   };
 }
 
 function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: number, profiles: PartyBotProfile[] = []): PartyS {
   const boss = MOBS[dun.bossKey];
-  const bossHp = Math.round(stats.maxHp * (18 + dun.tier * 7));
+  const bossHp = Math.round(6000 * Math.pow(dun.tier, 1.8));
   const localNames = [...MATE_NAMES].sort(() => Math.random() - 0.5).slice(0, 3);
   const bots = profiles.slice(0, 3);
   const mates = Array.from({ length: 3 }, (_, index) => {
     const profile = bots[index];
-    const maxHp = Math.round(stats.maxHp * (0.65 + index * 0.12));
-    const dps = profile?.power > 0 ? profile.power * (0.85 + Math.random() * 0.3) : stats.dps * (0.42 + Math.random() * 0.2);
+    const maxHp = Math.round(900 * Math.pow(dun.tier, 1.3) * (1 + index * 0.12));
+    const baselineDps = 10 + 18 * Math.pow(dun.tier, 1.3);
+    const dps = profile?.power > 0 ? Math.min(baselineDps * 1.3, Math.max(baselineDps * 0.8, profile.power)) : baselineDps;
     return {
       name: profile?.name || localNames[index],
       classId: profile?.classId || (index % 2 === 0 ? "archer" : "mage" as ClassId),
@@ -1072,7 +1091,7 @@ function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: numbe
     bossName: boss?.n ?? dun.bossKey,
     bossHp,
     bossMaxHp: bossHp,
-    bossDmg: stats.maxHp * (0.08 + dun.tier * 0.02),
+    bossDmg: Math.round(60 * Math.pow(dun.tier, 1.5)),
     bossLvl: dun.minLevel + dun.tier * 2,
     t: PARTY_TIME,
     atkT: 0,
@@ -1091,7 +1110,7 @@ function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: numbe
 }
 
 function autoSellItem(st: GameState, item: Item): boolean {
-  if (!st.autoSellRarities?.[String(item.rarity)]) return false;
+  if (item.uniqueId || item.isTool || !st.autoSellRarities?.[String(item.rarity)]) return false;
   const value = Math.max(1, Math.round(itemSellValue(item) * AUTO_SELL_RATE));
   st.hero.gold += value;
   st.totals.goldEarned += value;
@@ -1151,14 +1170,17 @@ function partyTick(s: GameState, dt: number): GameState {
   party.atkT += dt;
 
   const heroStats = getStats(st);
-  const activeDps = (party.heroHp > 0 ? heroStats.dps + getSkillDps(st, heroStats) : 0)
-    + party.mates.reduce((sum, mate) => sum + (mate.hp > 0 ? mate.dps : 0), 0);
+  const target = { armor: party.tier * 55, resist: party.tier * 4, lvl: party.bossLvl };
+  const heroDps = combatDps(st, heroStats, target);
+  const mateStats = { ...heroStats, armorPen: 0, magicPen: 0 };
+  const activeDps = (party.heroHp > 0 ? heroDps : 0)
+    + party.mates.reduce((sum, mate) => sum + (mate.hp > 0 ? damageToEnemy(mate.dps, mateStats, target, heroDamageType(mate.classId)) : 0), 0);
     party.bossHp = Math.max(0, party.bossHp - activeDps * dt);
     if (party.heroHp > 0 && heroStats.regen > 0) {
       party.heroHp = Math.min(party.heroMaxHp, party.heroHp + party.heroMaxHp * heroStats.regen / 100 * dt);
     }
   if (party.heroHp > 0 && heroStats.lifesteal > 0) {
-    party.heroHp = Math.min(party.heroMaxHp, party.heroHp + (heroStats.dps + getSkillDps(st, heroStats)) * heroStats.lifesteal / 100 * dt);
+    party.heroHp = Math.min(party.heroMaxHp, party.heroHp + heroDps * heroStats.lifesteal / 100 * dt);
   }
   if (party.bossHp <= 0) {
     finishParty(st, true);
@@ -1190,9 +1212,9 @@ function partyTick(s: GameState, dt: number): GameState {
     if (target === "hero" && heroStats.dodge > 0 && Math.random() * 100 < heroStats.dodge) continue;
     const raw = party.bossDmg * (0.85 + Math.random() * 0.3);
     if (target === "hero") {
-      // Хозяин подземелья бьёт по герою так же, как твари фермы: броня режет урон
-      // тем слабее, чем выше её уровень. болванчикам mates своя шкала не нужна.
-      const damage = Math.max(1, Math.round(raw * (1 - mitigationAt(heroStats.armor, party.bossLvl || st.hero.level))));
+      const damage = Math.max(1, Math.round(raw * (1 - enemyDamageReduction(heroStats, {
+        lvl: party.bossLvl, damageType: party.tier % 2 === 0 ? "magic" : "physical",
+      }))));
       party.heroHp = Math.max(0, party.heroHp - damage);
       if (party.heroHp === 0) party.heroReviveT = 5;
     } else {
@@ -1210,7 +1232,7 @@ function partyTick(s: GameState, dt: number): GameState {
 // Сила и награда растут с тиром (см. expedition*Mult в data.ts), ресурсы своей
 // зоны и XP экипированному питомцу.
 export const newRun = (kind: "exp" | "portal" = "exp", depth = 1): RunS => ({
-  active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, dotDps: 0, dotT: 0, hp: 0, maxHp: 0,
+  active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, vulnPct: 0, vulnT: 0, frozenT: 0, hp: 0, maxHp: 0,
   cds: {}, bosses: 0, potUses: 0, goldEarned: 0,
 });
 
@@ -1219,109 +1241,26 @@ function portalStep(depth: number): number {
   return Math.min(Math.max(1, Math.floor(depth) || 1), PORTAL_MAX_DEPTH);
 }
 
-/**
- * Цена боя на ступени — доля пояса, которую Портал заберёт за один бой.
- * Берётся большая из двух веток: абсолютная цена глубины и наценка за перерост
- * держателя. Сумма сломала бы держатель (полный сет перестал бы давать скидку
- * именно там, где он нужен), а одна ветка перероста выравнивала всю лестницу
- * ниже держателя в одну линию: Бездна V и Бездна XIII стоили 5% пояса за бой.
- */
-export function portalPull(depth: number, held: number): number {
-  const d = portalStep(depth);
-  const over = Math.max(0, d - held);
-  return Math.min(
-    ABYSS_PRESSURE_CAP,
-    Math.max(
-      ABYSS_PRESSURE_FLOOR + (d - 1) * ABYSS_PRESSURE_DEPTH_SLOPE,
-      ABYSS_PRESSURE_FLOOR + over * ABYSS_PRESSURE_SLOPE,
-    ),
-  );
-}
-
-/** Сколько лечения оставляет Портал на ступени: та же схема двух веток, что и у цены. */
-export function portalSustain(depth: number, held: number): number {
-  const d = portalStep(depth);
-  const over = Math.max(0, d - held);
-  return Math.max(
-    ABYSS_SUSTAIN_FLOOR,
-    1 - Math.max(over * ABYSS_SUSTAIN_SLOPE, (d - 1) * ABYSS_SUSTAIN_DEPTH_SLOPE),
-  );
-}
-
-export function spawnRunEnemy(
-  wave: number, kind: "exp" | "portal" = "exp", depth = 1,
-  hero?: { dps: number; hp: number; armor?: number }, held = ABYSS_DEPTH_BASE,
-): Enemy {
-  const expTier = kind === "exp" ? Math.min(Math.max(1, depth), EXPEDITION_MAX_TIER) : 1;
-  const tier = kind === "portal"
-    ? ZONES.length - 1 // Портал сразу кидает в тварей Бездны
-    : Math.min(Math.floor((wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
-  const z = ZONES[tier];
-  const boss = wave % RUN_BOSS_EVERY === 0;
-  const key = boss ? z.boss : z.mobs[Math.floor(Math.random() * z.mobs.length)];
-  // Экспедиция стартует мягко: этап I обязан проходиться героем, который только
-  // что открыл лестницу (замер 24ч при 1.19/1.11 давал 18 побед из 992 забегов).
-  // Портал остаётся крутым — он эндгейм за Кровь Демона.
+export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", depth = 1): Enemy {
   const isPortal = kind === "portal";
-  const hpK = isPortal ? 1.18 : 1.14;
-  // Урон по волне растёт медленнее здоровья и в забегах (та же логика, что в
-  // spawnEnemy): иначе «стена» наступает не потому, что моб жирный, а потому, что
-  // герой умирает до первого удара. Замер: Портал на глубине 4 с 1.10^wave и
-  // 1.45^depth давал ~660 урона за удар против 3.5к хп — шесть ударов.
-  const dmgK = isPortal ? 1.07 : 1.06;
-  // Этапы Экспедиции: каждый тир ~×1.35 HP и ×1.12 урона поверх базовой кривой.
-  const expHp = kind === "exp" ? expeditionHpMult(expTier) : 1;
-  const expDmg = kind === "exp" ? expeditionDmgMult(expTier) : 1;
-  // глубины Портала: Бездна I, II, III… каждая заметно жирнее, но не смертельнее вдвое
-  // Степень растёт только до потолка: выше неё лестницу держит относительная
-  // модель ниже, а абсолютная остаётся полом для слабого героя. Без потолка
-  // 1.75^19 на глубине 20 давала мобу 50М хп — Портал был стеной, а вместе с ним
-  // вставала и стойка: забег держит основной бой на паузе (замер: 500-1600
-  // убийств в сутки вместо 38 000 на 20-х сутках).
-  const depthHp = isPortal ? Math.min(6, Math.pow(1.75, depth - 1)) : 1;
-  const depthDmg = isPortal ? Math.min(8, Math.pow(1.25, depth - 1)) : 1;
-  let hp = (isPortal ? 44 : 46) * Math.pow(hpK, wave) * (boss ? (isPortal ? 3.5 : 3) : 1) * depthHp * expHp;
-  let dmg = (isPortal ? 7 : 6) * Math.pow(dmgK, wave) * (boss ? (isPortal ? 1.4 : 1.35) : 1) * depthDmg * expDmg;
-  // Забег фиксирован по длине (RUN_WAVES), поэтому глубина продаёт не «толщину
-  // моба», а то, что реально заканчивает попытку: время боя и долю здоровья,
-  // которую он съедает. Шаг — ступень лестницы: этап Экспедиции или глубина
-  // Портала. Проходимость становится вопросом снабжения (реген, вампиризм,
-  // зелья), а не вопроса чисел.
-  const eAs = boss ? 0.55 : 0.9;
-  // Уровень твари забега нужен не для опыта (награда считается от глубины), а для
-  // брони: без него mitigationAt считает снижение урона как против первой волны.
-  const mobLvl = isPortal ? 40 + Math.min(depth, PORTAL_MAX_DEPTH) : (ZONE_MOB_LEVEL[tier] ?? 1) + wave;
-  // Твари Портала пробивают броню (треть к дну), Экспедиция — нет: её проходы
-  // и так ограничены ключами и суточным капом опыта, а не выживаемостью.
-  const pierce = isPortal ? Math.min(0.3, (Math.max(1, depth) - 1) * 0.016) : 0;
-  if (hero && hero.dps > 0 && hero.hp > 0) {
-    const step = Math.max(1, isPortal ? depth : expTier);
-    const bossK = boss ? (isPortal ? 3.5 : 3) : 1;
-    // Время боя растёт с глубиной почти незаметно. Это принципиально: если бой на
-    // глубине длится 10 секунд, а цена боя фиксирована долей здоровья, реген
-    // успевает оплатить всё (замер: Портал 20-й глубины — 100% побед и ноль
-    // выпитых зелий, то есть глубина переставала что-то значить). Глубина продаёт
-    // цену боя, а не его длину.
-    const ttk = ((isPortal ? 2 : 1.8) + (step - 1) * (isPortal ? 0.15 : 0.5)) * bossK;
-    // Цена боя по глубине. Портал берёт здоровьем не сам номер ступени, а то,
-    // насколько глубина перебивает держатель — надетый Сет Бездны (held): с полным
-    // сетом Бездна VII дешевле дна, в походном луте она забирает весь пояс за
-    // четыре боя. Прежний наклон (0.015/ступень, потолок 0.3) оставлял на 20-й
-    // глубине 33% здоровья про запас — лестница из 20 ступеней проходилась на 100%
-    // побед и превращалась в формульность (замер: 84 забега на дне, 84 победы).
-    const pull = isPortal
-      ? portalPull(depth, held)
-      : Math.min(0.22, 0.05 + (expTier - 1) * 0.025);
-    hp = Math.max(hp, hero.dps * ttk);
-    // Портал считает цену боя уже после брони: иначе «−58% пояса» на деле значит
-    // «−12%» — танк съедает половину урона mitigationAt, а реген доплачивает остальное
-    // (замер: нулевой сет на Бездне IX — 100% побед при цене боя 37%).
-    const keep = isPortal ? Math.max(0.25, 1 - mitigationVs(hero.armor ?? 0, mobLvl, pierce)) : 1;
-    dmg = Math.max(1, (hero.hp * pull) / ttk / eAs / keep);
-  }
-  const expGold = kind === "exp" ? expeditionGoldMult(expTier) : 1;
-  const gold = Math.round((10 + wave * 3) * (boss ? 8 : 1) * (0.9 + Math.random() * 0.2) * (kind === "portal" ? 1.6 * depth : expGold));
-  return { key, name: MOBS[key]?.n ?? key, hp: hp, maxHp: hp, dmg, as: eAs, boss, gold, xp: 0, lvl: mobLvl, pierce };
+  const step = isPortal ? normalizeLootDepth(depth) : Math.min(Math.max(1, depth), EXPEDITION_MAX_TIER);
+  const zone = isPortal ? ZONES.length - 1 : Math.min(Math.floor((wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
+  const z = ZONES[zone];
+  const boss = wave % RUN_BOSS_EVERY === 0;
+  const key = boss ? zoneBossKey(z) : z.mobs[Math.floor(Math.random() * z.mobs.length)];
+  const base = PORTAL_ENCOUNTERS[step - 1];
+  const ramp = 1 + (Math.min(RUN_WAVES, Math.max(1, wave)) - 1) * 0.012;
+  const hp = isPortal ? base.hp * ramp * (boss ? 3.5 : 1)
+    : 46 * Math.pow(1.14, wave) * (boss ? 3 : 1) * expeditionHpMult(step);
+  const dmg = isPortal ? base.dmg * ramp * (boss ? 1.4 : 1)
+    : 6 * Math.pow(1.06, wave) * (boss ? 1.35 : 1) * expeditionDmgMult(step);
+  const lvl = isPortal ? 35 + step * 2 : (ZONE_MOB_LEVEL[zone] ?? 1) + wave;
+  const gold = Math.round((10 + wave * 3) * (boss ? 8 : 1) * (0.9 + Math.random() * 0.2)
+    * (isPortal ? 1.6 * step : expeditionGoldMult(step)));
+  return { key, name: MOBS[key]?.n ?? key, hp, maxHp: hp, dmg, as: boss ? 0.55 : 0.9,
+    boss, gold, xp: 0, lvl, pierce: isPortal ? Math.min(0.12, (step - 1) * 0.006) : 0,
+    armor: isPortal ? base.armor : step * 12, resist: isPortal ? base.resist : step * 2,
+    damageType: wave % 3 === 0 || (boss && step % 2 === 0) ? "magic" : "physical" };
 }
 
 /**
@@ -1333,38 +1272,9 @@ export function spawnRunEnemy(
  * выдавали as 121 — весь потолок скорости атаки героя в одной строке.
  */
 export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number, forceBase?: BaseSlot): Item {
-  const bases = Object.keys(ABYSS_SET) as BaseSlot[];
-  const base = forceBase ?? bases[Math.floor(Math.random() * bases.length)];
-  const def = ABYSS_SET[base]!;
-  // Рост волны живёт в ilvl добычи (portalIlvl), а не в отдельной подушке:
-  // иначе одна и та же глубина удорожается дважды. Небольшая надбавка остаётся
-  // только на флэт — она и есть заметка «чем глубже, тем жирнее добыча».
-  const waveBonus = 1 + Math.min(Math.max(0, wave), RUN_WAVES) * 0.015;
-  const flat: StatKey[] = ["dmg", "hp", "armor"];
-  const pctRatio = RARITY[5].mult / RARITY[4].mult;
-  // Фикс-таблица Бездны — это лицо сета, а не его шкала: без роста с ilvl
-  // амулет и перчатки глубины 20 были слабее случайной легенды той же глубины
-  // (замер: 328 против 412 силы предмета), то есть «красный» проигрывал
-  // золотому ровно в процентных слотах. Рост идёт по той же траектории, что
-  // и потолок аффиксы, поэтому сет не обгоняет собственный кап бесконечно.
-  const pctScale = 1 + ilvl / 130;
-  const stats: Partial<Record<StatKey, number>> = {};
-  for (const [k, v] of Object.entries(def.stats)) {
-    const key = k as StatKey;
-    let val = flat.includes(key)
-      ? statValue(key, ilvl) * RARITY[5].mult * waveBonus
-      : (v ?? 0) * pctRatio * pctScale;
-    if (key === "dmg") val *= classId === "mage" ? 1.2 : 0.95;
-    // Базовый шанс крита с пушки — это шанс, а не урон: он не растёт ни от
-    // редкости, ни от волны, иначе легендарная пушка сама выдаёт потолок крита.
-    if (key === "crit" && base === "weapon") val = (v ?? 0) * (1 + ilvl / 200);
-    stats[key] = Math.round(val * 10) / 10;
-  }
-  const name = base === "weapon"
-    ? (classId === "mage" ? "Жезл Пожирателя" : "Лук Пустоты")
-    : def.name;
-  const sockets = rollSockets(5);
-  return clampItemAffixes({ uid, base, name, rarity: 5, ilvl, stats, sell: 400 + ilvl * 6, abyss: true, ...(sockets > 0 ? { sockets } : {}) });
+  const depth = normalizeLootDepth(Math.floor((ilvl - 100) / 5) + 1);
+  const item = genItem(portalItemLevel(depth), wave % RUN_BOSS_EVERY === 0 ? 3 : 2, classId, 0, uid, forceBase, depth);
+  return { ...item, abyss: true };
 }
 
 /** Что по сету уже видели: надетое плюс то, что лежит в рюкзаке. */
@@ -1380,55 +1290,7 @@ function abyssOwned(st: GameState): Set<BaseSlot> {
 
 /** Есть ли незакрытый слот сета: этот путь идёт мимо броска удачи. */
 function abyssSlotsMissing(st: GameState): boolean {
-  return abyssOwned(st).size < (Object.keys(ABYSS_SET) as BaseSlot[]).length;
-}
-
-/**
- * Сколько ступеней Портала держит надетый Сет Бездны: кусок = 0.85 ступени,
- * перерост куска над глубиной I добавляет до четверти ступени. Считаем разные
- * слоты, а не число вещей: два красных кольца в ушах комплектом не становятся.
- * Только надетое — кусок в рюкзаке Бездну не держит.
- */
-export function abyssHeldDepth(st: GameState): number {
-  const best = new Map<BaseSlot, number>();
-  for (const slot of SLOTS) {
-    const eq = st.equip[slot];
-    if (!eq?.abyss) continue;
-    best.set(eq.base, Math.max(best.get(eq.base) ?? 0, eq.ilvl));
-  }
-  let credit = 0;
-  for (const ilvl of best.values()) {
-    credit += 1 + Math.min(ABYSS_PIECE_ILVL_BONUS_CAP, Math.max(0, (ilvl - ABYSS_PIECE_ILVL_BASE) / ABYSS_PIECE_ILVL_BONUS_DIV));
-  }
-  return ABYSS_DEPTH_BASE + credit * ABYSS_DEPTH_PER_PIECE;
-}
-
-/**
- * Давление Бездны на глубине: долю здоровья за бой, которую Портал возьмёт
- * прямо сейчас, и сколько кусков сета ещё нужно, чтобы перестать перерастать
- * лестницу. Нужно интерфейсу — игрок обязан видеть стену до спуска, а не
- * узнавать о ней трупом на третьей волне.
- */
-export function abyssPressure(st: GameState, depth: number): { pull: number; held: number; need: number } {
-  const held = abyssHeldDepth(st);
-  const over = Math.max(0, Math.min(Math.max(1, depth), PORTAL_MAX_DEPTH) - held);
-  return {
-    pull: portalPull(depth, held),
-    held,
-    need: Math.ceil(over / ABYSS_DEPTH_PER_PIECE),
-  };
-}
-
-/**
- * Сколько лечения Портал оставляет на текущей глубине: давление глушит реген,
- * дар босса, вампиризм и глоток зелья. Без этого любая лестница бессмысленна —
- * две десятых процента пояса в секунду оплачивают весь наклон урона (замер:
- * Бездна IX без единого куска сета — 100% побед при цене боя 37%).
- */
-export function abyssSustain(st: GameState): number {
-  const run = st.run;
-  if (!run || run.kind !== "portal") return 1;
-  return portalSustain(run.depth, abyssHeldDepth(st));
+  return abyssOwned(st).size < PORTAL_BASES.length;
 }
 
 /** Цена входа в Портал в каплях Крови Демона: глубина дороже, фарм низа дешёв. */
@@ -1457,54 +1319,26 @@ export function portalFocusDepth(portalDepth: number, dayKey: string): number {
   return (((day % span) + span) % span) + 1;
 }
 
-/**
- * Добыча Сета Бездны. Сет — семь слотов, а Портал дарил случайную вещь на каждом
- * боссе: до пяти красных предметов за забег, четыре из которых — лестница копий
- * уже лежащего («Венец Пустоты» 39/42/45 в одном рюкзаке). Теперь недостающий
- * слот закрывается всегда, остальное — только перебор надетого на шаг вверх.
- * С рюкзаком не сравниваем: забитый мусором инвентарь блокировал добычу целиком,
- * и Портал переставал давать красное вовсе.
- */
-function abyssPiece(st: GameState, ilvl: number, wave: number): Item | null {
-  const wornIlvlOf = (base: BaseSlot): number => {
-    let best = -1;
-    for (const slot of SLOTS) {
-      const eq = st.equip[slot];
-      if (eq?.abyss && eq.base === base) best = Math.max(best, eq.ilvl);
-    }
-    return best;
-  };
-  const bases = Object.keys(ABYSS_SET) as BaseSlot[];
+function abyssPiece(st: GameState, ilvl: number, wave: number): Item {
+  const bases = PORTAL_BASES;
   const owned = abyssOwned(st);
-  const missing = bases.filter(b => !owned.has(b));
-  const pool = missing.length ? missing : bases.filter(b => ilvl >= wornIlvlOf(b) + ABYSS_UPGRADE_STEP);
-  if (!pool.length) return null;
-  const base = pool[Math.floor(Math.random() * pool.length)];
+  const missing = bases.filter(base => !owned.has(base));
+  const pool = missing.length ? missing : bases;
   st.uidSeq += 1;
-  return genAbyssItem(ilvl, st.uidSeq, st.hero.classId, wave, base);
+  return genAbyssItem(ilvl, st.uidSeq, st.hero.classId, wave, pool[Math.floor(Math.random() * pool.length)]);
 }
 
-/**
- * Худшие копии того же слота уходят в осколки сразу на дропе: иначе «редко
- * выпало» означало бы «рюкзак снова забит». Копию с большим числом гнёзд не
- * плавим — безгнёздный кусок на +5 ilvl может быть хуже неё в реальном уроне.
- */
-function abyssSmeltWorse(st: GameState, piece: Item): number {
-  let melted = 0;
-  st.inv = st.inv.filter(it => {
-    const worse = it.uid !== piece.uid && it.abyss && it.base === piece.base
-      && it.ilvl < piece.ilvl && (it.sockets ?? 0) <= (piece.sockets ?? 0);
-    if (worse) melted += 1;
-    return !worse;
-  });
-  if (melted) st.shards += melted * ABYSS_DUP_SHARDS;
-  return melted;
+export function genUniqueItem(depth: number, classId: ClassId, uid: number): Item {
+  const pool = UNIQUE_ITEMS.filter(def => (def.minDepth ?? 1) <= depth);
+  const def = pool[Math.floor(Math.random() * pool.length)];
+  const item = genItem(portalItemLevel(depth), 4, classId, 0, uid, def.base, depth);
+  return clampItemAffixes({ ...item, name: def.name, uniqueId: def.id, abyss: true });
 }
 
 /** Освободить ячейку под кусок сета: продаём самую дешёвую не-сетовую вещь. */
 function freeSlotForSet(st: GameState): boolean {
   let worst: Item | null = null;
-  for (const it of st.inv) if (!it.abyss && (!worst || it.sell < worst.sell)) worst = it;
+  for (const it of st.inv) if (!it.abyss && !it.uniqueId && !it.isTool && !st.runes?.gear[it.uid]?.runes.some(r => r.runeId) && (!worst || it.sell < worst.sell)) worst = it;
   if (!worst) return false;
   const sold = worst;
   st.inv = st.inv.filter(it => it.uid !== sold.uid);
@@ -1543,12 +1377,6 @@ function stashLoot(st: GameState, it: Item, label: string): boolean {
   return true;
 }
 
-/** Цена повтора сета: те же осколки, что платит Портал, только без мусора в рюкзаке. */
-function abyssDuplicate(st: GameState): void {
-  st.shards += ABYSS_DUP_SHARDS;
-  toast(st, `Повтор Сета Бездны — осколки +${ABYSS_DUP_SHARDS}`, "gem");
-}
-
 /**
  * ilvl «под прогресс героя»: та же шкала, по которой ферма выдаёт лут
  * (autoIlvl от пройденных зон), плюс премия источника. Раньше награды
@@ -1557,18 +1385,11 @@ function abyssDuplicate(st: GameState): void {
  */
 export function progressIlvl(st: GameState, bonus: number): number {
   const prog = Math.max(0, Math.min(ZONES.length - 1, (st.zones || 1) - 1));
-  return Math.round(autoIlvl(prog, 10, true) + bonus);
+  return Math.min(80, Math.round(autoIlvl(prog, 10, true) + bonus));
 }
 
-/**
- * Уровень добычи Портала. Прежняя формула (hero.level*4 + wave*2 + depth*6)
- * отрывала лут от прогрессии: на 26-м уровне, стоя на первой зоне, игрок
- * получал ilvl 120–158. Портал остаётся щедрее фермы, но стоит на её шкале:
- * база от пройденных зон плюс премия за глубину и за волну.
- */
-export function portalIlvl(st: GameState, wave: number, depth: number): number {
-  return progressIlvl(st, Math.min(Math.max(1, depth), PORTAL_MAX_DEPTH) * 2.5
-    + Math.min(Math.max(0, wave), RUN_WAVES) * 0.5);
+export function portalIlvl(depth: number): number {
+  return portalItemLevel(depth);
 }
 
 /* =============== ДУЭЛИ =============== */
@@ -1599,7 +1420,7 @@ function gainTournamentPoints(st: GameState, win: boolean): void {
 
 export const newDuel = (): DuelS => ({
   state: "idle", mmr: 1000, tokens: DUEL_TOKENS_START, wins: 0, losses: 0,
-  searchT: 0, foe: null, heroHp: 0, heroT: 0, foeT: 0, skillT: 0, foeSkillT: 0, dotDps: 0, dotT: 0,
+  searchT: 0, foe: null, heroHp: 0, heroT: 0, foeT: 0, skillT: 0, foeSkillT: 0, vulnPct: 0, vulnT: 0, frozenT: 0,
   cds: {}, fx: [], log: [], result: null, delta: 0, reward: 0, rankClaimed: false,
 });
 
@@ -1691,7 +1512,7 @@ function duelTick(st: GameState, dt: number) {
     if (D.searchT <= 0) {
       D.foe = genFoe(st);
       D.heroHp = getStats(st).maxHp;
-      D.heroT = 0; D.foeT = 0; D.skillT = 3; D.foeSkillT = 4; D.dotDps = 0; D.dotT = 0;
+      D.heroT = 0; D.foeT = 0; D.skillT = 3; D.foeSkillT = 4; D.vulnPct = 0; D.vulnT = 0; D.frozenT = 0;
       D.state = "fight";
       D.log = [`Соперник найден: ${D.foe.name} (MMR ${D.foe.mmr})`, ...D.log].slice(0, 5);
     }
@@ -1703,15 +1524,11 @@ function duelTick(st: GameState, dt: number) {
   if (stats.regen > 0) D.heroHp = Math.min(stats.maxHp, D.heroHp + stats.maxHp * stats.regen / 100 * dt);
   // герой лупит
   D.heroT += stats.as * dt; 
-  if (D.dotT > 0 && D.foe) {
-    D.dotT = Math.max(0, D.dotT - dt);
-    D.foe = { ...D.foe, hp: D.foe.hp - D.dotDps * dt };
-    if (D.foe.hp <= 0) { duelFinish(st, true); return; }
-  }
+  if (D.vulnT > 0) { D.vulnT = Math.max(0, D.vulnT - dt); if (D.vulnT <= 0) D.vulnPct = 0; }
   while (D.heroT >= 1 && D.foe.hp > 0 && D.heroHp > 0) {
     D.heroT -= 1;
     const isCrit = Math.random() * 100 < stats.crit;
-    let dmg = stats.dmg * (0.9 + Math.random() * 0.2);
+    let dmg = stats.dmg * vulnMult(D) * (0.9 + Math.random() * 0.2);
     if (isCrit) dmg *= stats.critDmg / 100;
     const d = Math.max(1, Math.round(dmg));
     D.foe = { ...D.foe, hp: D.foe.hp - d };
@@ -1724,16 +1541,17 @@ function duelTick(st: GameState, dt: number) {
   D.skillT -= dt;
   if (D.skillT <= 0) {
     D.skillT = 7;
-    const ready = SKILLS.filter(k => k.classId === st.hero.classId && st.hero.level >= k.unlockLevel && (D.cds[k.id] || 0) <= 0);
+    const ready = skillsFor(st.hero.classId, st.path).filter(k => st.hero.level >= k.unlockLevel && (D.cds[k.id] || 0) <= 0);
     if (ready.length) {
       const def = ready[Math.floor(Math.random() * ready.length)];
       D.cds[def.id] = def.cd * (1 - stats.cooldownPct / 100);
       const lvl = st.skills[def.id] || 1;
-      const dmg = Math.max(1, Math.round(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.75 * (1 + stats.extraSkillDamagePct / 100)));
+      const dmg = Math.max(1, Math.round(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.75 * skillDamageMult(st, stats, def.id) * vulnMult(D)));
       D.foe = { ...D.foe, hp: D.foe.hp - dmg };
       if (stats.lifesteal > 0) D.heroHp = Math.min(stats.maxHp, D.heroHp + dmg * stats.lifesteal / 100);
       if (def.slow) D.foeT = Math.max(0, D.foeT - 1);
-      if (def.dotPct) poison(D, stats.dmg * def.dotPct(lvl));
+      if (def.freeze) freeze(D, def.freeze(lvl));
+      if (def.vuln) vuln(D, def.vuln(lvl) + (stats.vulnBonus || 0));
       duelFx(st, fmt(dmg), "crit", 60 + Math.random() * 20, 20 + Math.random() * 20);
       D.log = [`Авто-каст: «${def.name}» на ${fmt(dmg)}`, ...D.log].slice(0, 5);
       if (D.foe.hp <= 0) { duelFinish(st, true); return; }
@@ -1741,14 +1559,15 @@ function duelTick(st: GameState, dt: number) {
   }
 
   // соперник отвечает
-  D.foeT += D.foe.as * dt;
+  if (D.frozenT > 0) D.frozenT = Math.max(0, D.frozenT - dt);
+  if (D.frozenT <= 0) D.foeT += D.foe.as * dt;
   while (D.foeT >= 1 && D.heroHp > 0) {
     D.foeT -= 1;
     if (stats.dodge > 0 && Math.random() * 100 < stats.dodge) continue;
     const isCrit = Math.random() * 100 < D.foe.crit;
     let dmg = D.foe.dmg * (0.9 + Math.random() * 0.2);
     if (isCrit) dmg *= D.foe.critDmg / 100;
-    const d = Math.max(1, Math.round(dmg * (1 - mitigationAt(stats.armor, st.hero.level))));
+    const d = Math.max(1, Math.round(dmg * (1 - enemyDamageReduction(stats, { lvl: st.hero.level, damageType: heroDamageType(D.foe.classId) }))));
     D.heroHp -= d;
     duelFx(st, `-${fmt(d)}`, "hurt", 10 + Math.random() * 25, 30 + Math.random() * 30);
   }
@@ -1762,7 +1581,7 @@ function duelTick(st: GameState, dt: number) {
       D.log = [`Вы уклонились от коронного приёма!`, ...D.log].slice(0, 5);
       return;
     }
-    const dmg = Math.max(1, Math.round(D.foe.dmg * 2.4 * (1 - mitigationAt(stats.armor, st.hero.level))));
+    const dmg = Math.max(1, Math.round(D.foe.dmg * 2.4 * (1 - enemyDamageReduction(stats, { lvl: st.hero.level, damageType: heroDamageType(D.foe.classId) }))));
     D.heroHp -= dmg;
     duelFx(st, `-${fmt(dmg)}`, "hurt", 12 + Math.random() * 20, 25);
     D.log = [`${D.foe.name} применяет коронный приём!`, ...D.log].slice(0, 5);
@@ -1780,15 +1599,27 @@ export function runStats(s: GameState): Stats {
 }
 
 /**
- * Повесить яд на текущую тварь. Ставится только на не отравленную: если DoT ещё
- * тикает, удар его не продлевает. Раньше каждый удар писал dotT = 5, и яд на
- * лучнике не заканчивался никогда — индикатор показывал не остаток, а «вечно»,
- * и урон по времени переставал быть отдельной ставкой билда.
+ * Повесить «уязвимость» на цель. Сильное значение всегда побеждает слабое, а
+ * таймер обновляется в любом случае: иначе два источника дебаффа сложились бы в
+ * невидимую кашу, которую нельзя проверить глазами.
  */
-function poison(b: { dotT: number; dotDps: number }, dps: number) {
-  if (b.dotT > 0) return;
-  b.dotDps = dps;
-  b.dotT = POISON_T;
+function vuln(b: { vulnT: number; vulnPct: number }, pct: number) {
+  b.vulnPct = Math.max(b.vulnPct || 0, pct);
+  b.vulnT = VULN_T;
+}
+
+/** На сколько больнее цели бьёт всё твоё, пока дебафф держится. */
+function vulnMult(b: { vulnT: number; vulnPct: number }): number {
+  return (b.vulnT || 0) > 0 ? 1 + (b.vulnPct || 0) / 100 : 1;
+}
+
+/**
+ * «Абсолютный ноль»: сек, в которые цель не замахивается вовсе. В отличие от
+ * slow (краёт один замах) тут стоит таймер, поэтому на быстрых мобах freeze
+ * снимает сразу несколько ударов, а на медленных — ноль-один.
+ */
+function freeze(b: { frozenT: number }, secs: number) {
+  b.frozenT = Math.max(b.frozenT || 0, secs);
 }
 
 function runHeroHit(st: GameState, mult: number) {
@@ -1796,13 +1627,12 @@ function runHeroHit(st: GameState, mult: number) {
   if (!e) return;
   const rs = runStats(st);
   const isCrit = Math.random() * 100 < rs.crit;
-  let dmg = rs.dmg * mult * (0.9 + Math.random() * 0.2);
+  let dmg = rs.dmg * mult * vulnMult(st.run) * (0.9 + Math.random() * 0.2);
   if (e.boss) dmg *= bossHunterMult(st);
   if (isCrit) dmg *= rs.critDmg / 100;
-  const d = Math.max(1, Math.round(dmg));
+  const d = Math.max(1, Math.round(damageToEnemy(dmg, rs, e, heroDamageType(st.hero.classId))));
   st.run.enemy = { ...e, hp: e.hp - d };
-  if (rs.dotPct > 0 && st.run.enemy) poison(st.run, rs.dmg * rs.dotPct);
-  if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + d * rs.lifesteal / 100 * abyssSustain(st));
+  if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + d * rs.lifesteal / 100);
   if (isCrit) st.totals.crits += 1;
   st.totals.dmgDealt += d;
   if (st.run.enemy.hp <= 0) runKill(st);
@@ -1830,21 +1660,69 @@ function gainBlood(st: GameState) {
   st.totals.blood = (st.totals.blood || 0) + 1;
 }
 
+function applyBoost(st: GameState, id: string, label: string, mult: number, seconds: number) {
+  st.buffs = st.buffs.filter(x => x.id !== id);
+  const buff: Buff = id === "boost_gold"
+    ? { id, label, goldMult: mult, t: seconds }
+    : { id, label, xpMult: mult, t: seconds };
+  st.buffs.push(buff);
+  toast(st, `${label} активен 5 минут`, "gem");
+}
+
+/* ---- витрина лавки ---- */
+function newShop(): ShopS {
+  // Соль берём не из Math.random: иначе создание игры сдвигает всю
+  // последовательность роллов, и замеры баланса на фиксированных сидах врут.
+  return { salt: (Date.now() ^ 0x5f3759df) >>> 0, period: shopPeriod(Date.now()), refresh: 0, bought: [] };
+}
+
+/** Ротация сменилась — платные обновления и покупки прошлого набора сгорают. */
+function syncShop(s: GameState, now: number): GameState {
+  const period = shopPeriod(now);
+  const shop = s.shop ?? newShop();
+  if (shop.period === period) return s;
+  return { ...s, shop: { ...shop, period, refresh: 0, bought: [] } };
+}
+
+function shopDraft(s: GameState): GameState {
+  return {
+    ...s,
+    hero: { ...s.hero },
+    resources: { ...s.resources },
+    totals: { ...s.totals },
+    inv: [...s.inv],
+    battle: { ...s.battle, log: [...s.battle.log] },
+    shop: { ...(s.shop ?? newShop()), bought: [...(s.shop?.bought ?? [])] },
+  };
+}
+
+/** Карточки витрины на текущий момент: одинаковы при любом числе перезагрузок. */
+export function currentShopOffers(s: GameState, now = Date.now()) {
+  const shop = s.shop ?? newShop();
+  const period = shopPeriod(now);
+  const same = shop.period === period;
+  const seed = shopSeed(shop.salt, period, same ? shop.refresh : 0);
+  return {
+    offers: shopOffers(seed, s.zones, s.portalDepth),
+    bought: same ? shop.bought : [],
+    refresh: same ? shop.refresh : 0,
+    period,
+  };
+}
+
 function runKill(st: GameState) {
   const e = st.run.enemy;
   if (!e) return;
   const rs = runStats(st);
-  // Всё лечение забега идёт через давление: чем глубже без сета, тем меньше
-  // возвращает вампиризм и дар главаря.
-  const sustain = abyssSustain(st);
   const gold = Math.round(e.gold * (1 + rs.goldPct / 100));
   st.hero.gold += gold;
   st.totals.goldEarned += gold;
   st.run.goldEarned += gold;
   st.run.enemy = null;
-  // Яд привязан к убитой цели: без сброса он дотикает следующую волну.
-  st.run.dotT = 0;
-  if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * rs.lifesteal / 100 * sustain);
+  // Уязвимость привязана к убитой цели: без сброса она дотикает следующую волну.
+  st.run.vulnT = 0; st.run.vulnPct = 0;
+  st.run.frozenT = 0;
+  if (rs.lifesteal > 0) st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * rs.lifesteal / 100);
 
   const wasBoss = e.boss;
   if (wasBoss) st.run.bosses += 1;
@@ -1859,32 +1737,38 @@ function runKill(st: GameState) {
   };
   if (st.run.kind === "portal") {
     // Портал Бездны: щедрый лут, сеты Бездны, шанс крови
-    const ilvl = portalIlvl(st, st.run.wave, st.run.depth);
+    const ilvl = portalIlvl(st.run.depth);
     if (wasBoss) {
       // Красный кусок — событие, а не выдача: бросок на каждого босса. Без удачи
       // босс даёт только шанс крови, зато выпавшая вещь значит что-то. Исключение
       // — первый главарь забега, пока в сете есть незакрытый слот: коллекция не
       // должна висеть на рандоме, но и не обязана сыпаться с каждого босса.
       if ((st.run.bosses === 1 && abyssSlotsMissing(st)) || Math.random() < PORTAL_SET_DROP_CHANCE) {
-        const piece = abyssPiece(st, ilvl + 6, st.run.wave);
-        if (piece) {
-          // Как и остальные сетовые выдачи: кусок считается в метрике дневника,
-          // иначе «собери N вещей сета» Портал не продвигал.
-          st.totals.setPieces += 1;
-          const melted = abyssSmeltWorse(st, piece);
-          giveItem(piece);
-          if (melted) toast(st, `Худшие копии переплавлены — осколки +${melted * ABYSS_DUP_SHARDS}`, "gem");
-        } else abyssDuplicate(st);
+        const piece = abyssPiece(st, ilvl, st.run.wave);
+        giveItem(piece);
+      }
+      if (Math.random() < 0.03) {
+        st.uidSeq += 1;
+        giveItem(genUniqueItem(st.run.depth, st.hero.classId, st.uidSeq));
       }
       if (Math.random() < portalBloodChance(st.run.depth)) { gainBlood(st); toast(st, "Кровь Демона! Портал зовёт снова", "gem"); }
-    } else if (Math.random() < 0.3) {
+      // Искры Пустоты: в Портале их добывают, а не покупают. Шанс растёт с глубиной.
+      if ((st.daily.portalSparks || 0) < PORTAL_SPARK_DAILY_CAP && Math.random() < portalSparkChance(st.run.depth)) {
+        st.resources[SPARK_KEY] = (st.resources[SPARK_KEY] || 0) + 1;
+        st.daily = { ...st.daily, portalSparks: (st.daily.portalSparks || 0) + 1 };
+        toast(st, `Искра Пустоты! (${st.daily.portalSparks}/${PORTAL_SPARK_DAILY_CAP} за сутки)`, "gem");
+      }
+    } else if (Math.random() < 0.04) {
       st.uidSeq += 1;
-      giveItem(genItem(ilvl, 2, st.hero.classId, rs.luck, st.uidSeq));
+      giveItem(genItem(ilvl, 2, st.hero.classId, rs.luck, st.uidSeq, undefined, st.run.depth));
     }
   } else {
     // Экспедиция: с боссов капают ресурсы зоны этапа (по её индексу), растёт
     // шанс Крови Демона, а экипированный питомец получает опыт забега.
     if (wasBoss) {
+      if (st.daily.date !== todayStr()) {
+        st.daily = { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 };
+      }
       const tier = Math.min(Math.max(1, st.run.depth), EXPEDITION_MAX_TIER);
       const def = expeditionDef(tier);
       const zoneRes = ZONE_RESOURCES[def.resourceZone] ?? [];
@@ -1896,9 +1780,15 @@ function runKill(st: GameState) {
         st.daily.resources += amt;
         st.weekly.resources += amt;
       }
-      if (Math.random() < expeditionBloodChance(tier)) {
+      if ((st.daily.expBlood || 0) < EXP_BLOOD_DAILY_CAP && Math.random() < expeditionBloodChance(tier)) {
         gainBlood(st);
-        toast(st, "КРОВЬ ДЕМОНА! Ключ к Порталу Бездны", "gem");
+        st.daily = { ...st.daily, expBlood: (st.daily.expBlood || 0) + 1 };
+        toast(st, `КРОВЬ ДЕМОНА! Ключ к Порталу Бездны (${st.daily.expBlood}/${EXP_BLOOD_DAILY_CAP} за сутки)`, "gem");
+      }
+      if ((st.daily.expSparks || 0) < EXP_SPARK_DAILY_CAP && Math.random() < expSparkChance(tier)) {
+        st.resources[SPARK_KEY] = (st.resources[SPARK_KEY] || 0) + 1;
+        st.daily = { ...st.daily, expSparks: (st.daily.expSparks || 0) + 1 };
+        toast(st, `Искра Пустоты! (${st.daily.expSparks}/${EXP_SPARK_DAILY_CAP} за сутки)`, "gem");
       }
       const equipped = st.pet?.equipped;
       if (equipped && st.pet.pets[equipped]) {
@@ -1910,11 +1800,11 @@ function runKill(st: GameState) {
 
   if (st.run.wave >= RUN_WAVES) { endRun(st, true); return; }
   st.run.wave += 1;
-  st.run.enemy = spawnRunEnemy(st.run.wave, st.run.kind, st.run.depth, { dps: rs.dps, hp: rs.maxHp, armor: rs.armor }, abyssHeldDepth(st));
+  st.run.enemy = spawnRunEnemy(st.run.wave, st.run.kind, st.run.depth);
   st.run.heroT = 0;
   st.run.enemyT = 0;
   if (wasBoss) {
-    st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.25 * sustain);
+    st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.25);
     // Дары отменены, но босс обязан что-то отдавать: +5 осколков. Дневная
     // щедрость ограничивает и их — без потолка это 72к осколков за сутки,
     // то есть выкупленный за вечер Алтарь.
@@ -1930,7 +1820,7 @@ function runEnemyHit(st: GameState) {
   if (!e) return;
   const rs = runStats(st);
   if (rs.dodge > 0 && Math.random() * 100 < rs.dodge) return;
-  const mit = mitigationVs(rs.armor, e.lvl ?? 1, e.pierce ?? 0);
+  const mit = enemyDamageReduction(rs, e);
   const taken = Math.max(1, Math.round(e.dmg * (0.9 + Math.random() * 0.2) * (1 - mit)));
   st.run.hp -= taken;
   if (st.run.hp <= 0) endRun(st, false);
@@ -1945,15 +1835,15 @@ function runEnemyHit(st: GameState) {
 function portalVictory(st: GameState, depth: number, reached: number): number {
   // Финал забега — и есть праздник: свой кусок пройденный Портал отдаёт
   // всегда, а боссы сверху — уже джекпот (PORTAL_SET_DROP_CHANCE).
-  const it = abyssPiece(st, portalIlvl(st, reached, depth), reached);
-  if (!it) abyssDuplicate(st);
-  else {
+  const it = abyssPiece(st, portalIlvl(depth), reached);
+  st.totals.items += 1;
+  if (it.rarity === 4) st.totals.legendaries += 1;
+  stashLoot(st, it, "Награда Портала");
+  if (Math.random() < 0.08) {
+    st.uidSeq += 1;
     st.totals.items += 1;
-    st.totals.setPieces += 1;
-    // Тот же порядок, что на боссе: сначала плавим худшие копии (это и место
-    // в рюкзаке освобождает), потом кладём добычу.
-    abyssSmeltWorse(st, it);
-    stashLoot(st, it, "Награда Портала");
+    st.totals.legendaries += 1;
+    stashLoot(st, genUniqueItem(depth, st.hero.classId, st.uidSeq), "Уникальный предмет");
   }
   // сет Атласа (шанс)
   if (Math.random() < 0.5) {
@@ -1961,7 +1851,7 @@ function portalVictory(st: GameState, depth: number, reached: number): number {
     if (pool.length) {
       const sdef = pool[Math.floor(Math.random() * pool.length)];
       st.uidSeq += 1;
-      const sit = genSetItem(sdef.id, portalIlvl(st, reached, depth) + 4, st.hero.classId, st.uidSeq);
+      const sit = genSetItem(sdef.id, portalIlvl(depth), st.hero.classId, st.uidSeq, depth);
       st.totals.items += 1; st.totals.setPieces += 1;
       if (autoSellItem(st, sit)) { /* автопродажа уже выдала золото */ }
       else if (st.inv.length < INV_CAP) {
@@ -1974,21 +1864,19 @@ function portalVictory(st: GameState, depth: number, reached: number): number {
       }
     }
   }
-  // Победа поднимает лестницу Портала — и больше ничего: зону даёт только
-  // зачётный проход кампании (один в сутки). Забегов в день десятки, и пока
-  // Портал тоже открывал зоны, кампания бежала вдвое быстрее гейта (замер:
-  // 3 → 7 зон за два дня, все девять зон к пятому дню).
-  // Первопрохождение ступени оплачивается один раз: лестница шагает ровно на
-  // одну ступень за победу, значит пропущенную награду не вернуть. Это и ответ
-  // на «нижние ступени — мусор»: дешёвый спуск ниже держателя ничего не даёт,
-  // а рекорд даёт всегда.
-  const fresh = depth >= st.portalDepth && st.portalDepth < PORTAL_MAX_DEPTH;
+  const cleared = st.portalCleared ?? Math.max(0, st.portalDepth - 1);
+  const fresh = depth > cleared;
   const record = fresh ? PORTAL_RECORD_GEMS * depth : 0;
   if (record > 0) st.hero.gems += record;
-  // Каждые несколько рекордных ступеней Портал возвращает каплю крови, иначе
-  // подъём кормит только ценой входа и лестница встанет на середине.
   if (fresh && depth % PORTAL_RECORD_BLOOD_EVERY === 0) gainBlood(st);
-  if (fresh) st.portalDepth = Math.min(PORTAL_MAX_DEPTH, depth + 1);
+  // Первопрохождение ступени — главный источник искр: потолка у него нет,
+  // иначе новая глубина не давала бы ничего нового.
+  if (fresh) {
+    st.resources[SPARK_KEY] = (st.resources[SPARK_KEY] || 0) + PORTAL_SPARK_FIRST_CLEAR;
+    toast(st, `Первопрохождение: +${PORTAL_SPARK_FIRST_CLEAR} Искры Пустоты`, "gem");
+  }
+  st.portalCleared = Math.max(cleared, depth);
+  st.portalDepth = Math.max(st.portalDepth, Math.min(PORTAL_MAX_DEPTH, depth + 1));
   return record;
 }
 
@@ -2028,6 +1916,9 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     // победа или ноль») делало спуск выше держателя убытком: забег обрывается на
     // 10–13 волне, Кровь уже потрачена, и возвращаться приходится фармовать
     // ступени, которые ничего не значат.
+    if (st.daily.date !== todayStr()) {
+      st.daily = { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 };
+    }
     const depth = Math.min(Math.max(1, st.run.depth), PORTAL_MAX_DEPTH);
     const ratio = Math.min(1, reached / RUN_WAVES);
     const pay = win ? 1 : ratio * (abandoned ? PORTAL_RETREAT_PAY : PORTAL_DEATH_PAY);
@@ -2040,13 +1931,14 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     // осколков к тому уровню, который только что порезали.
     const focusReady = base > 0 && depth === portalFocusDepth(st.portalDepth, todayStr())
       && st.daily.portalFocusDate !== todayStr();
-    focus = focusReady ? base * (PORTAL_FOCUS_PAY - 1) : 0;
-    st.hero.gems += base + focus;
-    if (focusReady) st.daily = { ...st.daily, portalFocusDate: todayStr() };
-    // Премия за давление: ступени сверх держателя платят осколками, пропорционально
-    // пройденной части спуска. Риск обязан стоить дороже безопасного фарма ниже пояса.
-    const over = Math.max(0, depth - abyssHeldDepth(st));
-    shards = Math.round(Math.min(PORTAL_PRESSURE_SHARD_STEPS, over) * PORTAL_PRESSURE_SHARDS * ratio);
+    const remaining = Math.max(0, PORTAL_GEM_DAILY_CAP - (st.daily.portalGems || 0));
+    const basePaid = Math.min(base, remaining);
+    focus = focusReady ? Math.min(base * (PORTAL_FOCUS_PAY - 1), remaining - basePaid) : 0;
+    st.hero.gems += basePaid + focus;
+    st.daily = { ...st.daily, portalGems: (st.daily.portalGems || 0) + basePaid + focus };
+    if (focus > 0) st.daily.portalFocusDate = todayStr();
+    // Осколки зависят от тира и пройденной дистанции, но не от экипировки героя.
+    shards = Math.round(lootTier(depth) * PORTAL_TIER_SHARDS * ratio);
     if (shards > 0) st.shards += shards;
     if (win) record = portalVictory(st, depth, reached);
   }
@@ -2131,10 +2023,9 @@ function heroHit(st: GameState, stats: Stats, mult: number) {
   } else {
     st.battle.combo = 0; // сброс комбо при не-крите
   }
-  const d = Math.max(1, Math.round(dmg));
+  const d = Math.max(1, Math.round(damageToEnemy(dmg * vulnMult(st.battle), stats, e, heroDamageType(st.hero.classId))));
   st.battle.enemy = { ...e, hp: e.hp - d };
   if (stats.lifesteal > 0) st.hero.hp = Math.min(stats.maxHp, st.hero.hp + d * stats.lifesteal / 100);
-  if (stats.dotPct > 0 && st.battle.enemy) poison(st.battle, stats.dmg * stats.dotPct);
   pushFx(st, fmt(d), isCrit ? "crit" : "dmg", 28 + Math.random() * 44, 22 + Math.random() * 30);
   if (isCrit) st.totals.crits += 1;
   st.totals.dmgDealt += d;
@@ -2184,7 +2075,7 @@ function rollPoolItem(st: GameState, zone: number, wave: number, boss: boolean, 
       const cIt = getCustomItemById(en.contentId);
       if (cIt) {
         st.uidSeq += 1;
-        return { ...cIt, uid: st.uidSeq, ilvl: Math.max(cIt.ilvl, ilvl) };
+        return clampItemAffixes({ ...cIt, uid: st.uidSeq, ilvl: Math.min(80, ilvl), lootDepth: undefined, abyss: false, gearVersion: GEAR_VERSION });
       }
       // Неизвестный контент — пропускаем запись.
     }
@@ -2199,7 +2090,9 @@ function dropItem(st: GameState, stats: Stats, boss: boolean) {
   st.uidSeq += 1;
   // Кастомный предмет из админки (своим шансом drop_chance), если повезло.
   const customIt = getCustomItems().length ? rollCustomItem(st.uidSeq) : null;
-  const it = customIt ?? genItem(ilvl, boss ? 1 : 0, st.hero.classId, stats.luck, st.uidSeq);
+  const it = customIt ? clampItemAffixes({ ...customIt, ilvl: Math.min(80, ilvl), lootDepth: undefined, abyss: false, gearVersion: GEAR_VERSION })
+    : genItem(ilvl, boss ? 1 : 0, st.hero.classId, stats.luck, st.uidSeq, undefined, undefined,
+      boss ? RARITY_SOURCE_CAP.boss : RARITY_SOURCE_CAP.trash);
   giveItemDrop(st, it);
 }
 
@@ -2326,6 +2219,15 @@ function killEnemy(st: GameState, stats: Stats) {
       pushLog(st, "Из глубин Бездны выпал Эпический камень заточки!");
     }
   }
+  // Искры Пустоты: в обычном мире — редкость, в Бездне — вдвое чаще. Удачу
+  // сюда не вешаем: иначе сборка «на удачу» превращала бы редкий ресурс в фарм.
+  const sparkChance = (e.boss ? FARM_SPARK_BOSS_CHANCE : FARM_SPARK_CHANCE)
+    * (st.battle.zone >= ABYSS_ZONE ? FARM_SPARK_ABYSS_MULT : 1);
+  if ((st.daily.sparkFarm || 0) < FARM_SPARK_DAILY_CAP && Math.random() < sparkChance) {
+    st.resources[SPARK_KEY] = (st.resources[SPARK_KEY] || 0) + 1;
+    st.daily = { ...st.daily, sparkFarm: (st.daily.sparkFarm || 0) + 1 };
+    toast(st, `Искра Пустоты! (${st.daily.sparkFarm}/${FARM_SPARK_DAILY_CAP} за сутки)`, "gem");
+  }
   // Пулы дропа (настраиваются в админке): свой шанс на каждое убийство источника.
   const poolIt = rollPoolItem(st, st.battle.zone, st.battle.wave, e.boss, e.key);
   if (poolIt) giveItemDrop(st, poolIt);
@@ -2403,7 +2305,7 @@ function killEnemy(st: GameState, stats: Stats) {
           // Волна ставится в 0, а не в 1: хвост killEnemy сам делает +1 и спавнит
           // противника уже новой зоны.
           st.battle.wave = 0;
-          st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.dotDps = 0;
+          st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.vulnT = 0; st.battle.vulnPct = 0; st.battle.frozenT = 0;
           st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
           st.battle.statuses = [];
           st.battle.deathStreak = 0;
@@ -2433,9 +2335,10 @@ function killEnemy(st: GameState, stats: Stats) {
   st.battle.wave = st.battle.wave >= loopEnd ? FARM_LOOP_START : st.battle.wave + 1;
   st.totals.maxWave = Math.max(st.totals.maxWave, st.battle.zone * 10 + st.battle.wave);
   st.battle.enemyT = 0;
-  st.battle.dotT = 0;
-  st.battle.dotDps = 0;
-  st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, { dps: stats.dps, hp: stats.maxHp }, raidTier(st));
+  st.battle.vulnT = 0;
+  st.battle.vulnPct = 0;
+  st.battle.frozenT = 0;
+  st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, raidTier(st));
 }
 
 function enemyHit(st: GameState, stats: Stats) {
@@ -2446,7 +2349,7 @@ function enemyHit(st: GameState, stats: Stats) {
     return;
   }
   const taken = Math.max(1, Math.round(e.dmg * (0.9 + Math.random() * 0.2)
-    * (1 - mitigationVs(stats.armor, e.lvl ?? mobLevel(st.battle.zone, st.battle.wave, raidTier(st)), e.pierce ?? 0))));
+    * (1 - enemyDamageReduction(stats, e))));
   st.hero.hp -= taken;
   pushFx(st, `-${fmt(taken)}`, "hurt", 18 + Math.random() * 24, 62 + Math.random() * 12);
   // Талант «Авто-зелье»: при падении ниже 30% HP — глоток из рюкзака.
@@ -2500,7 +2403,7 @@ export function getMetric(s: GameState, key: string): number {
     case "runWins": return t.runWins ?? 0;
     case "clears": return Object.values(s.zoneClears || {}).reduce((a: number, n) => a + (n || 0), 0);
     case "tier": return Math.max(0, (s.expeditionDepth || 1) - 1);
-    case "portal": return Math.max(0, (s.portalDepth || 1) - 1);
+    case "portal": return s.portalCleared ?? Math.max(0, (s.portalDepth || 1) - 1);
     case "altar": return META.reduce((n, m) => n + (s.meta?.[m.id] || 0), 0);
     case "atlas": return atlasPointsSpent(s.atlas || {});
     case "prestige": return s.prestige?.count ?? 0;
@@ -2534,8 +2437,8 @@ export function newGame(): GameState {
     v: 1,
     hero: { classId: "mage", name: "Бродяга", level: 1, xp: 0, skillPoints: 1, gold: 100, gems: 10, potions: 2, hp: 95 },
     equip: { weapon: null, helm: null, amulet: null, armor: null, gloves: null, boots: null, ring1: null, ring2: null },
-    inv: [], skills: {}, passives: {},
-    battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, dotDps: 0, dotT: 0, skillT: 4, cds: {}, fx: [], statuses: [], log: [], paused: false, respawnT: 0, bossLocked: false, combo: 0 },
+    inv: [], skills: {}, skillEnhancements: {}, balanceVersion: BALANCE_VERSION, passives: {},
+    battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, frozenT: 0, skillT: 4, cds: {}, fx: [], statuses: [], log: [], paused: false, respawnT: 0, bossLocked: false, combo: 0 },
     zones: 1, bossDone: ZONES.map(() => false),
     totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, questsDone: 0, partyWins: 0, setPieces: 0, runWins: 0, blood: 0 },
     journal: { claimed: [] },
@@ -2548,7 +2451,7 @@ export function newGame(): GameState {
     weekly: emptyWeekly(),
     vip: 0,
     slotLevel: { weapon: 0, helm: 0, amulet: 0, armor: 0, gloves: 0, boots: 0, ring1: 0, ring2: 0 },
-    portalDepth: 1, expeditionDepth: 1, path: null, pathXp: 0, atlas: {}, party: null, autoSellRarities: {},
+    portalDepth: 1, portalCleared: 0, expeditionDepth: 1, path: null, pathXp: 0, atlas: {}, party: null, autoSellRarities: {},
     seasonal: { id: activeSeasonalEvent()?.id ?? "", points: 0, claimed: [] },
     run: newRun(),
     shards: 0,
@@ -2558,7 +2461,7 @@ export function newGame(): GameState {
     blood: 0,
     godstone: null,
     duel: newDuel(),
-    shopBuys: {}, lastSeen: Date.now(), uidSeq: 1, fxSeq: 1, toastSeq: 1,
+    shopBuys: {}, shop: newShop(), lastSeen: Date.now(), uidSeq: 1, fxSeq: 1, toastSeq: 1,
     // === НОВЫЕ СИСТЕМЫ ===
     prestige: { count: 0, essence: 0, bonuses: {}, talents: {} },
     bestiary: { entries: {}, collectionBonus: {} },
@@ -2584,9 +2487,7 @@ function startRunFrom(s: GameState, kind: "exp" | "portal", depth: number): Game
   st.run.maxHp = rs.maxHp;
   st.run.hp = rs.maxHp;
   st.run.active = true;
-  // Силы героя на старте: цена боя считается относительно билда, и без этого
-  // первая волна глубокого Портала была бы дешевле остальных.
-  st.run.enemy = spawnRunEnemy(1, kind, depth, { dps: rs.dps, hp: st.run.hp, armor: rs.armor }, abyssHeldDepth(st));
+  st.run.enemy = spawnRunEnemy(1, kind, depth);
   return st;
 }
 
@@ -2640,6 +2541,7 @@ const ACTION_GATE: Record<string, string> = {
   DUEL_SEARCH: "duel", DUEL_RANK_CLAIM: "duel",
   CLAIM_SEASON_TIER: "event",
   BATTLE_PASS_CLAIM_FREE: "battlepass", BATTLE_PASS_CLAIM_PREMIUM: "battlepass", BATTLE_PASS_BUY_PREMIUM: "battlepass",
+  TITLE_SET: "battlepass",
   GUILD_BOSS_START: "guildboss", GUILD_BOSS_ATTACK: "guildboss", GUILD_BOSS_CLAIM: "guildboss",
   TOURNAMENT_CLAIM_TIER: "tournament",
   SOCIAL_INVITE_FRIEND: "social",
@@ -2654,6 +2556,66 @@ const ACTION_GATE: Record<string, string> = {
   PET_UNLOCK: "pet", PET_EQUIP: "pet", PET_LEVEL_UP: "pet", PET_FEED: "pet", PET_STAR_UP: "pet",
   PRESTIGE_DO: "prestige", PRESTIGE_BUY_BONUS: "prestige", PRESTIGE_BUY_TALENT: "prestige",
 };
+
+/**
+ * Выдаёт подарок Боевого пропуска. Предмет, питомец и титул пишутся в сейв,
+ * поэтому «забрал уровень» и «получил подарок» обязаны быть одним шагом:
+ * прежний редьюсер начислял только золото и кристаллы, а остальные типы
+ * награды молча пропадали (премиум за 499 💎 не давал ничего).
+ */
+function grantBpReward(s: GameState, reward: typeof BATTLE_PASS_REWARDS_FREE[number] | typeof BATTLE_PASS_REWARDS_PREMIUM[number]): GameState {
+  const st: GameState = {
+    ...s, hero: { ...s.hero }, resources: { ...s.resources },
+    inv: [...s.inv], totals: { ...s.totals },
+  };
+  switch (reward.type) {
+    case "gold": st.hero.gold += reward.amount; st.totals.goldEarned += reward.amount; break;
+    case "gems": st.hero.gems += reward.amount; break;
+    case "potion": givePotions(st, reward.amount); break;
+    case "shards": st.shards = (st.shards || 0) + reward.amount; break;
+    case "stone": st.resources[reward.stone] = (st.resources[reward.stone] || 0) + reward.amount; break;
+    case "item": {
+      st.uidSeq += 1;
+      // minRarity == потолок: подарок пропуска детерминированный, а не лотерея.
+      const it = genItem(progressIlvl(st, 0), reward.rarity, st.hero.classId, getStats(s).luck, st.uidSeq, reward.slot, undefined, reward.rarity);
+      st.totals.items += 1;
+      if (it.rarity >= 4) st.totals.legendaries += 1;
+      if (st.inv.length >= INV_CAP) {
+        st.hero.gold += it.sell; st.totals.goldEarned += it.sell;
+        toast(st, `Рюкзак полон — ${it.name} продан за ${fmt(it.sell)} зол.`, "gold");
+      } else {
+        st.inv.push(it);
+        toast(st, `Подарок пропуска: ${it.name}`, "loot");
+      }
+      break;
+    }
+    case "pet": {
+      const owned = st.pet?.owned || [];
+      if (owned.includes(reward.id)) {
+        // Дубликат обязан что-то стоить, иначе уровень пропуска выглядит пустым.
+        st.hero.gems += 40; toast(st, `${reward.name} уже с тобой: +40 💎`, "gem");
+      } else {
+        st.pet = {
+          ...st.pet, unlocked: true, owned: [...owned, reward.id],
+          pets: { ...st.pet.pets, [reward.id]: st.pet.pets[reward.id] || { level: 1, xp: 0, stars: 0 } },
+        };
+        toast(st, `Подарок пропуска: питомец ${reward.name}`, "gem");
+      }
+      break;
+    }
+    case "title": {
+      const ownedT = st.titles?.owned || [];
+      if (ownedT.includes(reward.id)) {
+        st.hero.gems += 25; toast(st, `Титул «${reward.name}» уже есть: +25 💎`, "gem");
+      } else {
+        st.titles = { owned: [...ownedT, reward.id], active: st.titles?.active ?? reward.id };
+        toast(st, `Титул «${reward.name}» получен`, "gem");
+      }
+      break;
+    }
+  }
+  return st;
+}
 
 export function reducer(s: GameState, a: Action): GameState {
   const gate = ACTION_GATE[a.type];
@@ -2692,7 +2654,14 @@ export function reducer(s: GameState, a: Action): GameState {
     }
 
     case "SET_ZONE": {
-      if (a.zone >= s.zones || a.zone === s.battle.zone) return s;
+      if (a.zone >= s.zones) {
+        // Молчаливый отказ выглядел как сломанная кнопка (особенно после престижа,
+        // где проходки живут, а зоны откатываются).
+        const st0 = { ...s };
+        toast(st0, `«${ZONES[a.zone]?.name ?? "Зона"}» ещё закрыта: сначала зачисти предыдущие`, "warn");
+        return st0;
+      }
+      if (a.zone === s.battle.zone) return s;
       // Бездна — отдельный спуск, а не ещё одна зона по дороге: как только
       // зачисток довольно для открытия следующей, вход туда стоит проходки.
       if (a.zone === ABYSS_ZONE && abyssNeedsPass(s)) {
@@ -2706,16 +2675,16 @@ export function reducer(s: GameState, a: Action): GameState {
       const st = { ...s, wall: { deaths: 0, bestSeen: 0 }, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], statuses: [], log: [...s.battle.log] } };
       st.battle.zone = a.zone;
       st.battle.wave = 1;
-      st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.dotT = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
+      st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.vulnT = 0; st.battle.vulnPct = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
       st.battle.deathStreak = 0; st.battle.deathWave = 0; // другая зона — другая цена, память о «застревании» не переносим
-      st.battle.enemy = spawnEnemy(a.zone, 1, false, undefined, raidTier(st));
+      st.battle.enemy = spawnEnemy(a.zone, 1, false, raidTier(st));
       pushLog(st, a.zone === ABYSS_ZONE ? `Проходка сгорела: вы спустились в «${ZONES[a.zone].name}»` : `Вы вошли в «${ZONES[a.zone].name}»`);
       return st;
     }
 
     case "CAST": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!def || def.classId !== s.hero.classId) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
       const st = { ...s, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], log: [...s.battle.log] }, totals: { ...s.totals }, weekly: { ...s.weekly, claimed: [...s.weekly.claimed] } };
       if (s.hero.level < def.unlockLevel) { toast(st, `${def.name}: откроется на ${def.unlockLevel} уровне`, "warn"); return st; }
       if (!st.battle.enemy || st.battle.paused) return s;
@@ -2726,9 +2695,11 @@ export function reducer(s: GameState, a: Action): GameState {
       const stats = getStats(s);
       const lvl = s.skills[a.id] || 1;
       const hits = def.hits(lvl);
-      for (let i = 0; i < hits; i++) heroHit(st, stats, def.mult(lvl));
-      if (def.slow && st.battle.enemy) st.battle.enemyT = Math.max(0, st.battle.enemyT - 1);
-      if (def.dotPct && st.battle.enemy) poison(st.battle, stats.dmg * def.dotPct(lvl));
+      const killsBefore = st.totals.kills;
+      for (let i = 0; i < hits && st.totals.kills === killsBefore; i++) heroHit(st, stats, def.mult(lvl) * skillDamageMult(st, stats, def.id));
+      if (def.slow && st.battle.enemy && st.totals.kills === killsBefore) st.battle.enemyT = Math.max(0, st.battle.enemyT - 1);
+      if (def.freeze && st.battle.enemy && st.totals.kills === killsBefore) freeze(st.battle, def.freeze(lvl));
+      if (def.vuln && st.battle.enemy && st.totals.kills === killsBefore) vuln(st.battle, def.vuln(lvl) + (stats.vulnBonus || 0));
       pushLog(st, `${def.name}!`);
       return st;
     }
@@ -2748,7 +2719,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "EQUIP": {
       const it = s.inv.find(i => i.uid === a.uid);
-      if (!it) return s;
+      if (!it || it.isTool) return s;
       const st = { ...s, inv: s.inv.filter(i => i.uid !== a.uid), equip: { ...s.equip }, hero: { ...s.hero } };
       let slot: Slot = it.base as Slot;
       if (it.base === "ring") slot = ringTarget(s);
@@ -2778,7 +2749,7 @@ export function reducer(s: GameState, a: Action): GameState {
     }
 
     case "SELL_JUNK": {
-      const junk = s.inv.filter(i => !i.isTool && (i.rarity === 0 || !!s.autoSellRarities?.[String(i.rarity)]));
+      const junk = s.inv.filter(i => !i.isTool && !i.uniqueId && !s.runes?.gear[i.uid]?.runes.some(rune => rune.runeId) && (i.rarity === 0 || !!s.autoSellRarities?.[String(i.rarity)]));
       if (!junk.length) { const st = { ...s }; toast(st, "Подходящего хлама нет", "info"); return st; }
       const sum = junk.reduce((acc, i) => acc + itemSellValue(i), 0);
       const junkIds = new Set(junk.map(i => i.uid));
@@ -2801,28 +2772,34 @@ export function reducer(s: GameState, a: Action): GameState {
     case "BUY_SHOP": {
       const def = SHOP.find(x => x.id === a.id);
       if (!def) return s;
-      const buys = s.shopBuys[a.id] || 0;
-      const cost = shopCost(def, buys);
       const st = { ...s, hero: { ...s.hero }, shopBuys: { ...s.shopBuys }, totals: { ...s.totals }, inv: [...s.inv], battle: { ...s.battle, log: [...s.battle.log] } };
       const pay = def.currency === "gold" ? st.hero.gold : st.hero.gems;
-      if (pay < cost) { toast(st, def.currency === "gold" ? "Не хватает золота" : "Не хватает кристаллов", "warn"); return st; }
-      if (def.currency === "gold") st.hero.gold -= cost; else st.hero.gems -= cost;
-      st.shopBuys[a.id] = buys + 1;
+      if (pay < def.cost) { toast(st, def.currency === "gold" ? "Не хватает золота" : "Не хватает кристаллов", "warn"); return st; }
+      if (def.currency === "gold") st.hero.gold -= def.cost; else st.hero.gems -= def.cost;
+      st.shopBuys[a.id] = (st.shopBuys[a.id] || 0) + 1;
       if (def.kind === "potion") {
         givePotions(st, 1);
         toast(st, "Зелье куплено. Гоблин довольно хрюкнул", "gold");
       } else if (def.kind === "boost" && def.boost) {
-        const b = def.boost;
-        st.buffs = st.buffs.filter(x => x.id !== b.id);
-        const buff: Buff = b.id === "boost_gold"
-          ? { id: b.id, label: def.name, goldMult: b.mult, t: b.seconds }
-          : { id: b.id, label: def.name, xpMult: b.mult, t: b.seconds };
-        st.buffs.push(buff);
-        toast(st, `${def.name} активен 5 минут`, "gem");
-      } else {
-        const ilvl = autoIlvl(st.battle.zone, st.battle.wave, false) + 3;
+        applyBoost(st, def.boost.id, def.name, def.boost.mult, def.boost.seconds);
+      }
+      return st;
+    }
+
+    case "BUY_OFFER": {
+      const now = Date.now();
+      const base = syncShop(s, now);
+      const view = currentShopOffers(base, now);
+      const offer = view.offers.find(o => o.id === a.id);
+      if (!offer || view.bought.includes(offer.id)) return s;
+      const st = shopDraft(base);
+      const pay = offer.currency === "gold" ? st.hero.gold : st.hero.gems;
+      if (pay < offer.cost) { toast(st, offer.currency === "gold" ? "Не хватает золота" : "Не хватает кристаллов", "warn"); return st; }
+      if (offer.currency === "gold") st.hero.gold -= offer.cost; else st.hero.gems -= offer.cost;
+      st.shop.bought.push(offer.id);
+      if (offer.kind === "abyss") {
         st.uidSeq += 1;
-        const it = genItem(ilvl, def.minRarity ?? 0, st.hero.classId, getStats(s).luck, st.uidSeq);
+        const it = genItem(portalItemLevel(offer.depth ?? 1), 3, st.hero.classId, getStats(st).luck, st.uidSeq, undefined, offer.depth ?? 1);
         st.totals.items += 1;
         if (it.rarity === 4) st.totals.legendaries += 1;
         if (autoSellItem(st, it)) {
@@ -2833,16 +2810,57 @@ export function reducer(s: GameState, a: Action): GameState {
           toast(st, `Рюкзак полон — ${it.name} сразу продан`, "gold");
         } else {
           st.inv.push(it);
-          toast(st, `Из ларца: ${it.name}`, "loot");
+          toast(st, `С витрины: ${it.name}`, "loot");
         }
+      } else if (offer.kind === "potions") {
+        givePotions(st, offer.amount);
+        toast(st, `Куплено зелий: ${offer.amount}`, "gold");
+      } else if (offer.kind === "boost" && offer.boost) {
+        applyBoost(st, offer.boost.id, offer.name, offer.boost.mult, offer.boost.seconds);
+      } else if (offer.resource) {
+        st.resources[offer.resource] = (st.resources[offer.resource] || 0) + offer.amount;
+        toast(st, `Куплено: ${offer.name} ×${offer.amount}`, "gold");
       }
+      return st;
+    }
+
+    case "SHOP_REFRESH": {
+      const base = syncShop(s, Date.now());
+      const cost = shopRefreshCost(base.shop.refresh);
+      if (base.hero.gems < cost) { const st = shopDraft(base); toast(st, "Не хватает кристаллов", "warn"); return st; }
+      const st = shopDraft(base);
+      st.hero.gems -= cost;
+      st.shop.refresh += 1;
+      st.shop.bought = [];
+      toast(st, "Витрина обновлена", "gem");
+      return st;
+    }
+
+    case "UPGRADE_ITEM": {
+      const st = { ...s, hero: { ...s.hero }, resources: { ...s.resources }, inv: [...s.inv], equip: { ...s.equip }, battle: { ...s.battle, log: [...s.battle.log] } };
+      const slot = SLOTS.find(sl => s.equip[sl]?.uid === a.uid);
+      const idx = slot ? -1 : st.inv.findIndex(i => i.uid === a.uid);
+      const item = slot ? st.equip[slot]! : idx >= 0 ? st.inv[idx] : undefined;
+      if (!item || item.isTool) return s;
+      const plus = item.plus ?? 0;
+      if (plus >= ITEM_PLUS_MAX) { toast(st, "Предмет уже на максимальной точке", "info"); return st; }
+      const sparks = itemPlusSparks(plus);
+      const gold = itemPlusGold(plus);
+      if ((st.resources[SPARK_KEY] || 0) < sparks) { toast(st, "Не хватает Искр Пустоты", "warn"); return st; }
+      if (st.hero.gold < gold) { toast(st, "Не хватает золота", "warn"); return st; }
+      st.resources[SPARK_KEY] -= sparks;
+      st.hero.gold -= gold;
+      const next: Item = { ...item, plus: plus + 1 };
+      if (slot) st.equip[slot] = next; else st.inv[idx] = next;
+      toast(st, `${item.name} +${plus + 1}`, "gem");
       return st;
     }
 
     case "LEVEL_SKILL": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!def) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path) || s.hero.level < def.unlockLevel) return s;
       const lvl = s.skills[a.id] || 1;
+      if (lvl >= SKILL_LEVEL_CAP) return s;
       const cost = skillCost(lvl);
       const st = { ...s, hero: { ...s.hero }, skills: { ...s.skills } };
       if (s.hero.gold < cost) { toast(st, "Не хватает золота", "warn"); return st; }
@@ -2856,6 +2874,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const def = PASSIVES.find(p => p.id === a.id);
       if (!def) return s;
       if (def.classId && def.classId !== s.hero.classId) return s;
+      if (def.path && def.path !== s.path) return s;
       const rank = s.passives[a.id] || 0;
       const st = { ...s, hero: { ...s.hero }, passives: { ...s.passives } };
       if (rank >= def.max) return s;
@@ -2870,9 +2889,15 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!def) return s;
       // Проверяем ресурсы
       for (const m of def.mats) if ((s.resources[m.type] || 0) < m.amount) { toast({ ...s }, "Не хватает ресурсов", "warn"); return s; }
-      const st = { ...s, hero: { ...s.hero }, resources: { ...s.resources }, inv: [...s.inv], totals: { ...s.totals }, slotLevel: { ...s.slotLevel }, battle: { ...s.battle, log: [...s.battle.log] }, runes: { gear: s.runes.gear, inventory: s.runes.inventory } };
-      for (const m of def.mats) st.resources[m.type] -= m.amount;
+      const daily = s.daily.date === todayStr() ? s.daily
+        : { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 };
+      const st: GameState = { ...s, daily: { ...daily }, hero: { ...s.hero }, resources: { ...s.resources }, inv: [...s.inv], totals: { ...s.totals }, slotLevel: { ...s.slotLevel }, battle: { ...s.battle, log: [...s.battle.log] }, runes: { gear: s.runes.gear, inventory: s.runes.inventory } };
       const r = def.result;
+      if (r.kind === "gem" && (st.daily.craftGems || 0) + (r.value ?? 0) > CRAFT_GEM_DAILY_CAP) {
+        toast(st, `Лимит конвертации: ${CRAFT_GEM_DAILY_CAP} кристаллов в сутки`, "warn");
+        return st;
+      }
+      for (const m of def.mats) st.resources[m.type] -= m.amount;
       if (r.kind === "potion") {
         const added = givePotions(st, r.value ?? 1);
         if (added) toast(st, `Создано: ${added} зелий`, "gold");
@@ -2882,6 +2907,7 @@ export function reducer(s: GameState, a: Action): GameState {
         toast(st, `Выручка: ${r.value} золота`, "gold");
       } else if (r.kind === "gem") {
         st.hero.gems += r.value ?? 0;
+        st.daily.craftGems = (st.daily.craftGems || 0) + (r.value ?? 0);
         toast(st, `Получено: ${r.value} кристаллов`, "gem");
       } else if (r.kind === "stone") {
         const idx = r.value ?? 0;
@@ -2915,7 +2941,7 @@ export function reducer(s: GameState, a: Action): GameState {
       } else if (r.kind === "item") {
         const ilvl = autoIlvl(st.battle.zone, st.battle.wave, false) + (r.ilvlBonus ?? 0);
         st.uidSeq += 1;
-        const it = genItem(ilvl, r.minRarity ?? 0, st.hero.classId, getStats(s).luck, st.uidSeq);
+        const it = genItem(ilvl, r.minRarity ?? 0, st.hero.classId, getStats(s).luck, st.uidSeq, undefined, undefined, RARITY_SOURCE_CAP.shop);
         st.totals.items += 1;
         if (it.rarity === 4) st.totals.legendaries += 1;
         if (st.inv.length >= INV_CAP) {
@@ -2944,7 +2970,7 @@ export function reducer(s: GameState, a: Action): GameState {
         const ilvl = autoIlvl(st.battle.zone, st.battle.wave, false) + (r.ilvlBonus ?? 0);
         st.uidSeq += 1;
         const base: BaseSlot = slot === "ring1" || slot === "ring2" ? "ring" : slot;
-        const it = genItem(ilvl, r.minRarity ?? 0, st.hero.classId, getStats(s).luck, st.uidSeq, base);
+        const it = genItem(ilvl, r.minRarity ?? 0, st.hero.classId, getStats(s).luck, st.uidSeq, base, undefined, RARITY_SOURCE_CAP.shop);
         st.totals.items += 1;
         if (it.rarity === 4) st.totals.legendaries += 1;
         if (st.inv.length >= INV_CAP) {
@@ -3014,7 +3040,7 @@ export function reducer(s: GameState, a: Action): GameState {
       // Смена тира обнуляет прогресс пробега: зачёт идёт тому тиру, который выбран.
       st.campaign = { ...st.campaign, raid: tier, raidZoneKills: {} };
       toast(st, tier ? `Поход ${tier}: тварь жирнее, злее и дроет шмот выше` : "Поход выключен — обычная ферма", tier ? "gem" : "warn");
-      st.battle = { ...st.battle, enemy: st.battle.enemy ? spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, undefined, tier) : null };
+      st.battle = { ...st.battle, enemy: st.battle.enemy ? spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, tier) : null };
       return st;
     }
 
@@ -3175,7 +3201,7 @@ export function reducer(s: GameState, a: Action): GameState {
     case "RUN_CAST": {
       if (!s.run.active || !s.run.enemy || s.modal) return s;
       const def = SKILLS.find(k => k.id === a.id);
-      if (!def || def.classId !== s.hero.classId) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
       if (s.hero.level < def.unlockLevel) return s;
       if ((s.run.cds[a.id] || 0) > 0) return s;
       const st: GameState = { ...s, run: { ...s.run, cds: { ...s.run.cds } }, totals: { ...s.totals } };
@@ -3184,9 +3210,11 @@ export function reducer(s: GameState, a: Action): GameState {
       st.weekly.casts += 1;
       const rs = runStats(s);
       const lvl = s.skills[a.id] || 1;
-      for (let i = 0; i < def.hits(lvl); i++) runHeroHit(st, def.mult(lvl));
-      if (def.slow && st.run.enemy) st.run.enemyT = Math.max(0, st.run.enemyT - 1);
-      if (def.dotPct && st.run.enemy) poison(st.run, rs.dmg * def.dotPct(lvl));
+      const castWave = st.run.wave;
+      for (let i = 0; i < def.hits(lvl) && st.run.active && st.run.wave === castWave; i++) runHeroHit(st, def.mult(lvl) * skillDamageMult(st, rs, def.id));
+      if (def.slow && st.run.enemy && st.run.wave === castWave) st.run.enemyT = Math.max(0, st.run.enemyT - 1);
+      if (def.freeze && st.run.enemy && st.run.wave === castWave) freeze(st.run, def.freeze(lvl));
+      if (def.vuln && st.run.enemy && st.run.wave === castWave) vuln(st.run, def.vuln(lvl) + (rs.vulnBonus || 0));
       return st;
     }
 
@@ -3201,7 +3229,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (st.run.hp >= rs.maxHp) return s;
       st.hero.potions -= 1;
       st.run.potUses = used + 1;
-      st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.45 * abyssSustain(st));
+      st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.45);
       st.totals.potions += 1;
       return st;
     }
@@ -3286,7 +3314,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "DUEL_CAST": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!def || def.classId !== s.hero.classId) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
       const st = { ...s, duel: { ...s.duel, cds: { ...s.duel.cds }, fx: [...s.duel.fx], log: [...s.duel.log] } };
       if (st.duel.state !== "fight" || !st.duel.foe) return s;
       if (s.hero.level < def.unlockLevel || (st.duel.cds[a.id] || 0) > 0) return s;
@@ -3296,7 +3324,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const hits = def.hits(lvl);
       for (let i = 0; i < hits; i++) {
         const isCrit = Math.random() * 100 < stats.crit;
-        let dmg = stats.dmg * def.mult(lvl) * (0.9 + Math.random() * 0.2) * (1 + stats.extraSkillDamagePct / 100);
+        let dmg = stats.dmg * def.mult(lvl) * (0.9 + Math.random() * 0.2) * skillDamageMult(st, stats, def.id) * vulnMult(st.duel);
         if (isCrit) dmg *= stats.critDmg / 100;
         const d = Math.max(1, Math.round(dmg));
         st.duel.foe = { ...st.duel.foe, hp: st.duel.foe.hp - d };
@@ -3304,7 +3332,8 @@ export function reducer(s: GameState, a: Action): GameState {
         duelFx(st, fmt(d), isCrit ? "crit" : "dmg", 55 + Math.random() * 30, 25 + Math.random() * 30);
       }
       if (def.slow) st.duel.foeT = Math.max(0, st.duel.foeT - 1);
-      if (def.dotPct) poison(st.duel, stats.dmg * def.dotPct(lvl));
+      if (def.freeze) freeze(st.duel, def.freeze(lvl));
+      if (def.vuln) vuln(st.duel, def.vuln(lvl) + (stats.vulnBonus || 0));
       st.duel.log = [`Ваш «${def.name}» попадает в цель!`, ...st.duel.log].slice(0, 5);
       if (st.duel.foe.hp <= 0) return duelFinish(st, true);
       return st;
@@ -3334,7 +3363,7 @@ export function reducer(s: GameState, a: Action): GameState {
       st.battle.heroT = 0;
       st.battle.enemyT = 0;
       const power = getStats(st);
-      st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, false, { dps: power.dps, hp: power.maxHp }, raidTier(st));
+      st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, false, raidTier(st));
       pushLog(st, "Босс призван! Он недоволен, что его разбудили");
       return st;
     }
@@ -3344,9 +3373,14 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!def) return s;
       if (def.classId !== s.hero.classId) return s;
       if (s.path === a.id) return s;
-      const st = { ...s };
+      const st = { ...s, skills: { ...s.skills } };
       toast(st, s.path ? `Восхождение сменено на «${def.name}»` : `Выбрано восхождение «${def.name}»`, "gem");
       st.path = a.id;
+      // Эксклюзив пути стартует с ранга скилла, который он вытесняет: выбор
+      // «Пироманта» не должен ронять урон накачанного «Ледяного раскола».
+      for (const k of skillsFor(def.classId, a.id)) {
+        if (k.path && k.replaces && !st.skills[k.id]) st.skills[k.id] = Math.max(1, st.skills[k.replaces] || 1);
+      }
       return st;
     }
 
@@ -3395,6 +3429,71 @@ export function reducer(s: GameState, a: Action): GameState {
       // Считаем только после подтверждённого показа: награда одна на ролик, а общий
       // бюджет закрывает и спам кнопки, и перебор по списку слотов.
       if (used >= slot.daily || total >= AD_DAILY_TOTAL) return s;
+
+      /* Слоты без валютной награды. Потолок у каждого берётся из AD_SLOTS, а
+         сундук вообще не принимает предмет от клиента: вещь генерируется здесь,
+         иначе блоб сейва стал бы способом выдать себе любой аффикс. */
+      if (a.kind === "revive") {
+        if (!(s.battle.respawnT > 0)) return s;
+        const st0: GameState = {
+          ...s, hero: { ...s.hero }, battle: { ...s.battle },
+          adClaims: { day, kinds: { ...claims, revive: used + 1 } },
+        };
+        st0.battle.respawnT = 0;
+        st0.battle.deathStreak = 0;
+        st0.hero.hp = Math.max(1, Math.round(getStats(st0).maxHp * 0.5));
+        toast(st0, "Ролик досмотрен: герой встал и готов драться", "gem");
+        return st0;
+      }
+      if (a.kind === "bp_xp" || a.kind === "craft_mats" || a.kind === "chest") {
+        const st1: GameState = {
+          ...s, hero: { ...s.hero }, totals: { ...s.totals }, resources: { ...s.resources },
+          inv: [...s.inv], battlePass: { ...s.battlePass },
+          adClaims: { day, kinds: { ...claims, [a.kind]: used + 1 } },
+        };
+        if (a.kind === "bp_xp") {
+          gainBattlePass(st1, Math.max(0, Math.min(slot.bpXp || 0, Math.round(Number(a.bpXp) || 0))));
+        }
+        if (a.kind === "craft_mats") {
+          const allowed = slot.mats || {};
+          const got = a.mats || {};
+          for (const key of Object.keys(allowed)) {
+            const add = Math.max(0, Math.min(allowed[key] || 0, Math.round(Number(got[key]) || 0)));
+            if (add > 0) st1.resources[key] = (st1.resources[key] || 0) + add;
+          }
+          toast(st1, "Ролик досмотрен: материалы в мастерской", "loot");
+        }
+        if (a.kind === "chest" && slot.chest) {
+          st1.uidSeq += 1;
+          const it = genItem(progressIlvl(st1, slot.chest.ilvlBonus), slot.chest.minRarity, st1.hero.classId, getStats(s).luck, st1.uidSeq, undefined, undefined, slot.chest.cap);
+          st1.totals.items += 1;
+          if (it.rarity === 4) st1.totals.legendaries += 1;
+          if (st1.inv.length >= INV_CAP) {
+            st1.hero.gold += it.sell; st1.totals.goldEarned += it.sell;
+            toast(st1, `Рюкзак полон — ${it.name} продан`, "gold");
+          } else {
+            st1.inv.push(it);
+            toast(st1, `Из сундука: ${it.name}`, "loot");
+          }
+        }
+        return st1;
+      }
+      if (a.kind === "spark" || a.kind === "shop_refresh") {
+        const st2: GameState = {
+          ...s, hero: { ...s.hero }, resources: { ...s.resources },
+          shop: { ...(s.shop ?? newShop()) },
+          adClaims: { day, kinds: { ...claims, [a.kind]: used + 1 } },
+        };
+        if (a.kind === "spark") {
+          st2.resources[SPARK_KEY] = (st2.resources[SPARK_KEY] || 0) + (slot.sparks || 1);
+          toast(st2, "Ролик досмотрен: +1 Искра Пустоты", "gem");
+        } else {
+          const period = shopPeriod(Date.now());
+          st2.shop = { ...st2.shop, period, refresh: st2.shop.period === period ? st2.shop.refresh + 1 : 1, bought: [] };
+          toast(st2, "Ролик досмотрен: витрина обновлена", "gem");
+        }
+        return st2;
+      }
       let gold = 0;
       let xp = 0;
       let potions = 0;
@@ -3462,7 +3561,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (r.box) {
         const ilvl = autoIlvl(st.battle.zone, st.battle.wave, false) + 6;
         st.uidSeq += 1;
-        const it = genItem(ilvl, r.box.minRarity, st.hero.classId, getStats(st).luck, st.uidSeq);
+        const it = genItem(ilvl, r.box.minRarity, st.hero.classId, getStats(st).luck, st.uidSeq, undefined, undefined, RARITY_SOURCE_CAP.shop);
         st.totals.items += 1;
         if (it.rarity === 4) st.totals.legendaries += 1;
         if (st.inv.length >= INV_CAP) { st.hero.gold += it.sell; st.totals.goldEarned += it.sell; toast(st, `Рюкзак полон — ${it.name} продан`, "gold"); }
@@ -3477,11 +3576,11 @@ export function reducer(s: GameState, a: Action): GameState {
     case "DISMISS_TOAST": return { ...s, toasts: s.toasts.filter(t => t.id !== a.id) };
     case "RESET": {
       try { const k = getSaveKey(); if (k) localStorage.removeItem(k); } catch { /* noop */ }
-      const fresh = newGame();
-      // Явный сброс: помечаем, чтобы сервер разрешил пустой сейв перезаписать
-      // существующий прогресс (обход защиты от случайного затирания).
-      fresh.meta = { ...(fresh.meta || {}), cloudReset: Date.now() };
-      return fresh;
+      // Перенос «поверх облака» объявляет сервер: пустой сейв он примет только
+      // после удаления персонажа (облако уже пусто) или по одноразовому nonce из
+      // /api/state/reset-intent. Флаг в состоянии для этого не нужен — и не должен
+      // жить в блобе, иначе это была бы привилегия, которую игрок выдаёт себе сам.
+      return newGame();
     }
     
     // === НОВЫЕ ДЕЙСТВИЯ ===
@@ -3641,9 +3740,9 @@ export function reducer(s: GameState, a: Action): GameState {
       
       const stats = getStats(s);
       const isCrit = Math.random() * 100 < stats.crit;
-      // stats.dmg уже включает dmgPct из getStats, а critDmg — это и есть
-      // множитель урона (150% = ×1.5): и здесь, и в обычном бою считаем одинаково.
-      const damage = Math.round(stats.dmg * GUILD_BOSS_CONFIG_UPDATED.playerDamageMultiplier * (isCrit ? stats.critDmg / 100 : 1));
+      const target = { lvl: gb.level, armor: gb.level * 10, resist: Math.min(32, gb.level * 2) };
+      const damage = Math.round(damageToEnemy(stats.dmg * (isCrit ? stats.critDmg / 100 : 1),
+        stats, target, heroDamageType(s.hero.classId)) * GUILD_BOSS_CONFIG_UPDATED.playerDamageMultiplier);
       const newHp = Math.max(0, gb.hp - damage);
       const newPersonalDamage = gb.personalDamage + damage;
       const newGuildDamage = gb.guildDamage + damage;
@@ -3740,7 +3839,7 @@ export function reducer(s: GameState, a: Action): GameState {
       if (Math.random() < 0.1) {
         // ilvl по шкале прогресса: раньше сюда попадал сам номер рейда, и
         // легендарка с босса на 450к хп выходила уровнем 3-5.
-        const newItem = genItem(progressIlvl(s, (gb.level || 1) * 4), 4, s.hero.classId as ClassId, getStats(s).luck, s.uidSeq);
+        const newItem = genItem(progressIlvl(s, (gb.level || 1) * 4), 4, s.hero.classId as ClassId, getStats(s).luck, s.uidSeq, undefined, undefined, RARITY_SOURCE_CAP.raid);
         if (newItem) {
           newState.inv = [...newState.inv, newItem];
           toast(newState, `Награда рейда: ${newItem.name}!`, "gem");
@@ -3754,19 +3853,14 @@ export function reducer(s: GameState, a: Action): GameState {
       const reward = BATTLE_PASS_REWARDS_FREE.find(r => r.tier === a.tier);
       if (!reward || s.battlePass.claimedFree.includes(a.tier)) return s;
       if (s.battlePass.level < a.tier) return s;
-      let newState = { ...s, battlePass: { ...s.battlePass, claimedFree: [...s.battlePass.claimedFree, a.tier] } };
-      if (reward.type === "gold") newState.hero = { ...newState.hero, gold: newState.hero.gold + (reward.amount || 0) };
-      if (reward.type === "gems") newState.hero = { ...newState.hero, gems: newState.hero.gems + (reward.amount || 0) };
-      return newState;
+      return grantBpReward({ ...s, battlePass: { ...s.battlePass, claimedFree: [...s.battlePass.claimedFree, a.tier] } }, reward);
     }
     
     case "BATTLE_PASS_CLAIM_PREMIUM": {
       const reward = BATTLE_PASS_REWARDS_PREMIUM.find(r => r.tier === a.tier);
       if (!reward || !s.battlePass.premium || s.battlePass.claimedPremium.includes(a.tier)) return s;
       if (s.battlePass.level < a.tier) return s;
-      let newState = { ...s, battlePass: { ...s.battlePass, claimedPremium: [...s.battlePass.claimedPremium, a.tier] } };
-      if (reward.type === "gems") newState.hero = { ...newState.hero, gems: newState.hero.gems + (reward.amount || 0) };
-      return newState;
+      return grantBpReward({ ...s, battlePass: { ...s.battlePass, claimedPremium: [...s.battlePass.claimedPremium, a.tier] } }, reward);
     }
     
     case "BATTLE_PASS_BUY_PREMIUM": {
@@ -3778,6 +3872,13 @@ export function reducer(s: GameState, a: Action): GameState {
       };
     }
     
+    case "TITLE_SET": {
+      const ownedTitles = s.titles?.owned || [];
+      if (a.id !== null && !ownedTitles.includes(a.id)) return s;
+      if ((s.titles?.active ?? null) === a.id) return s;
+      return { ...s, titles: { owned: ownedTitles, active: a.id } };
+    }
+
     case "PET_UNLOCK": {
       const pet = PETS.find(p => p.id === a.petId);
       if (!pet || s.pet.owned.includes(a.petId)) return s;
@@ -4055,37 +4156,31 @@ function runTick(s: GameState, dt: number): GameState {
   if (!R.enemy || !R.active) return st;
   const rs = runStats(st);
   // Давление Бездны глушит лечение: без этого реген оплачивает любую глубину.
-  const sustain = abyssSustain(st);
-  if (rs.regen > 0) R.hp = Math.min(rs.maxHp, R.hp + rs.maxHp * rs.regen / 100 * sustain * dt);
+  if (rs.regen > 0) R.hp = Math.min(rs.maxHp, R.hp + rs.maxHp * rs.regen / 100 * dt);
 
-  if (R.dotT > 0 && R.enemy) {
-    R.dotT = Math.max(0, R.dotT - dt);
-    R.enemy = { ...R.enemy, hp: R.enemy.hp - R.dotDps * dt };
-    // Смерть от яда — та же граница волны, что и убийство скилом: остаток тика
-    // не должен добивать уже следующую волну.
-    if (R.enemy.hp <= 0) { runKill(st); return st; }
-  }
+  if (R.vulnT > 0) { R.vulnT = Math.max(0, R.vulnT - dt); if (R.vulnT <= 0) R.vulnPct = 0; }
 
   R.heroT += rs.as * dt;
   while (R.heroT >= 1 && R.enemy && R.active && !st.modal) { R.heroT -= 1; runHeroHit(st, 1); }
-  if (R.enemy && R.active) {
+  if (R.frozenT > 0) R.frozenT = Math.max(0, R.frozenT - dt);
+  if (R.enemy && R.active && R.frozenT <= 0) {
     R.enemyT += R.enemy.as * dt;
     while (R.enemyT >= 1 && R.enemy && R.active && !st.modal) { R.enemyT -= 1; runEnemyHit(st); }
   }
   // авто-каст скила (пассивные скилы — применяются сами, сразу как вышли из КД)
   if (R.enemy && R.active && !st.modal) {
-    for (const def of SKILLS) {
-      if (def.classId !== st.hero.classId) continue;
+    for (const def of skillsFor(st.hero.classId, st.path)) {
       if (st.hero.level < def.unlockLevel) continue;
       if ((R.cds[def.id] || 0) > 0) continue;
       R.cds[def.id] = def.cd * (1 - rs.cooldownPct / 100);
       st.totals.casts += 1;
       st.weekly.casts += 1;
       const lvl = st.skills[def.id] || 1;
-      const dmg = Math.max(1, Math.round(rs.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * (1 + rs.extraSkillDamagePct / 100)));
+      const dmg = Math.max(1, Math.round(damageToEnemy(rs.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * skillDamageMult(st, rs, def.id) * vulnMult(R), rs, R.enemy, heroDamageType(st.hero.classId))));
       R.enemy = { ...R.enemy, hp: R.enemy.hp - dmg };
       if (def.slow) R.enemyT = Math.max(0, R.enemyT - 1);
-      if (def.dotPct) poison(R, rs.dmg * def.dotPct(lvl));
+      if (def.freeze) freeze(R, def.freeze(lvl));
+      if (def.vuln) vuln(R, def.vuln(lvl) + (rs.vulnBonus || 0));
       // Смерть цели — граница волны: runKill обнуляет heroT/enemyT и спавнит
       // следующего врага. На последней волне он
       // оставляет R.enemy === null, и следующий каст этого же тика читал
@@ -4149,7 +4244,10 @@ function tick(s: GameState, dt: number): GameState {
         
         // Расчет крита
         const isCrit = Math.random() * 100 < gbStats.crit;
-        const damage = Math.round(gbStats.dmg * dmgMult * (isCrit ? gbStats.critDmg / 100 : 1));
+        const target = { lvl: updated.level, armor: updated.level * 10, resist: Math.min(32, updated.level * 2) };
+        const direct = damageToEnemy(gbStats.dmg * (isCrit ? gbStats.critDmg / 100 : 1), gbStats, target, heroDamageType(st.hero.classId));
+        const periodic = getSkillDps(st, gbStats, target);
+        const damage = Math.round((direct + periodic / gbStats.as) * dmgMult);
         
         updated.hp = Math.max(0, updated.hp - damage);
         updated.personalDamage += damage;
@@ -4242,7 +4340,7 @@ function farmTick(s: GameState, dt: number): GameState {
       ...s,
       battle: {
         ...s.battle,
-        enemy: spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked, { dps: power.dps, hp: power.maxHp }, raidTier(s)),
+        enemy: spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked, raidTier(s)),
         heroT: 0,
         enemyT: 0,
       },
@@ -4301,7 +4399,7 @@ function farmTick(s: GameState, dt: number): GameState {
       const back = Math.max(1, Math.min(DEATH_WAVE_ROLLBACK, Math.ceil(B.wave * 0.15)));
       B.wave = Math.max(1, B.wave - back);
       const revived = getStats(st);
-      B.enemy = spawnEnemy(B.zone, B.wave, false, { dps: revived.dps, hp: revived.maxHp }, raidTier(st));
+      B.enemy = spawnEnemy(B.zone, B.wave, false, raidTier(st));
       st.hero.hp = revived.maxHp;
       noteWall(st, oldWave);
       if (B.wave < oldWave) {
@@ -4319,40 +4417,37 @@ function farmTick(s: GameState, dt: number): GameState {
   if (stats.regen > 0) st.hero.hp = Math.min(stats.maxHp, st.hero.hp + (stats.maxHp * stats.regen / 100) * dt);
 
   // Одна смерть за тик. killEnemy тут же спавнит следующую тварь, и без этой
-  // границы остаток того же тика — геройский удар, скил, яд — дожимал бы уже
+  // границы остаток того же тика — геройский удар, скил, уязвимость — дожимал бы уже
   // нового моба: на глаз это выглядит так, будто сильный удар забрал следующую
   // волну. Накопленное не теряется, а отстреливает в следующем тике (100 мс).
   const killsAtStart = st.totals.kills;
   const sameKillWindow = () => st.totals.kills === killsAtStart;
 
-  if (B.dotT > 0 && B.enemy && sameKillWindow()) {
-    B.dotT = Math.max(0, B.dotT - dt);
-    B.enemy = { ...B.enemy, hp: B.enemy.hp - B.dotDps * dt };
-    if (B.enemy.hp <= 0) killEnemy(st, stats);
-  }
+  if (B.vulnT > 0) { B.vulnT = Math.max(0, B.vulnT - dt); if (B.vulnT <= 0) B.vulnPct = 0; }
   if (B.enemy && !B.paused && sameKillWindow()) {
     B.heroT += stats.as * dt;
     while (B.heroT >= 1 && B.enemy && !B.paused && sameKillWindow()) { B.heroT -= 1; heroHit(st, stats, 1); }
   }
-  if (B.enemy && !B.paused) {
+  if (B.frozenT > 0) B.frozenT = Math.max(0, B.frozenT - dt);
+  if (B.enemy && !B.paused && B.frozenT <= 0) {
     B.enemyT += B.enemy.as * dt;
     while (B.enemyT >= 1 && B.enemy && !B.paused) { B.enemyT -= 1; enemyHit(st, stats); }
   }
 
   // авто-каст скила (пассивные скилы — применяются сами, сразу как вышли из КД)
   if (B.enemy && !B.paused && sameKillWindow()) {
-    for (const def of SKILLS) {
-      if (def.classId !== st.hero.classId) continue;
+    for (const def of skillsFor(st.hero.classId, st.path)) {
       if (st.hero.level < def.unlockLevel) continue;
       if ((B.cds[def.id] || 0) > 0) continue;
       B.cds[def.id] = def.cd * (1 - stats.cooldownPct / 100);
       st.totals.casts += 1;
       st.weekly.casts += 1;
       const lvl = st.skills[def.id] || 1;
-      const dmg = Math.max(1, Math.round(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * (1 + stats.extraSkillDamagePct / 100)));
+      const dmg = Math.max(1, Math.round(damageToEnemy(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * skillDamageMult(st, stats, def.id) * vulnMult(B), stats, B.enemy, heroDamageType(st.hero.classId))));
       B.enemy = { ...B.enemy, hp: B.enemy.hp - dmg };
       if (def.slow && B.enemy) B.enemyT = Math.max(0, B.enemyT - 1);
-      if (def.dotPct && B.enemy) poison(B, stats.dmg * def.dotPct(lvl));
+      if (def.freeze && B.enemy) freeze(B, def.freeze(lvl));
+      if (def.vuln && B.enemy) vuln(B, def.vuln(lvl) + (stats.vulnBonus || 0));
       pushLog(st, `«${def.name}» — ${fmt(dmg)} урона`);
       if (B.enemy.hp <= 0) { killEnemy(st, stats); break; }
     }
@@ -4366,12 +4461,8 @@ export function saveGame(s: GameState, vkUserId?: number) {
   if (!key) return;
   try {
     const persistModal = s.modal?.t === "class" || s.modal?.t === "activity" ? s.modal : null;
-    // cloudReset в локальной копии не переживает перезагрузку намеренно: это
-    // одноразовая инструкция серверу. Осев в сейве, она превращала каждый
-    // последующий автосейв в «перенос» — окно по возрасту аккаунта вместо окна
-    // догона и полное отсутствие отказов по дельте.
     const persistedMeta: Record<string, number> = Object.fromEntries(
-      Object.entries({ ...s.meta, savedAt: Date.now() }).filter(([k]) => k !== "cloudReset"));
+      Object.entries({ ...s.meta, savedAt: Date.now() }));
     localStorage.setItem(key, JSON.stringify({ ...s, lastSeen: Date.now(), meta: persistedMeta, toasts: [], modal: persistModal }));
   } catch (e) {
     // Квота localStorage исчерпана или хранилище отключено (приватный режим):
@@ -4397,8 +4488,20 @@ export function migrateState(input: GameState): GameState {
   // набором, поэтому режем аффиксы и у сохранённых вещей. ilvl не трогаем:
   // престиж роняет уровень, и «лишний» ilvl под него был бы потерей лута.
   if (!s.inv) s.inv = [];
-  s.inv = s.inv.map(item => clampItemAffixes({ ...item, sell: itemSellValue(item) }));
-  if (!s.skills) s.skills = {};
+  // Имена старых предметов собирались без согласования прилагательного с
+  // существительным («Пустотный мантия») и без учёта класса героя — чиним при
+  // загрузке, идемпотентно.
+  const nameClass = s.hero?.classId ?? ref.hero.classId;
+  s.inv = s.inv.map(item => fixItemName(clampItemAffixes({ ...item, sell: itemSellValue(item) }), nameClass));
+  s.skills = Object.fromEntries(SKILLS.filter(def => Number.isFinite(s.skills?.[def.id]) && s.skills[def.id] > 0)
+    .map(def => [def.id, Math.min(SKILL_LEVEL_CAP, Math.floor(s.skills[def.id]))]));
+  // Сейвы, где восхождение выбрано до появления эксклюзивных скиллов: новый
+  // скилл получает ранг того, что он заменяет, иначе апдейт обнулил бы билд.
+  for (const def of skillsFor(s.hero?.classId ?? ref.hero.classId, s.path)) {
+    if (def.path && def.replaces && !s.skills[def.id]) s.skills[def.id] = Math.max(1, s.skills[def.replaces] || 1);
+  }
+  s.skillEnhancements = Object.fromEntries(SKILLS.filter(def => Number.isFinite(s.skillEnhancements?.[def.id]) && s.skillEnhancements![def.id] > 0)
+    .map(def => [def.id, Math.min(SKILL_ENHANCE_CAP, Math.floor(s.skillEnhancements![def.id]))]));
   if (!s.passives) s.passives = {};
   // Ранг не выше PASSIVES[].max: getStats этот потолок держит, но в сейве иначе
   // навсегда остаётся 1000, и любой подсчёт «сколько рангов вложено» врёт.
@@ -4409,7 +4512,7 @@ export function migrateState(input: GameState): GameState {
   if (!s.equip) s.equip = ref.equip;
   for (const slot of SLOTS) {
     const item = s.equip[slot];
-    if (item) s.equip[slot] = clampItemAffixes({ ...item, sell: itemSellValue(item) });
+    if (item) s.equip[slot] = fixItemName(clampItemAffixes({ ...item, sell: itemSellValue(item) }), nameClass);
   }
   if (!s.totals) s.totals = { ...ref.totals };
   if (!s.hero) s.hero = { ...ref.hero };
@@ -4511,14 +4614,33 @@ export function migrateState(input: GameState): GameState {
   if (!s.wall || typeof s.wall !== "object") s.wall = { deaths: 0, bestSeen: 0 };
   s.wall = { deaths: Math.max(0, int(s.wall.deaths, 0)), bestSeen: Math.max(0, int(s.wall.bestSeen, 0)) };
   s.portalDepth = Math.min(PORTAL_MAX_DEPTH, Math.max(1, int(s.portalDepth, 1)));
+  s.portalCleared = Math.min(PORTAL_MAX_DEPTH, Math.max(0, int(input.portalCleared, s.portalDepth - 1)));
   s.expeditionDepth = Math.min(EXPEDITION_MAX_TIER, Math.max(1, int(s.expeditionDepth, 1)));
   s.pathXp = Math.max(0, int(s.pathXp, 0));
   s.vip = Math.min(VIP_LEVELS.length - 1, Math.max(0, int(s.vip, 0)));
   s.godstone = s.godstone == null ? null : Math.max(0, int(s.godstone, 0));
   s.lastSeen = num(s.lastSeen, Date.now());
   for (const k of Object.keys(s.totals) as (keyof typeof s.totals)[]) s.totals[k] = Math.max(0, int(s.totals[k], 0));
-  s.daily = { ...s.daily, kills: Math.max(0, int(s.daily.kills, 0)), bosses: Math.max(0, int(s.daily.bosses, 0)), gold: Math.max(0, int(s.daily.gold, 0)), resources: Math.max(0, int(s.daily.resources, 0)), tickets: Math.min(PARTY_TICKETS_DAILY, Math.max(0, int(s.daily.tickets, PARTY_TICKETS_DAILY))), expRuns: Math.max(0, int(s.daily.expRuns, 0)) };
+  s.daily = { ...s.daily, kills: Math.max(0, int(s.daily.kills, 0)), bosses: Math.max(0, int(s.daily.bosses, 0)), gold: Math.max(0, int(s.daily.gold, 0)), resources: Math.max(0, int(s.daily.resources, 0)), tickets: Math.min(PARTY_TICKETS_DAILY, Math.max(0, int(s.daily.tickets, PARTY_TICKETS_DAILY))), expRuns: Math.max(0, int(s.daily.expRuns, 0)),
+    craftGems: Math.min(CRAFT_GEM_DAILY_CAP, Math.max(0, int(s.daily.craftGems, 0))),
+    expBlood: Math.min(EXP_BLOOD_DAILY_CAP, Math.max(0, int(s.daily.expBlood, 0))),
+    portalGems: Math.min(PORTAL_GEM_DAILY_CAP, Math.max(0, int(s.daily.portalGems, 0))),
+    sparkFarm: Math.min(FARM_SPARK_DAILY_CAP, Math.max(0, int(s.daily.sparkFarm, 0))),
+    portalSparks: Math.min(PORTAL_SPARK_DAILY_CAP, Math.max(0, int(s.daily.portalSparks, 0))),
+    expSparks: Math.min(EXP_SPARK_DAILY_CAP, Math.max(0, int(s.daily.expSparks, 0))),
+  };
   for (const k of Object.keys(s.resources)) s.resources[k] = Math.max(0, int(s.resources[k], 0));
+  // Витрина: старые сейвы её не знают, а соль из чужого сейва дала бы чужую витрину.
+  if (!s.shopBuys || typeof s.shopBuys !== "object") s.shopBuys = {};
+  if (!s.shop || typeof s.shop !== "object" || !Array.isArray(s.shop.bought)) s.shop = newShop();
+  else {
+    s.shop = {
+      salt: Math.max(0, int(s.shop.salt, 1)),
+      period: int(s.shop.period, shopPeriod(Date.now())),
+      refresh: Math.max(0, int(s.shop.refresh, 0)),
+      bought: s.shop.bought.filter(x => typeof x === "string"),
+    };
+  }
   for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
   for (const sl of SLOTS) s.slotLevel[sl] = Math.min(SLOT_UP_MAX, Math.max(0, int(s.slotLevel[sl], 0)));
   // Зона боя сервер читает как данность и по ней считает потолок честного дохода
@@ -4592,13 +4714,16 @@ export function migrateState(input: GameState): GameState {
     owned: [...(s.pet?.owned || [])],
     pets: { ...ref.pet.pets, ...(s.pet?.pets || {}) },
   };
-  // Старые сейвы: у предметов нет гнёзд (фича добавлена позже) — добросовестно
-  // дороллим по шансам редкости, иначе старый лут навсегда без слотов под руны.
-  // Гнёзд не было в сейве → rollSockets решает, а не «дарим всем по гнезду».
+  // Старый предмет получает одинаковые гнёзда при каждой загрузке, даже если выпал ноль.
   const backfillSockets = (it: Item | null | undefined): Item | null | undefined => {
     if (!it || typeof it.sockets === "number") return it;
-    const rolled = rollSockets(it.rarity);
-    return rolled > 0 ? { ...it, sockets: rolled } : it;
+    let seed = 2166136261;
+    for (const ch of `${it.uid}:${it.base}:${it.rarity}`) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619) >>> 0;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    return { ...it, sockets: it.isTool ? 0 : rollSockets(it.rarity, random) };
   };
   s.inv = (s.inv || []).map(it => backfillSockets(it) ?? it);
   for (const slot of SLOTS) s.equip[slot] = backfillSockets(s.equip[slot]) as GameState["equip"][typeof slot];
@@ -4664,6 +4789,35 @@ export function migrateState(input: GameState): GameState {
   // обещал «x2 за рекламу» и вложенную кнопку. Работает только реальный доход за время отсутствия.
   delete (s as { afkRewards?: unknown }).afkRewards;
 
+  if ((s.balanceVersion ?? 0) < BALANCE_VERSION) {
+    const hpRatio = (hp: number, maxHp: number) => Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    if (s.battle.enemy) {
+      const ratio = hpRatio(s.battle.enemy.hp, s.battle.enemy.maxHp);
+      s.battle.enemy = spawnEnemy(s.battle.zone, s.battle.wave, s.battle.bossLocked, raidTier(s));
+      s.battle.enemy.hp = s.battle.enemy.maxHp * ratio;
+    }
+    if (s.run.active) {
+      const ratio = s.run.enemy ? hpRatio(s.run.enemy.hp, s.run.enemy.maxHp) : 1;
+      const heroRatio = hpRatio(s.run.hp, s.run.maxHp);
+      s.run.enemy = spawnRunEnemy(s.run.wave, s.run.kind, s.run.depth);
+      s.run.enemy.hp = s.run.enemy.maxHp * ratio;
+      s.run.maxHp = runStats(s).maxHp;
+      s.run.hp = s.run.maxHp * heroRatio;
+    }
+    if (s.party?.state === "fight") {
+      const dungeon = DUNGEONS.find(def => def.tier === s.party!.tier);
+      if (dungeon) {
+        const old = s.party;
+        s.party = spawnParty(dungeon, getStats(s), s.hero.level);
+        s.party.t = old.t;
+        s.party.bossHp *= hpRatio(old.bossHp, old.bossMaxHp);
+        s.party.heroHp *= hpRatio(old.heroHp, old.heroMaxHp);
+      }
+    }
+    s.battle.vulnPct = s.battle.vulnT = s.run.vulnPct = s.run.vulnT = s.duel.vulnPct = s.duel.vulnT = 0;
+    s.hero.hp = Math.min(s.hero.hp, getStats(s).maxHp);
+    s.balanceVersion = BALANCE_VERSION;
+  }
   return s;
 }
 

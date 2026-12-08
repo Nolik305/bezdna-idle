@@ -1,7 +1,7 @@
 import { useGame } from "../game/useGame";
-import { ZONES, SKILLS, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS } from "../game/data";
+import { ZONES, skillsFor, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS } from "../game/data";
 import { fmt, mobLevel, xpLevelCut, raidTier, abyssNeedsPass, orbRarity } from "../game/logic";
-import { Icon } from "./bits";
+import { Icon, AutoAttackTile } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
 import { BattleStage } from "./BattleStage";
@@ -13,7 +13,7 @@ export function BattleScreen() {
   const zone = ZONES[B.zone];
   const e = B.enemy;
 
-  const skills = SKILLS.filter(k => k.classId === s.hero.classId);
+  const skills = skillsFor(s.hero.classId, s.path);
   const toBoss = B.wave % 10 === 0 ? 0 : 10 - (B.wave % 10);
   const skillsUsed = s.hero.skillPoints > 0;
   const tier = raidTier(s);
@@ -22,33 +22,35 @@ export function BattleScreen() {
 
   return (
     <div className="flex flex-col gap-3">
-      {s.run.active && (
-        <div className="panel px-3 py-2.5 flex items-center gap-2.5 border-arc/50">
-          <Icon n="route" className="w-5 h-5 text-arc shrink-0" />
-          <div className="flex-1">
-            <div className="font-display text-[12px] text-arc">Герой в экспедиции</div>
-            <div className="text-[10px] text-dim">Фарм на паузе. Волна {s.run.wave}/{RUN_WAVES} — загляни во вкладку «Рогалик».</div>
+      <div className="panel p-2.5 flex flex-col gap-2.5">
+        {s.run.active && (
+          <div className="rounded-xl border border-arc/50 bg-arc/5 px-3 py-2.5 flex items-center gap-2.5">
+            <Icon n="route" className="w-5 h-5 text-arc shrink-0" />
+            <div className="flex-1">
+              <div className="font-display text-[12px] text-arc">Герой в экспедиции</div>
+              <div className="text-[10px] text-dim">Фарм на паузе. Волна {s.run.wave}/{RUN_WAVES} — загляни во вкладку «Рогалик».</div>
+            </div>
           </div>
+        )}
+        {/* zones */}
+        <div className="flex gap-2 overflow-x-auto scroll-slim -mx-1 px-1 pb-1">
+          {ZONES.map((z, i) => {
+            const locked = i >= s.zones;
+            const active = i === B.zone;
+            const needsTicket = i === ABYSS_ZONE && abyssNeedsPass(s) && (s.campaign?.passes ?? 0) < 1;
+            return (
+              <button key={i} disabled={locked} onClick={() => d({ type: "SET_ZONE", zone: i })}
+                className={`shrink-0 px-3 py-1.5 rounded-xl border text-[12px] font-display tracking-wide transition-all duration-150 flex items-center gap-1.5
+                  ${active ? "text-ink" : locked ? "text-dim/50 border-line/60 bg-panel/50" : "text-fog border-line bg-panel hover:border-gold/50"}`}
+                style={active ? { background: `linear-gradient(180deg, ${z.tint}, ${z.tint}bb)`, borderColor: z.tint, boxShadow: `0 0 14px ${z.tint}55` } : undefined}>
+                {locked && <Icon n="lock" className="w-3.5 h-3.5" />}
+                {s.bossDone[i] && <Icon n="check" className="w-3.5 h-3.5" />}
+                {needsTicket && <Icon n="ticket" className="w-3.5 h-3.5 text-gold" />}
+                {z.name}
+              </button>
+            );
+          })}
         </div>
-      )}
-      {/* zones */}
-      <div className="flex gap-2 overflow-x-auto scroll-slim -mx-1 px-1 pb-1">
-        {ZONES.map((z, i) => {
-          const locked = i >= s.zones;
-          const active = i === B.zone;
-          const needsTicket = i === ABYSS_ZONE && abyssNeedsPass(s) && (s.campaign?.passes ?? 0) < 1;
-          return (
-            <button key={i} disabled={locked} onClick={() => d({ type: "SET_ZONE", zone: i })}
-              className={`shrink-0 px-3 py-1.5 rounded-xl border text-[12px] font-display tracking-wide transition-all duration-150 flex items-center gap-1.5
-                ${active ? "text-ink" : locked ? "text-dim/50 border-line/60 bg-panel/50" : "text-fog border-line bg-panel hover:border-gold/50"}`}
-              style={active ? { background: `linear-gradient(180deg, ${z.tint}, ${z.tint}bb)`, borderColor: z.tint, boxShadow: `0 0 14px ${z.tint}55` } : undefined}>
-              {locked && <Icon n="lock" className="w-3.5 h-3.5" />}
-              {s.bossDone[i] && <Icon n="check" className="w-3.5 h-3.5" />}
-              {needsTicket && <Icon n="ticket" className="w-3.5 h-3.5 text-gold" />}
-              {z.name}
-            </button>
-          );
-        })}
       </div>
 
       {/* enemy arena */}
@@ -86,8 +88,8 @@ export function BattleScreen() {
             {!!e?.pierce && (
               <>
                 <span className="text-dim/60">·</span>
-                <span title="Тварь игнорирует часть брони: чем глубже кольцо, тем меньше реально работает собранная защита">
-                  броня пробита на {(e.pierce * 100).toFixed(0)}%
+                <span title="Пробивание вычитается из снижения урона защитой; ниже нуля защита не падает">
+                  пробивание {(e.pierce * 100).toFixed(0)} п.п.
                 </span>
               </>
             )}
@@ -117,12 +119,19 @@ export function BattleScreen() {
         foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss, elite: e?.elite, id: B.wave }}
         fx={B.fx}
       >
-        {/* Индикатор яда живёт всегда, просто пустой: пересоздание узла плюс скачок
+        {/* Индикатор уязвимости живёт всегда, просто пустой: пересоздание узла плюс скачок
             ширины на смене цифры и есть то «дерганье», которое видно на ферме. */}
         <div
-          className="absolute top-2 left-3 flex items-center gap-1 min-w-[62px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
-          style={{ opacity: B.dotT > 0 ? 1 : 0 }}>
-          <Icon n="venom" className="w-3 h-3" />ЯД {Math.ceil(B.dotT)}с
+          className="absolute top-2 left-3 flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
+          style={{ opacity: B.vulnT > 0 ? 1 : 0 }}>
+          <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(B.vulnPct || 0)}% · {Math.ceil(B.vulnT)}с
+        </div>
+        {/* Заморозка — тот же всегда живой бейдж: враг без единого замаха выглядит
+            зависшим, и без счётчика это читается как баг анимации. */}
+        <div
+          className="absolute top-2 left-[104px] flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+          style={{ opacity: (B.frozenT || 0) > 0 ? 1 : 0 }}>
+          <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(B.frozenT || 0)}с
         </div>
       </BattleStage>
 
@@ -140,6 +149,11 @@ export function BattleScreen() {
                 <div className={`absolute inset-y-0 left-0 transition-[width] duration-200 ease-out ${e.boss ? "bg-gradient-to-b from-[#ff8a8e] to-blood" : "bg-gradient-to-b from-[#ff9068] to-ember"}`}
                   style={{ width: Math.max(0, (e.hp / e.maxHp) * 100) + "%", boxShadow: "0 0 12px rgba(255,107,61,0.4)" }} />
                 <div className="absolute inset-x-0 top-0 h-1/2 bg-white/15" />
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-dim tabular-nums" aria-label="Характеристики врага">
+                <span>{e.damageType === "magic" ? "Магический" : "Физический"} урон: {fmt(e.dmg)}</span>
+                <span>Броня: {fmt(e.armor ?? 0)}</span>
+                <span>Сопротивление: {(e.resist ?? 0).toFixed(1)}%</span>
               </div>
               <div className="flex items-center justify-between mt-1.5 text-[10px] text-dim">
                 <span>{e.boss ? "Главарь зоны. Дроп x2, нервы x0.5" : zone.endless ? "Бездна бесконечна, как понедельник" : `До босса: ${toBoss === 0 ? "это босс!" : toBoss + " волн"}`}</span>
@@ -165,6 +179,10 @@ export function BattleScreen() {
               {(B.deathStreak || 0) > 1
                 ? <>Волна {B.deathWave} тебя держит · отлёжка растёт с каждой смертью подряд — качни пассивки, собери броню или спускись ниже</>
                 : <>Автовоскрешение · совет: качните пассивки или спуститесь ниже</>}
+            </div>
+            {/* Ролик вместо отлёжки: ждать или продолжить фарм — решает игрок. */}
+            <div className="mt-1.5">
+              <AdButton kind="revive" label="ВСТАТЬ СЕЙЧАС" hint="Пропустить отлёжку и вернуться в бой с половиной HP" />
             </div>
           </div>
           <div className="text-right shrink-0">
@@ -201,7 +219,10 @@ export function BattleScreen() {
       )}
 
       {/* скилы: кастуются сами, но готовый можно выжать вручную */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 min-[400px]:grid-cols-5 gap-2">
+        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={B.heroT} as={stats.as}
+          title={`Автоатака: ${fmt(stats.dmg)} урона за удар · ${stats.crit.toFixed(0)}% крит · ${stats.as.toFixed(2)} атак/с`}
+          h="h-[74px]" iconClass="w-6 h-6" iconStyle={{ color: "#f0b429" }} nameClass="text-[9px]" cdClass="text-[11px]" />
         {skills.map(sk => {
           const cd = B.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;

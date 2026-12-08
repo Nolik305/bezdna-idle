@@ -1,7 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, POISON_T, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, ABYSS_SET, INV_CAP, PORTAL_SET_DROP_CHANCE, ABYSS_DEPTH_BASE, ABYSS_DEPTH_PER_PIECE, ABYSS_PRESSURE_CAP, ABYSS_PRESSURE_FLOOR, ABYSS_PRESSURE_SLOPE, ABYSS_PRESSURE_DEPTH_SLOPE, ABYSS_SUSTAIN_DEPTH_SLOPE, ABYSS_SUSTAIN_FLOOR, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_PRESSURE_SHARDS, PORTAL_PRESSURE_SHARD_STEPS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY } from "./data";
-import { newGame, reducer, emptyCampaign, getStats, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, abyssHeldDepth, abyssPressure, abyssSustain, portalPull, portalSustain, portalEntryCost, portalBloodChance, portalFocusDepth } from "./logic";
-import type { BaseSlot, GameState } from "./types";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
+import { GEAR_VERSION, itemStatRange } from "./equipment";
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, VULN_T, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+  shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
+  AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
+  FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
+import { newGame, reducer, emptyCampaign, getStats, godstoneBonus, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, combatDps, portalEntryCost, portalBloodChance, portalFocusDepth, currentShopOffers } from "./logic";
+import type { BaseSlot, GameState, Item } from "./types";
+
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * Редьюсер теперь сам держит гейты систем, поэтому тестам механики не нужно
@@ -16,9 +23,64 @@ const openAll = (s: GameState): GameState => ({
 });
 
 describe("progression balance and class passives", () => {
-  it("keeps late skill upgrades affordable", () => {
-    expect(skillCost(40)).toBeLessThan(10_000_000);
-    expect(skillCost(40)).toBeGreaterThan(skillCost(20));
+  it("последнее улучшение навыка оплачивается один раз и останавливается на ранге 20", () => {
+    expect(SKILL_LEVEL_CAP).toBe(20);
+    expect(skillCost(19)).toBeGreaterThan(skillCost(1));
+    expect(skillCost(19)).toBeLessThan(10_000_000);
+    const s = newGame();
+    s.hero = { ...s.hero, level: MAX_HERO_LEVEL, gold: 10_000_000 };
+    s.skills = { fireball: 19 };
+    const upgraded = reducer(s, { type: "LEVEL_SKILL", id: "fireball" });
+    expect(upgraded.skills.fireball).toBe(20);
+    expect(upgraded.hero.gold).toBe(s.hero.gold - skillCost(19));
+    expect(reducer(upgraded, { type: "LEVEL_SKILL", id: "fireball" })).toBe(upgraded);
+    expect(migrateState({ ...s, skills: { fireball: 999 } }).skills.fireball).toBe(20);
+  });
+
+  it.each([
+    ["fireball", 2.1, 0.45, 1], ["frost", 3, 0.6, 1], ["meteor", 6.5, 1.1, 1],
+    ["triple", 1.05, 0.22, 3], ["poison", 1.6, 0.24, 1], ["rain", 0.7, 0.13, 8],
+  ] as const)("%s: прямой урон уменьшен втрое, число ударов сохранено", (id, base, perRank, hits) => {
+    const skill = SKILLS.find(def => def.id === id)!;
+    for (const rank of [1, 10, 20]) {
+      expect(skill.mult(rank)).toBeCloseTo((base + perRank * rank) / 3, 8);
+      expect(skill.hits(rank)).toBe(hits);
+    }
+    expect(skill.mult(999)).toBe(skill.mult(20));
+    expect(skill.mult(0)).toBe(skill.mult(1));
+    if (skill.vuln) {
+      // Сила уязвимости растёт с рангом и упирается в потолок шкалы: 999 и 0
+      // обязаны схлопнуться в край, иначе прокачка ломает отображение цифры.
+      expect(skill.vuln(1)).toBeLessThan(skill.vuln(20));
+      expect(skill.vuln(999)).toBe(skill.vuln(20));
+      expect(skill.vuln(0)).toBe(skill.vuln(1));
+    }
+  });
+
+  it.each(SKILLS)("$id: вложение в ранг усиливает автокаст на ферме и в Портале", skill => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: skill.classId, name: "Тест" });
+    // Эксклюзив восхождения кастуется только на своём пути и со своего уровня.
+    s.hero.level = Math.max(20, skill.unlockLevel);
+    s.path = skill.path ?? null;
+    s.activity.lastClaimDate = todayStr();
+    s.modal = null;
+    const cds = Object.fromEntries(SKILLS.map(def => [def.id, def.id === skill.id ? 0 : 100]));
+    const enemy = { ...spawnRunEnemy(1, "portal", 10), hp: 1e9, maxHp: 1e9, armor: 0, resist: 0 };
+    const hit = (rank: number, portal: boolean) => {
+      const state = { ...s, skills: { [skill.id]: rank },
+        battle: { ...s.battle, enemy, heroT: 0, enemyT: 0, cds, paused: false },
+        run: { ...s.run, active: portal, kind: "portal" as const, depth: 10, enemy,
+          hp: getStats(s).maxHp, maxHp: getStats(s).maxHp, heroT: 0, enemyT: 0, cds },
+      };
+      const out = reducer(state, { type: "TICK", dt: 0.1 });
+      const target = portal ? out.run.enemy : out.battle.enemy;
+      const dealt = enemy.hp - target!.hp;
+      expect(dealt).toBe(Math.max(1, Math.round(getStats(s).dmg * skill.mult(rank) * skill.hits(rank) * 0.6)));
+      expect(out.totals.casts - state.totals.casts).toBe(1);
+      return dealt;
+    };
+    for (const portal of [false, true]) expect(hit(20, portal)).toBeGreaterThan(hit(1, portal));
   });
 
   it("applies class passives only to their class", () => {
@@ -36,6 +98,82 @@ describe("progression balance and class passives", () => {
     const early = spawnEnemy(0, 1).xp;
     const late = spawnEnemy(8, 10).xp;
     expect(late).toBeGreaterThan(early * 4);
+  });
+});
+
+describe("сигнатурки восхождения мага", () => {
+  const mage = (path: "pyro" | "cryo", skills: Record<string, number>): GameState => {
+    const base = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    base.hero = { ...base.hero, level: MAX_HERO_LEVEL };
+    base.path = path;
+    base.skills = skills;
+    base.modal = null;
+    return base;
+  };
+  /** Мишень, из которой нельзя умереть за пару тиков: миллиард хп и ноль брони. */
+  const dummy = (as = 1) => ({ ...spawnEnemy(0, 1), hp: 1e9, maxHp: 1e9, armor: 0, resist: 0, dmg: 40, as });
+  /**
+   * Арена без авто-кастов: все скиллы, кроме `ready`, сидят на КД 100 с. Иначе
+   * «slow» из «Града сосулек» сам по себе обнуляет enemyT, и замер заморозки
+   * измеряет не её, а чужие скиллы.
+   */
+  const stage = (s: GameState, as = 1, ready: string | null = null): GameState => ({
+    ...s,
+    hero: { ...s.hero, hp: 1e9 },
+    battle: {
+      ...s.battle, enemy: dummy(as), heroT: 0, enemyT: 0,
+      cds: Object.fromEntries(SKILLS.map(def => [def.id, def.id === ready ? 0 : 100])),
+      vulnPct: 0, vulnT: 0, frozenT: 0, paused: false,
+    },
+  });
+
+  it("«Жаровня» и «Взрыв горения» вешают уязвимость, слабая не перебивает сильную", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const flame = SKILLS.find(k => k.id === "pyro_flame")!;
+    const boom = SKILLS.find(k => k.id === "pyro_detonate")!;
+    const pyro = mage("pyro", { pyro_flame: 10, pyro_detonate: 10 });
+    const st = getStats(pyro);
+    // Путь даёт прибавку к силе уязвимости — сверяем цифру вместе с ней.
+    const cold = reducer(stage(pyro, 1, "pyro_detonate"), { type: "CAST", id: "pyro_detonate" });
+    expect(cold.battle.vulnT).toBe(VULN_T);
+    expect(cold.battle.vulnPct).toBeCloseTo(boom.vuln!(10) + st.vulnBonus, 6);
+    let hot = reducer(stage(pyro, 1, "pyro_flame"), { type: "CAST", id: "pyro_flame" });
+    expect(hot.battle.vulnPct).toBeCloseTo(flame.vuln!(10) + st.vulnBonus, 6);
+    // Обратный порядок не понижает уже висящую сильную уязвимость: иначе
+    // «Взрыв» лечил бы цель, а не добивал её. Таймер при этом обновляется.
+    hot = reducer({ ...hot, battle: { ...hot.battle, cds: { ...hot.battle.cds, pyro_flame: 100, pyro_detonate: 0 } } }, { type: "CAST", id: "pyro_detonate" });
+    expect(hot.battle.vulnPct).toBeCloseTo(flame.vuln!(10) + st.vulnBonus, 6);
+    expect(hot.battle.vulnT).toBe(VULN_T);
+    expect(flame.vuln!(10)).toBeGreaterThan(boom.vuln!(10));
+    expect(boom.vuln!(SKILL_LEVEL_CAP)).toBeGreaterThan(boom.vuln!(1));
+  });
+
+  it("«Абсолютный ноль» вовсе останавливает замах врага", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const zero = SKILLS.find(k => k.id === "cryo_zero")!;
+    const cryo = mage("cryo", { cryo_zero: 10 });
+    let s = reducer(stage(cryo, 2, "cryo_zero"), { type: "CAST", id: "cryo_zero" });
+    expect(s.battle.frozenT).toBeCloseTo(zero.freeze!(10), 6);
+    const before = s.hero.hp;
+    for (let i = 0; i < 30; i++) s = reducer(s, { type: "TICK", dt: 0.1 });
+    const frozen = before - s.hero.hp;
+    expect(s.battle.frozenT).toBe(0);
+    let plain = stage(cryo, 2);
+    const plainBefore = plain.hero.hp;
+    for (let i = 0; i < 30; i++) plain = reducer(plain, { type: "TICK", dt: 0.1 });
+    const taken = plainBefore - plain.hero.hp;
+    // 2 замаха/с: три секунды = шесть ударов. Заморозка в 2.05 с снимает четыре.
+    expect(taken / 40).toBe(6);
+    expect(frozen / 40).toBe(2);
+  });
+
+  it("сигнатурка даёт прирост в оценке урона и без пути недоступна", () => {
+    const pyro = mage("pyro", { pyro_flame: 10 });
+    const withBoom = { ...pyro, skills: { ...pyro.skills, pyro_detonate: 10 } };
+    expect(combatDps(withBoom)).toBeGreaterThan(combatDps(pyro));
+    const bare = stage({ ...mage("pyro", {}), path: null });
+    expect(reducer(bare, { type: "CAST", id: "pyro_detonate" }).totals.casts).toBe(bare.totals.casts);
+    expect(reducer(bare, { type: "LEVEL_SKILL", id: "cryo_zero" }).skills.cryo_zero).toBeUndefined();
   });
 });
 
@@ -468,112 +606,131 @@ describe("resources & crafting", () => {
     expect(seenAbyss3).toBe(true);
   });
 
-  it("gear item power hierarchy: abyss > legend at equal ilvl (abyss is the cap)", () => {
-    // Слот обязательно фиксировать с обеих сторон: оружие всегда дороже
-    // амулета, и сравнение случайных слотов меряло удачу броска, а не редкость.
-    for (const base of ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring"] as const) {
-      for (const ilvl of [20, 50, 84, 130]) {
-        let bestLegend = 0;
-        for (let i = 0; i < 40; i++) {
-          bestLegend = Math.max(bestLegend, itemPower(genItem(ilvl, 4, "mage", 0, 3000 + i, base) as any));
-        }
-        const abyss = itemPower(genAbyssItem(ilvl, 4000, "mage", 20, base) as any);
-        expect(abyss).toBeGreaterThan(bestLegend);
-      }
+  it("редкость добавляет строки, но не умножает базовый урон оружия", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    for (const depth of [1, 6, 11, 16, 20]) {
+      const common = genItem(portalIlvl(depth), 0, "mage", 0, 3000, "weapon", depth);
+      const legend = genItem(portalIlvl(depth), 4, "mage", 0, 3001, "weapon", depth);
+      const abyss = genAbyssItem(portalIlvl(depth), 3002, "mage", 20, "weapon");
+      expect(legend.stats.dmg).toBe(common.stats.dmg);
+      expect(abyss.stats.dmg).toBe(common.stats.dmg);
+      expect(Object.keys(legend.stats)).toHaveLength(5);
+      expect(Object.keys(legend.stats).length).toBeGreaterThan(Object.keys(common.stats).length);
+      expect(abyss.lootDepth).toBe(depth);
+      expect(abyss.gearVersion).toBe(GEAR_VERSION);
     }
   });
 
-  it("ни одна сгенерированная вещь не съедает потолок стата целиком", () => {
-    // Проценты — доля бюджета героя (SATURATION считает весь билд), поэтому
-    // потолок аффиксы на предмете есть всегда. До правки перчатки Бездны на
-    // 20-й волне давали as 121 при soft-потолке 70 на всё.
-    for (const ilvl of [1, 30, 80, 130, 200]) {
-      for (let i = 0; i < 300; i++) {
+  it("генераторы обычного, портального и сетового лута соблюдают диапазон источника", () => {
+    for (const depth of [1, 5, 6, 10, 11, 15, 16, 20]) {
+      for (let i = 0; i < 30; i++) {
         const items = [
-          genItem(ilvl, 0, "mage", 40, i),
-          genItem(ilvl, 4, "mage", 40, i),
-          genAbyssItem(ilvl, 1000 + i, "mage", 20),
-          genSetItem(SETS[0].id, ilvl, "mage", 2000 + i),
+          genItem(depth * 4, 0, "mage", 40, i),
+          genItem(depth * 4, 4, "mage", 40, i),
+          genAbyssItem(portalIlvl(depth), 1000 + i, "mage", 20),
+          genSetItem(SETS[0].id, portalIlvl(depth), "mage", 2000 + i, depth),
         ];
-        for (const it of items) {
-          for (const [key, v] of Object.entries(it.stats)) {
-            const cap = affixCapAt(key as never, it.ilvl, it.rarity);
-            if (!Number.isFinite(cap)) continue;
-            expect(v ?? 0).toBeLessThanOrEqual(cap + 1e-6);
+        for (const item of items) {
+          expect(item.gearVersion).toBe(GEAR_VERSION);
+          for (const [key, value] of Object.entries(item.stats)) {
+            const [min, max] = itemStatRange(item, key as never);
+            expect(value).toBeGreaterThanOrEqual(min);
+            expect(value).toBeLessThanOrEqual(max);
+            expect(value).toBeLessThanOrEqual(affixCapAt(key as never, item.ilvl, item.rarity, item.lootDepth));
           }
         }
       }
     }
   });
 
-  it("потолок процентной аффиксы растёт с редкостью", () => {
-    // Иначе rarityMult работает только на флэте: синь, фиол и легенда на полном
-    // ilvl упорались в одну цифру, и редкость в характеристиках не читалась.
+  it("потолок аффиксы задаёт источник, а не редкость", () => {
     for (const key of ["dmgPct", "crit", "as", "critDmg"] as const) {
-      const at = (r: number) => affixCapAt(key, 160, r as never);
-      expect(at(2)).toBeGreaterThan(at(0));
-      expect(at(3)).toBeGreaterThan(at(2));
-      expect(at(4)).toBeGreaterThan(at(3));
-      expect(at(5)).toBeGreaterThan(at(4));
+      for (const rarity of [0, 1, 2, 3, 4, 5] as const) {
+        expect(affixCapAt(key, portalIlvl(1), rarity, 1)).toBe(affixCapAt(key, portalIlvl(1), 0, 1));
+        expect(affixCapAt(key, portalIlvl(20), rarity, 20)).toBeGreaterThan(affixCapAt(key, portalIlvl(1), rarity, 1));
+      }
     }
   });
 
-  it("ilvl добычи Портала стоит на шкале фермы, а не на уровне героя", () => {
-    const s = { ...newGame(), zones: 6 };
-    s.hero.level = 26;
-    // Прежняя формула: 26*4 + 20*2 + 8 + 2*6 = 164 — лут одиннадцатой зоны
-    // игроку, прошедшему пять. Премия Портала остаётся, но ограничена.
-    const drop = portalIlvl(s, 20, 2);
-    expect(drop).toBeGreaterThan(progressIlvl(s, 0));
-    expect(drop).toBeLessThan(100);
-    const maxed = { ...s, zones: ZONES.length };
-    const premium = portalIlvl(maxed, RUN_WAVES, PORTAL_MAX_DEPTH) - progressIlvl(maxed, 0);
-    expect(premium).toBeLessThanOrEqual(PORTAL_MAX_DEPTH * 2.5 + RUN_WAVES * 0.5 + 1);
+  it("ilvl Портала кодирует глубину отдельно от шкалы кампании", () => {
+    for (let depth = 1; depth <= PORTAL_MAX_DEPTH; depth++) {
+      expect(portalIlvl(depth)).toBe(100 + (depth - 1) * 5);
+    }
+    expect(portalIlvl(0)).toBe(100);
+    expect(portalIlvl(99)).toBe(195);
+    const maxed = { ...newGame(), zones: ZONES.length };
+    expect(progressIlvl(maxed, 0)).toBeLessThan(portalIlvl(1));
+    expect(progressIlvl(maxed, 1e6)).toBeLessThanOrEqual(80);
   });
 
-  it("сейв с раздутым лутом приезжает уже порезанным", () => {
-    // Правка генератора не лечит тех, кто такой лут уже носит: рюкзак и
-    // экипировка проходят через тот же потолок при загрузке.
+  it("старый раздутый лут мигрирует в v2 консервативно и без повторных бросков", () => {
     const s = newGame();
     s.hero.level = 26;
-    const junk = { uid: 1, base: "gloves", name: "Когтистые перчатки Бездны", rarity: 5, ilvl: 120, abyss: true, sell: 1, stats: { as: 71.5, crit: 35.8, dmgPct: 53.6, critDmg: 62.6 } };
+    s.portalDepth = 20;
+    const junk = { uid: 1, base: "gloves", name: "Когтистые перчатки Бездны", rarity: 5, ilvl: 120, abyss: true, sell: 1, sockets: 0, stats: { as: 71.5, crit: 35.8, dmgPct: 53.6, critDmg: 62.6 } };
     s.inv = [junk as never];
     s.equip.weapon = { ...junk, uid: 2, base: "weapon", stats: { dmg: 224.2, crit: 57.5, dmgPct: 129.3, critDmg: 115 } } as never;
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.1);
     const out = migrateState(s);
-    const inv = out.inv[0]!;
-    const worn = out.equip.weapon!;
-    const cap = (key: string) => affixCapAt(key as never, junk.ilvl, junk.rarity as never);
-    expect(inv.stats.as!).toBeLessThanOrEqual(cap("as"));
-    expect(inv.stats.dmgPct!).toBeLessThanOrEqual(cap("dmgPct"));
-    expect(worn.stats.crit!).toBeLessThanOrEqual(cap("crit"));
-    expect(worn.stats.dmgPct!).toBeLessThanOrEqual(cap("dmgPct"));
-    // Флэт не режется: он и есть шкала ilvl.
-    expect(worn.stats.dmg).toBeGreaterThan(200);
-    expect(getStats(out as never).dps).toBeLessThan(4000);
-  });
-
-  it("abyss items scale with wave (endgame cap without runaway inflation)", () => {
-    // Слот фиксируем: без forceBase редкий бросок выбивал амулет против сапог,
-    // и тест падал на разбросе слотов, а не на масштабе волны. Один бросок тоже
-    // ничего не доказывает (разброс ±15%), поэтому сравниваем средние по выборке.
-    const roll = (wave: number) => {
-      let sum = 0;
-      for (let i = 0; i < 200; i++) {
-        sum += itemPower({ ...genAbyssItem(50, 2, "mage", wave, "weapon"), rarity: 5 } as any);
+    random.mockReturnValue(0.9);
+    const repeated = migrateState(s);
+    const reloaded = migrateState(JSON.parse(JSON.stringify(out)));
+    for (const item of [out.inv[0], out.equip.weapon!]) {
+      expect(item.gearVersion).toBe(GEAR_VERSION);
+      expect(item.lootDepth).toBe(1);
+      expect(item.ilvl).toBe(portalIlvl(1));
+      for (const [key, value] of Object.entries(item.stats)) {
+        const [min, max] = itemStatRange(item, key as never);
+        expect(value).toBeGreaterThanOrEqual(min);
+        expect(value).toBeLessThanOrEqual(max);
       }
-      return sum / 200;
-    };
-    const early = roll(1);
-    const late = roll(60);
-    expect(late).toBeGreaterThan(early);
-    // Рост ≤ ×20 за 59 волн — иначе инфляция убивает смысл тиров.
-    expect(late / Math.max(1, early)).toBeLessThan(20);
+    }
+    expect(out.equip.weapon!.stats.dmg).toBeLessThan(itemStatRange(out.equip.weapon!, "dmg")[1]);
+    expect(repeated.inv).toEqual(out.inv);
+    expect(repeated.equip).toEqual(out.equip);
+    expect(reloaded.inv).toEqual(out.inv);
+    expect(reloaded.equip).toEqual(out.equip);
+    expect(s.inv[0]).toEqual(junk);
+    expect(getStats(out).dps).toBeLessThan(4000);
   });
 
-  it("базовый крит пушки не разгоняется волной", () => {
-    const w1 = genAbyssItem(50, 1, "mage", 1, "weapon");
-    const w60 = genAbyssItem(50, 2, "mage", 60, "weapon");
-    expect(w60.stats.crit!).toBeLessThan((w1.stats.crit ?? 0) * 1.5);
+  it("загрузка старой вещи без sockets не перебрасывает гнёзда при каждом входе", () => {
+    const s = newGame();
+    const item = { uid: 4010, base: "weapon" as const, name: "Старое оружие", rarity: 5 as const,
+      ilvl: 190, abyss: true, sell: 1, stats: { dmg: 900 } };
+    s.inv = [item];
+    s.equip.weapon = { ...item, uid: 4011 };
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
+    const first = migrateState(s);
+    random.mockReturnValue(0.1);
+    const repeated = migrateState(s);
+    const reloaded = migrateState(JSON.parse(JSON.stringify(first)));
+    expect(repeated.inv).toEqual(first.inv);
+    expect(repeated.equip).toEqual(first.equip);
+    expect(reloaded.inv).toEqual(first.inv);
+    expect(reloaded.equip).toEqual(first.equip);
+  });
+
+  it("портальный лут растёт от глубины источника, а не от номера волны", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const early = genAbyssItem(portalIlvl(1), 4000, "mage", 5, "weapon");
+    const deep = genAbyssItem(portalIlvl(20), 4001, "mage", 5, "weapon");
+    const laterWave = genAbyssItem(portalIlvl(1), 4002, "mage", 60, "weapon");
+    expect(deep.stats.dmg!).toBeGreaterThan(early.stats.dmg!);
+    expect(deep.lootDepth).toBe(20);
+    expect(laterWave.lootDepth).toBe(1);
+    expect(laterWave.stats).toEqual(early.stats);
+  });
+
+  it("волна босса добавляет редкость, но не увеличивает значения общих аффикс", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const normal = genAbyssItem(portalIlvl(5), 4003, "mage", 1, "weapon");
+    const boss = genAbyssItem(portalIlvl(5), 4004, "mage", 20, "weapon");
+    expect(boss.rarity).toBeGreaterThan(normal.rarity);
+    expect(Object.keys(boss.stats).length).toBeGreaterThan(Object.keys(normal.stats).length);
+    for (const key of Object.keys(normal.stats)) {
+      expect(boss.stats[key as keyof typeof boss.stats]).toBe(normal.stats[key as keyof typeof normal.stats]);
+    }
   });
 
   it("крит собирается слоями: база оружия и «% увеличено» отдельно", () => {
@@ -603,11 +760,11 @@ describe("resources & crafting", () => {
     expect(withRing).toBeLessThan(58);
   });
 
-  it("atlas set pieces have 4 stat lines and can roll sockets (top tier loot)", () => {
+  it("сетовые вещи имеют базу, четыре аффиксы и могут получить гнёзда", () => {
     let seenSocket = false;
     for (let i = 0; i < 100; i++) {
       const it = genSetItem("blood", 40, "mage", 9000 + i);
-      expect(Object.keys(it.stats).length).toBe(4);
+      expect(Object.keys(it.stats).length).toBe(5);
       expect(it.rarity).toBe(4);
       if ((it.sockets ?? 0) > 0) seenSocket = true;
     }
@@ -728,7 +885,7 @@ describe("resources & crafting", () => {
   });
 
   it("броня режет урон тем слабее, чем сильнее моб", () => {
-    expect(mitigationAt(1100, 1)).toBeGreaterThan(0.9);
+    expect(mitigationAt(1100, 1)).toBe(ARMOR_REDUCTION_CAP);
     expect(mitigationAt(1100, 60)).toBeLessThan(0.6);
     expect(mitigationAt(1100, 60)).toBeGreaterThan(mitigationAt(400, 60));
     expect(mitigationAt(0, 60)).toBe(0);
@@ -774,13 +931,15 @@ describe("resources & crafting", () => {
     // в бесконечность: престиж платит эссенцией за каждую пройденную глубину.
     expect(migrateState({ ...newGame(), portalDepth: 59 } as any).portalDepth).toBe(PORTAL_MAX_DEPTH);
     const e = spawnRunEnemy(1, "portal", PORTAL_MAX_DEPTH);
-    expect(e.lvl).toBe(40 + PORTAL_MAX_DEPTH);
+    expect(e.lvl).toBe(35 + PORTAL_MAX_DEPTH * 2);
     // «Дно» в Летописи обязано значить именно это: запись закрывается на
     // последней ступени лестницы, а не на произвольной середине (было 6 из 20).
     const floor = JOURNAL.find(j => j.id === "j52")!;
-    expect(floor.target).toBe(PORTAL_MAX_DEPTH - 1);
-    expect(getMetric({ ...newGame(), portalDepth: PORTAL_MAX_DEPTH } as GameState, "portal"))
-      .toBe(PORTAL_MAX_DEPTH - 1);
+    expect(floor.target).toBe(PORTAL_MAX_DEPTH);
+    expect(getMetric({ ...newGame(), portalDepth: PORTAL_MAX_DEPTH, portalCleared: 19 }, "portal"))
+      .toBeLessThan(floor.target);
+    expect(getMetric({ ...newGame(), portalDepth: PORTAL_MAX_DEPTH, portalCleared: 20 }, "portal"))
+      .toBe(floor.target);
   });
 
   it("stones are added by the craft recipe", () => {
@@ -825,6 +984,8 @@ describe("resources & crafting", () => {
     // dropped resources must belong to zone 0's pool
     const pool = ZONE_RESOURCES[0];
     for (const k of Object.keys(s.resources || {})) {
+      // Искра Пустоты — ресурс точки предмета, она падает поверх крафтового пула зоны.
+      if (k === SPARK_KEY) continue;
       expect(pool).toContain(k);
     }
   });
@@ -1038,7 +1199,7 @@ describe("runTick: один тик не должен докидывать ски
     s.hero.level = 10; // у мага открыты fireball (1), frost (3), meteor (6)
     s.activity = { ...s.activity, lastClaimDate: todayStr() }; // тик не открывает модалку активности
     s.modal = null;
-    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, cds: {} };
     s.run.enemy = { ...spawnRunEnemy(wave, "exp", 1), hp: 1 };
     return s;
   };
@@ -1065,16 +1226,17 @@ describe("runTick: один тик не должен докидывать ски
     expect(next.shards).toBe(s.shards + 5);
   });
 
-  it("снимает яд вместе с целью", () => {
+  it("снимает уязвимость вместе с целью", () => {
     let s = newGame();
     s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     s.hero.level = 10;
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
-    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 5, dotDps: 1e6, cds: {} };
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, vulnPct: 40, vulnT: 5, cds: {} };
     s.run.enemy = { ...spawnRunEnemy(1, "exp", 1), hp: 10 };
     const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
-    expect(next.run.dotT).toBe(0);
+    expect(next.run.vulnT).toBe(0);
+    expect(next.run.vulnPct).toBe(0);
     expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
   });
 });
@@ -1265,7 +1427,7 @@ describe("ручной каст: гладиаторские кнопки реа�
     let s = newGame();
     s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     s.hero.level = 10;
-    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e6, hp: 1e6, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 1, maxHp: 1e6, hp: 1e6, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, cds: {} };
     // Врага делаю неприступным: иначе удар его добивает, волна уходит вперёд,
     // и сравнение hp ниже hp0 проверяло бы уже следующий спаун.
     s.run.enemy = { ...spawnRunEnemy(1, "exp", 1), hp: 1e6, maxHp: 1e6 };
@@ -1314,7 +1476,7 @@ describe("боевой пропуск: опыт капает, сезон зак�
     s.hero.level = 10;
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
-    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, dotT: 0, dotDps: 0, cds: {} };
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave, maxHp: 1e9, hp: 1e9, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, cds: {} };
     s.run.enemy = { ...spawnRunEnemy(wave, "exp", 1), hp: 1 };
     return s;
   };
@@ -1444,18 +1606,21 @@ describe("офлайн-доход", () => {
   const bigWeapon = { uid: 1, base: "weapon", name: "Клинок", rarity: 3, ilvl: 120, sell: 10,
     stats: { dmg: 900, dmgPct: 200 } } as never;
 
-  it("офлайн = доля притока фермы на текущей глубине", () => {
+  it("слабый герой не получает полный офлайн с непроходимой зоны", () => {
     const stats = getStats(farmLoop());
-    expect(stats.offline).toBeCloseTo(farmRates(6, 15).gold * OFFLINE_SHARE * (1 + stats.goldPct / 100), 6);
+    const ceiling = farmRates(6, 15).gold * OFFLINE_SHARE * (1 + stats.goldPct / 100);
+    expect(stats.offline).toBeGreaterThanOrEqual(0);
+    expect(stats.offline).toBeLessThan(ceiling * 0.1);
   });
 
-  it("сила билда не двигает офлайн: награда за убийство ограничена полосой волн", () => {
+  it("сила повышает эффективность офлайна, но не снимает потолок награды зоны", () => {
     const s = farmLoop();
     const bare = getStats(s);
     s.equip.weapon = bigWeapon;
     const buffed = getStats(s);
     expect(buffed.dps).toBeGreaterThan(bare.dps * 3);
-    expect(buffed.offline).toBeCloseTo(bare.offline, 6);
+    expect(buffed.offline).toBeGreaterThan(bare.offline);
+    expect(buffed.offline).toBeLessThanOrEqual(farmRates(6, 15).gold * OFFLINE_SHARE * (1 + buffed.goldPct / 100));
   });
 
   it("глубина дорожает, а дальние волны цикла — нет", () => {
@@ -1475,14 +1640,19 @@ describe("офлайн-доход", () => {
   it("возврат за два часа — меньше четверти того, что давала формула dps/10", () => {
     const s = farmLoop();
     s.equip.weapon = bigWeapon;
-    s.battle.enemy = spawnEnemy(6, 15, false, { dps: 3000, hp: 3000 });
+    s.battle.enemy = spawnEnemy(6, 15);
     s.lastSeen = Date.now() - 2 * 3600 * 1000;
+    const legacyDps = getStats(s).dps;
+    const expectedGold = Math.round(offlineRates(migrateState(s)).gold * 2 * 3600);
     withStorage(JSON.stringify(s), () => {
       const out = loadGame();
       expect(out.modal?.t).toBe("offline");
       const gold = out.modal?.t === "offline" ? out.modal.gold : 0;
       expect(gold).toBeGreaterThan(0);
-      expect(gold).toBeLessThan((getStats(out).dps / 10) * 2 * 3600 * 0.25);
+      // Старая формула использовала старый раздутый лут до миграции v2.
+      expect(gold).toBeLessThan((legacyDps / 10) * 2 * 3600 * 0.25);
+      expect(gold).toBe(expectedGold);
+      expect(getStats(out).dps).toBeLessThan(legacyDps);
       expect(out.meta.lastOfflineSec).toBe(2 * 3600);
     });
   });
@@ -1512,7 +1682,7 @@ describe("сейвы по аккаунтам: общий ключ больше �
     const s = newGame();
     s.battle.zone = 6;
     s.battle.wave = 15;
-    s.battle.enemy = spawnEnemy(6, 15, false, { dps: 3000, hp: 3000 });
+    s.battle.enemy = spawnEnemy(6, 15);
     s.hero = { ...s.hero, gold: 4200 };
     s.lastSeen = Date.now() - agoSec * 1000;
     return JSON.stringify(s);
@@ -1553,18 +1723,15 @@ describe("сейвы по аккаунтам: общий ключ больше �
     });
   });
 
-  it("сброс объявляет перенос, но в локальной копии флаг не остаётся", () => {
+  it("сброс не оставляет в состоянии привилегии переноса", () => {
     setSaveScope({ inVk: true, vkUserId: 111 });
     withStore(() => {
       const fresh = reducer(newGame(), { type: "RESET" } as any);
-      // Первый сейв обязан объявить перенос: без флага сервер отклонит пустой
-      // сейв как случайное затирание прогресса (409 empty_save_conflict).
-      expect(Number(fresh.meta.cloudReset) > 0).toBe(true);
+      // Право перезаписать облако выдаёт сервер (nonce или факт удаления), поэтому
+      // в блобе его быть не может: флаг внутри состояния читает сам игрок.
+      expect(fresh.meta?.cloudReset).toBeUndefined();
       saveGame(fresh);
       const persisted = JSON.parse(store.get(`${LEGACY}-111`)!);
-      // Переживать перезагрузку флагу нельзя: осев в сейве, он выключал бы сверку
-      // с прошлым принятым сейвом на каждом сохранении — то есть давал бы окно по
-      // возрасту аккаунта и полное отсутствие отказов по дельте.
       expect(persisted.meta.cloudReset).toBeUndefined();
       expect(Number(persisted.meta.savedAt) > 0).toBe(true);
     });
@@ -1597,7 +1764,7 @@ describe("сейвы по аккаунтам: общий ключ больше �
       const s = newGame();
       s.battle.zone = 6;
       s.battle.wave = 15;
-      s.battle.enemy = spawnEnemy(6, 15, false, { dps: 3000, hp: 3000 });
+      s.battle.enemy = spawnEnemy(6, 15);
       return s;
     })();
 
@@ -1624,7 +1791,7 @@ describe("сейвы по аккаунтам: общий ключ больше �
     const s = newGame();
     s.battle.zone = 6;
     s.battle.wave = 15;
-    s.battle.enemy = spawnEnemy(6, 15, false, { dps: 3000, hp: 3000 });
+    s.battle.enemy = spawnEnemy(6, 15);
     s.battle.paused = true;
     const gold = s.hero.gold;
     expect(accrueOffline(s, 3600).hero.gold).toBe(gold);
@@ -1777,6 +1944,7 @@ describe("Летопись: вечная линия прогрессии", () =>
     s.meta = { temper: 1 };
     s.expeditionDepth = 2;
     s.portalDepth = 2;
+    s.portalCleared = 1;
     s.atlas = { d2: 1 };
     s.prestige = { ...s.prestige, count: 1, essence: 9 };
     s.blood = 9;
@@ -1932,85 +2100,58 @@ describe("кампания: зона открывается зачистками
   });
 });
 
-describe("ферма за боссом: глубина меряется силой героя, а не числом хп", () => {
-  const hero = { dps: 1000, hp: 5000 };
-
-  it("тешка фермы бьётся за десятки секунд даже на 60-й волне", () => {
-    let worst = 0;
-    for (let w = 11; w <= 60; w++) {
-      if (w % 10 === 0) continue; // главарь — отдельная проверка
-      worst = Math.max(worst, spawnEnemy(8, w, false, hero).hp / hero.dps);
+describe("ферма: фиксированный контент и польза вложений", () => {
+  it("зона, волна и тир повышают характеристики независимо от героя", () => {
+    const entry = spawnEnemy(0, 1);
+    const late = spawnEnemy(8, 9);
+    const raid = spawnEnemy(8, 9, false, 3);
+    for (const stat of ["hp", "dmg", "armor", "resist", "lvl"] as const) {
+      expect(late[stat]!).toBeGreaterThan(entry[stat]!);
+      expect(raid[stat]!).toBeGreaterThan(late[stat]!);
     }
-    expect(worst).toBeLessThan(30);
+    const normal = spawnEnemy(8, 20, true);
+    const boss = spawnEnemy(8, 20);
+    expect(normal.elite).toBe(true);
+    expect(normal.boss).toBe(false);
+    expect(boss.boss).toBe(true);
+    expect(boss.hp).toBeGreaterThan(normal.hp);
   });
 
-  it("урон фермы — доля здоровья за бой, и она растёт вдоль кольца", () => {
-    const costOf = (w: number) => {
-      const e = spawnEnemy(8, w, false, hero);
-      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
-    };
-    // Вход в кольцо дешевле регена: на 11-й волне автобой не умирает.
-    expect(costOf(11)).toBeLessThan(0.1);
-    expect(costOf(15)).toBeGreaterThan(costOf(11));
-    // Верх кольца (19-я — последняя тешка перед главарём) — пятая часть пояса.
-    // Больше не вытягивает: среднее по циклу из десяти убийств обязано влезать в
-    // суточное снабжение (реген ~1 728 поясов + зелья ~950 при ~30 000 убийств),
-    // иначе ферма уходит не в стену, а в цикл смерти (замер пояса до 0.30 +
-    // главарь 0.55: 700-950 смертей в сутки на одном билде, 11 617 за месяц на
-    // другом, и это при откате всего в три убийства после смерти).
-    expect(costOf(19)).toBeGreaterThan(0.15);
-    expect(costOf(19)).toBeLessThan(0.20);
-    // Дальше кольца цены нет: на 511-й волне тот же потолок, а не лестница
-    // (без него ферма уезжала за 13 000 волн и 500 смертей в сутки).
-    expect(costOf(511)).toBeLessThan(0.20);
-    // Волна главаря (кратно 10) — отдельная цена: ~40% здоровья за бой.
-    expect(costOf(20)).toBeGreaterThan(0.4);
-    expect(costOf(20)).toBeLessThan(0.45);
+  it("после края кольца здоровье и урон не растут бесконечно", () => {
+    for (const zone of [0, ABYSS_ZONE, ZONES.length - 1]) {
+      const entry = spawnEnemy(zone, FARM_LOOP_START);
+      const top = spawnEnemy(zone, ZONES[zone].endless ? FARM_LOOP_END_ABYSS - 1 : FARM_LOOP_END - 1);
+      const far = spawnEnemy(zone, 511);
+      expect(top.hp).toBeGreaterThan(entry.hp);
+      expect(top.dmg).toBeGreaterThan(entry.dmg);
+      expect(far.hp).toBeLessThan(entry.hp * 3);
+      expect(far.dmg).toBeLessThan(entry.dmg * 2);
+      expect(spawnEnemy(zone, 911).hp).toBe(far.hp);
+      expect(spawnEnemy(zone, 911).dmg).toBe(far.dmg);
+    }
   });
 
-  it("броня на кольце работает всё хуже: твари пробивают её с глубиной", () => {
-    // Пояс цены боя задан ДО брони, и без пробития собранный сет съедал его
-    // целиком: замер 5 сидами после потолка регена — 0 [0..1] смертей за месяц и
-    // пояс зелий 40/40 на каждом сиде, то есть ферма снова была бесконечным
-    // краном, а не бюджетом.
-    expect(spawnEnemy(8, 5, false, hero).pierce ?? 0).toBe(0); // кампания: броня работает целиком
-    const entry = spawnEnemy(8, 11, false, hero).pierce ?? 0;
-    const top = spawnEnemy(8, 19, false, hero).pierce ?? 0;
-    expect(entry).toBeGreaterThan(0);
-    expect(top).toBeGreaterThan(entry);
-    expect(spawnEnemy(8, 511, false, hero).pierce ?? 0).toBeLessThanOrEqual(0.45);
-    // Потолок пробития оставляет от брони хоть что-то: миллион брони на твари
-    // 49-го уровня — это −55%, а не неуязвимость.
-    expect(mitigationVs(1e6, 49, 0.45)).toBeLessThan(0.56);
-    expect(mitigationVs(1e6, 49, 0)).toBeGreaterThan(0.99);
-    // В Портале пробитие слабее ферменного: его дно и без того стоит несколько
-    // поясов, а Экспедиция остаётся краном ресурсов без проверки на выживаемость.
-    expect(spawnRunEnemy(8, "portal", 20, hero).pierce ?? 0).toBeLessThanOrEqual(0.3);
-    expect(spawnRunEnemy(8, "portal", 20, hero).pierce ?? 0).toBeGreaterThan(0);
-    expect(spawnRunEnemy(8, "exp", 5, hero).pierce ?? 0).toBe(0);
+  it("пробитие контента ограничено и не отменяет пользу брони", () => {
+    expect(spawnEnemy(8, 5).pierce).toBe(0);
+    expect(spawnEnemy(8, 19).pierce!).toBeGreaterThan(spawnEnemy(8, 11).pierce!);
+    expect(spawnEnemy(8, 511, false, 100).pierce!).toBeLessThanOrEqual(0.15);
+    expect(mitigationVs(1000, 49, 0.15)).toBeGreaterThan(mitigationVs(100, 49, 0.15));
+    expect(mitigationVs(1e6, 49, 0)).toBe(ARMOR_REDUCTION_CAP);
+    expect(spawnRunEnemy(8, "portal", 20).pierce!).toBeLessThanOrEqual(0.12);
+    expect(spawnRunEnemy(8, "portal", 20).pierce!).toBeGreaterThan(0);
+    expect(spawnRunEnemy(8, "exp", 5).pierce).toBe(0);
   });
 
-  it("пояс Бездны считается по снабжению, а не по толщине моба", () => {
-    const costOf = (w: number) => {
-      const e = spawnEnemy(4, w, false, hero);
-      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
-    };
-    // Кольцо Бездны втрое длиннее (до 40-й волны), поэтому и дорожает втрое
-    // медленнее: верх стоит сопоставимо с верхом кампании, а не втрое дороже.
-    expect(costOf(FARM_LOOP_START)).toBeLessThan(0.08);
-    expect(costOf(19)).toBeLessThan(0.16);
-    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeGreaterThan(costOf(19));
-    // Бюджет суток замерен в симуляторе: ~30 000 убийств ≈ 2 100 зелий по 45% хп
-    // плюс реген ~1 728 поясов, то есть ~0.09 своего здоровья за бой после брони.
-    // Верх пояса (20% до брони) намеренно чуть дороже середины кольца — там и
-    // проходит граница. Прежний пояс до 100% давал не границу, а сломанный фарм:
-    // 2 800 смертей за сутки, и это ещё втрое дешевле, чем выходило из-за
-    // абсолютной кривой хп.
-    expect(costOf(FARM_LOOP_END_ABYSS - 1)).toBeLessThan(0.21);
-    expect(costOf(511)).toBeLessThan(0.21);
-    // Толщина моба не уезжает вперёд ttk: иначе цена боя перестаёт быть той, что
-    // заявлена поясом (замер: 6 781 хп на 30-й волне при бою в 4 с).
-    expect(spawnEnemy(4, 29, false, hero).hp / hero.dps).toBeLessThan(4.5);
+  it("оружие и заточка сокращают время боя с той же тварью", () => {
+    const base = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    const weapon = genItem(portalIlvl(1), 2, "mage", 0, 8000, "weapon", 1);
+    const geared = reducer({ ...base, inv: [weapon] }, { type: "EQUIP", uid: weapon.uid });
+    const sharp = { ...geared, slotLevel: { ...geared.slotLevel, weapon: 10 } };
+    for (const enemy of [spawnEnemy(8, 15), spawnEnemy(ABYSS_ZONE, 29), spawnRunEnemy(8, "portal", 7)]) {
+      const time = (s: GameState) => enemy.hp / combatDps(s, getStats(s), enemy);
+      expect(time(geared)).toBeLessThan(time(base));
+      expect(time(sharp)).toBeLessThan(time(geared));
+    }
   });
 
   it("ферма — кольцо: после верхнего края счётчик волн возвращается на 11-ю", () => {
@@ -2030,29 +2171,58 @@ describe("ферма за боссом: глубина меряется сило
     expect(s.totals.maxWave).toBeLessThan(200);
   });
 
-  it("до десятой волны (кампания) сила героя не меняет мобов", () => {
-    const weak = spawnEnemy(8, 5, false, { dps: 1, hp: 1 });
-    const strong = spawnEnemy(8, 5, false, { dps: 1e6, hp: 1e6 });
-    expect(weak.hp).toBe(strong.hp);
-    expect(weak.dmg).toBe(strong.dmg);
+  it("редьюсер порождает одинаковых врагов до и после босса при разной силе героя", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const base = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    const stronger = { ...base, equip: { ...base.equip,
+      weapon: genItem(portalIlvl(20), 4, "mage", 0, 9001, "weapon", 20),
+      helm: genItem(portalIlvl(20), 4, "mage", 0, 9002, "helm", 20),
+    } };
+    expect(getStats(stronger).dps).toBeGreaterThan(getStats(base).dps);
+    expect(getStats(stronger).maxHp).toBeGreaterThan(getStats(base).maxHp);
+    for (const [zone, wave] of [[0, 4], [8, 14], [ABYSS_ZONE, 28]]) {
+      const next = (s: GameState) => reducer({ ...s, zones: ZONES.length, modal: null,
+        activity: { ...s.activity, lastClaimDate: todayStr() },
+        battle: { ...s.battle, zone, wave, heroT: 1, enemyT: 0, paused: false,
+          enemy: { ...spawnEnemy(zone, wave), hp: 1 } },
+      }, { type: "TICK", dt: 0.1 });
+      const weak = next(base);
+      const strong = next(stronger);
+      expect(weak.battle.wave).toBe(wave + 1);
+      expect(strong.battle.wave).toBe(wave + 1);
+      expect(strong.battle.enemy).toEqual(weak.battle.enemy);
+      expect(weak.battle.enemy).toEqual(spawnEnemy(zone, wave + 1));
+    }
   });
 });
 
-describe("забеги: глубина продаёт время и цену боя, а не толщину моба", () => {
-  const hero = { dps: 1000, hp: 5000 };
-  // 8-я волна — не главарь (RUN_BOSS_EVERY = 5), чтобы сравнивать тешку с тешкой.
-  // held — что держит надетый Сет Бездны; по умолчанию герой без сета.
-  const costOf = (depth: number, held = ABYSS_DEPTH_BASE) => {
-    const e = spawnRunEnemy(8, "portal", depth, hero, held);
-    return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
-  };
+describe("забеги: фиксированные ступени контента", () => {
+  it("каждая глубина Портала использует свою таблицу здоровья, урона и защиты", () => {
+    expect(PORTAL_ENCOUNTERS).toHaveLength(PORTAL_MAX_DEPTH);
+    expect(PORTAL_ENCOUNTERS[0].hp).toBeGreaterThan(0);
+    expect(PORTAL_ENCOUNTERS[0].dmg).toBeGreaterThan(0);
+    for (let depth = 1; depth <= PORTAL_MAX_DEPTH; depth++) {
+      const enemy = spawnRunEnemy(1, "portal", depth);
+      expect(enemy).toMatchObject(PORTAL_ENCOUNTERS[depth - 1]);
+      expect(enemy.maxHp).toBe(enemy.hp);
+      const boss = spawnRunEnemy(5, "portal", depth);
+      expect(boss.boss).toBe(true);
+      expect(boss.hp).toBeGreaterThan(enemy.hp * 3);
+      expect(boss.dmg).toBeGreaterThan(enemy.dmg);
+      if (depth > 1) {
+        const previous = spawnRunEnemy(1, "portal", depth - 1);
+        for (const stat of ["hp", "dmg", "armor", "resist"] as const) {
+          expect(enemy[stat]!).toBeGreaterThan(previous[stat]!);
+        }
+      }
+    }
+  });
 
-  it("глубина Портала остаётся проходимой: бой мерится секундами, а не степенями", () => {
-    const shallow = spawnRunEnemy(8, "portal", 1, hero);
-    const deep = spawnRunEnemy(8, "portal", 20, hero);
-    // Абсолютная кривая (1.75^depth) на 20-й глубине давала мобу 50М хп.
-    expect(deep.hp / shallow.hp).toBeLessThan(10);
-    expect(deep.hp / hero.dps).toBeLessThan(60);
+  it("недопустимая глубина нормализуется до границ контента", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    expect(spawnRunEnemy(8, "portal", 0)).toEqual(spawnRunEnemy(8, "portal", 1));
+    expect(spawnRunEnemy(8, "portal", 99)).toEqual(spawnRunEnemy(8, "portal", PORTAL_MAX_DEPTH));
+    expect(spawnRunEnemy(8, "exp", 99)).toEqual(spawnRunEnemy(8, "exp", EXPEDITION_MAX_TIER));
   });
 
   it("в забеге не больше RUN_POTION_CHARGES глотков", () => {
@@ -2069,36 +2239,31 @@ describe("забеги: глубина продаёт время и цену б�
     expect(s.hero.potions).toBe(POTION_CAP - RUN_POTION_CHARGES);
   });
 
-  it("цена забега растёт с переростом глубины и упирается в страховку", () => {
-    // Портал берёт здоровьем не номер ступени, а разницу между глубиной и тем,
-    // что держит надетый сет: ниже держателя ступень стоит пола, выше — здоровье.
-    expect(costOf(1)).toBeLessThan(0.07);
-    expect(costOf(5)).toBeGreaterThan(0.25);
-    expect(costOf(7)).toBeGreaterThan(costOf(5));
-    // Тот же перерост дешевле, если сет держит глубину: Бездна VII с четырьмя
-    // кусками стоит втрое меньше, чем VII в походном луте.
-    expect(costOf(7, 6.7)).toBeLessThan(costOf(7) / 3);
-    // Страховка держит и хвост лестницы: выше неё Портал не ударивает никогда,
-    // иначе забег кончается на второй волне и ступени неотличимы (замер с
-    // потолком 0.17: Бездна XI и Бездна XX давали одно и то же 0% побед).
-    expect(costOf(20)).toBeGreaterThan(0.4);
-    expect(costOf(20)).toBeLessThanOrEqual(0.5);
-    expect(costOf(24)).toBeLessThanOrEqual(0.5); // потолок держит и хвост лестницы
-    const exp = (tier: number) => {
-      const e = spawnRunEnemy(8, "exp", tier, hero);
-      return (e.dmg * e.as * (e.hp / hero.dps)) / hero.hp;
+  it.each(["exp", "portal"] as const)("вход в %s не подстраивает врага под вложения героя", kind => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const base = openAll({ ...newGame(), blood: 10, portalDepth: 7 });
+    const upgraded = { ...base, hero: { ...base.hero, level: MAX_HERO_LEVEL },
+      passives: { power: 10, vitality: 10 },
+      equip: { ...base.equip, weapon: genItem(portalIlvl(20), 4, "mage", 0, 8100, "weapon", 20) },
     };
-    expect(exp(8)).toBeGreaterThan(exp(1));
-    // Экспедиция остаётся краном ресурсов: её цена принципиально ниже портальной.
-    expect(exp(8)).toBeLessThan(costOf(20) / 2);
+    const depth = kind === "portal" ? 7 : 1;
+    const weak = reducer(base, { type: "START_RUN", kind, depth });
+    const strong = reducer(upgraded, { type: "START_RUN", kind, depth });
+    expect(weak.run.active).toBe(true);
+    expect(strong.run.active).toBe(true);
+    expect(strong.run.enemy).toEqual(weak.run.enemy);
+    expect(weak.run.enemy).toEqual(spawnRunEnemy(1, kind, depth));
+    expect(strong.run.maxHp).toBeGreaterThan(weak.run.maxHp);
+    expect(combatDps(strong, runStats(strong), strong.run.enemy!))
+      .toBeGreaterThan(combatDps(weak, runStats(weak), weak.run.enemy!));
   });
 });
 
-describe("Давление Бездны: Портал держит надетый сет, а платит за дистанцию", () => {
-  const BASES = Object.keys(ABYSS_SET) as BaseSlot[];
+describe("Портал: характеристики снаряжения, лечение и награды за дистанцию", () => {
+  const BASES = PORTAL_BASES;
 
-  /** Герой с `worn` кусками Сета Бездны (base = ilvl 45, если не указано другое). */
-  const geared = (worn: number, ilvl = 45): GameState => {
+  /** Герой с `worn` предметами из Портала первой глубины. */
+  const geared = (worn: number, ilvl = portalIlvl(1)): GameState => {
     let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     s.hero.level = 24;
     s.portalDepth = 20;
@@ -2123,7 +2288,7 @@ describe("Давление Бездны: Портал держит надеты�
       modal: null,
       run: {
         ...s0.run, active: true, kind: "portal", depth, wave, bosses: 2, heroT: 99, enemyT: 0,
-        cds: {}, dotT: 0, dotDps: 0, hp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        cds: {}, vulnPct: 0, vulnT: 0, hp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
         enemy: { key: "slime", name: "Тварь", hp: lethal ? 1e12 : 1, maxHp: 1e12, dmg: lethal ? 1e12 : 1, as: lethal ? 10 : 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
       },
     };
@@ -2135,73 +2300,93 @@ describe("Давление Бездны: Портал держит надеты�
     return out;
   };
 
-  it("держатель глубины = надетый сет: база, куски и перерост", () => {
-    expect(abyssHeldDepth(geared(0))).toBeCloseTo(ABYSS_DEPTH_BASE, 6);
-    // Кусок снимает ступень с хвостом; два одинаковых base (кольца) — одну.
-    const one = abyssHeldDepth(geared(1));
-    const two = abyssHeldDepth(geared(2));
-    expect(two - one).toBeCloseTo(ABYSS_DEPTH_PER_PIECE * (1 + (45 - 30) / 150), 6);
-    let rings = geared(0);
-    rings.equip.ring1 = genAbyssItem(45, 11, "mage", 17, "ring");
-    rings.equip.ring2 = genAbyssItem(45, 12, "mage", 17, "ring");
-    expect(abyssHeldDepth(rings)).toBeCloseTo(one, 6);
-    // Прокачанный кусок держит глубже лутового: лестницу до дна замыкает апгрейд.
-    expect(abyssHeldDepth(geared(7, 300))).toBeGreaterThan(abyssHeldDepth(geared(7)));
+  it("метка abyss сама по себе не даёт бонусов характеристик", () => {
+    const tagged = geared(7, portalIlvl(10));
+    const plain = { ...tagged, equip: Object.fromEntries(SLOTS.map(slot => {
+      const item = tagged.equip[slot];
+      return [slot, item ? { ...item, abyss: false } : null];
+    })) as GameState["equip"] };
+    expect(getStats(tagged)).toEqual(getStats(plain));
+    expect(runStats(tagged)).toEqual(runStats(plain));
+    expect(getStats(tagged).dps).toBeGreaterThan(getStats(geared(0)).dps);
+    expect(getStats(tagged).maxHp).toBeGreaterThan(getStats(geared(0)).maxHp);
   });
 
-  it("цена боя считается от перероста, а не от номера ступени", () => {
-    const naked = geared(0);
-    expect(abyssPressure(naked, 1).pull).toBeCloseTo(0.05, 6);
-    expect(abyssPressure(naked, 9).pull).toBeGreaterThan(abyssPressure(naked, 5).pull);
-    expect(abyssPressure(naked, 20).pull).toBeLessThanOrEqual(ABYSS_PRESSURE_CAP);
-    // Та же VII в половинке комплекта стоит меньше половины, и сет прямо говорит,
-    // сколько кусков доести (need) — это подсказка в интерфейсе, а не догадка.
-    const half = geared(4);
-    expect(abyssPressure(half, 7).pull).toBeLessThan(abyssPressure(naked, 7).pull / 3);
-    expect(abyssPressure(naked, 7).need).toBeGreaterThan(abyssPressure(half, 7).need);
-    expect(abyssPressure(half, 20).need).toBeGreaterThan(0);
-  });
-
-  it("ступень под держателем остаётся лестницей, а не полом", () => {
-    const full = geared(7);
-    const held = abyssHeldDepth(full);
-    expect(held).toBeGreaterThan(10);
-    // Держатель закрывает перерост, но свою цену ступень всё равно берёт — и
-    // растущую: раньше V, VII и XIII стоили identical 5% пояса за бой.
-    expect(portalPull(1, held)).toBeCloseTo(ABYSS_PRESSURE_FLOOR, 6);
-    expect(portalPull(5, held)).toBeGreaterThan(portalPull(1, held));
-    expect(portalPull(9, held)).toBeCloseTo(ABYSS_PRESSURE_FLOOR + 8 * ABYSS_PRESSURE_DEPTH_SLOPE, 6);
-    // Сет при этом остаётся скидкой: та же ступень без комплекта дороже.
-    expect(portalPull(9, held)).toBeLessThan(portalPull(9, ABYSS_DEPTH_BASE));
-    // Берётся большая из веток, а не сумма: на голом герое перерост сам по себе
-    // больше абсолютной цены, и держатель ниже лестницы её не удваивает.
-    expect(portalPull(7, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_PRESSURE_FLOOR + 6 * ABYSS_PRESSURE_SLOPE, 6);
-    expect(portalPull(20, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_PRESSURE_CAP, 6);
-    // Лечение: дно лестницы лечится до пояса, глубокая ступень под держателем — нет.
-    expect(portalSustain(1, held)).toBe(1);
-    const midHeld = portalSustain(13, held);
-    expect(midHeld).toBeLessThan(1);
-    expect(midHeld).toBeGreaterThan(ABYSS_SUSTAIN_FLOOR);
-    expect(portalSustain(20, ABYSS_DEPTH_BASE)).toBeCloseTo(ABYSS_SUSTAIN_FLOOR, 6);
-    // Тварь на глубине обязана бить ощутимее, чем на Бездне I: с растущим
-    // временем боя прежняя плоская цена давала обратный эффект — чем глубже,
-    // тем слабее удар.
-    const low = spawnRunEnemy(1, "portal", 1, { dps: 900, hp: 4000, armor: 300 }, held);
-    const deep = spawnRunEnemy(1, "portal", 11, { dps: 900, hp: 4000, armor: 300 }, held);
-    expect(deep.dmg).toBeGreaterThan(low.dmg);
-  });
-
-  it("перерост глушит лечение, но не отнимает его целиком", () => {
+  it.each(["physical", "magic"] as const)("защита снижает реальный входящий %s урон без усиления врага", damageType => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const s = geared(0);
-    // Ниже держателя лечение полное: Портал не наказывает за безопасный спуск.
-    expect(abyssSustain({ ...s, run: { ...s.run, active: true, kind: "portal", depth: 1 } })).toBe(1);
-    const mid = abyssSustain({ ...s, run: { ...s.run, active: true, kind: "portal", depth: 5 } });
-    const deep = abyssSustain({ ...s, run: { ...s.run, active: true, kind: "portal", depth: 20 } });
-    expect(mid).toBeLessThan(1);
-    expect(mid).toBeGreaterThan(deep);
-    expect(deep).toBeCloseTo(ABYSS_SUSTAIN_FLOOR, 6);
-    // Экспедиция под давление не попадает.
-    expect(abyssSustain({ ...s, run: { ...s.run, active: true, kind: "exp", depth: 5 } })).toBe(1);
+    const loss = (armor: number, resist: number) => {
+      const build = { ...s, equip: { ...s.equip, armor: {
+        uid: 8200, base: "armor" as const, rarity: 4 as const, ilvl: 80,
+        name: "Защита", sell: 1, stats: { armor, resist },
+      } } };
+      const stats = runStats(build);
+      const start = { ...build, run: { ...build.run, active: true, kind: "portal" as const,
+        depth: 10, hp: stats.maxHp, maxHp: stats.maxHp, heroT: 0, enemyT: 1,
+        cds: Object.fromEntries(SKILLS.map(skill => [skill.id, 100])),
+        enemy: { ...spawnRunEnemy(1, "portal", 10), hp: 1e9, maxHp: 1e9, dmg: 100, pierce: 0, damageType },
+      } };
+      const after = reducer(start, { type: "TICK", dt: 0.1 });
+      expect(after.run.enemy).toEqual(start.run.enemy);
+      return start.run.hp - after.run.hp;
+    };
+    expect(loss(0, 0)).toBe(100);
+    if (damageType === "physical") {
+      expect(loss(1000, 0)).toBeLessThan(loss(100, 0));
+      expect(loss(0, 40)).toBe(100);
+    } else {
+      expect(loss(0, 40)).toBe(60);
+      expect(loss(1000, 0)).toBe(100);
+    }
+  });
+
+  it.each(["mage", "archer"] as const)("пробивание усиливает удар класса %s только против соответствующей защиты", classId => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const s = { ...geared(0), hero: { ...geared(0).hero, classId } };
+    const hit = (armorPen: number, magicPen: number) => {
+      const build = { ...s, equip: { ...s.equip, weapon: {
+        uid: 8201, base: "weapon" as const, rarity: 4 as const, ilvl: 80,
+        name: "Пробивание", sell: 1, stats: { dmg: 100, armorPen, magicPen },
+      } } };
+      const stats = runStats(build);
+      const enemy = { ...spawnRunEnemy(1, "portal", 10), hp: 1e9, maxHp: 1e9 };
+      const start = { ...build, run: { ...build.run, active: true, kind: "portal" as const,
+        depth: 10, hp: stats.maxHp, maxHp: stats.maxHp, heroT: 1, enemyT: 0, enemy,
+        cds: Object.fromEntries(SKILLS.map(skill => [skill.id, 100])),
+      } };
+      return enemy.hp - reducer(start, { type: "TICK", dt: 0.1 }).run.enemy!.hp;
+    };
+    const normal = hit(0, 0);
+    expect(normal).toBeGreaterThan(0);
+    expect(hit(classId === "archer" ? 20 : 0, classId === "mage" ? 20 : 0)).toBeGreaterThan(normal);
+    expect(hit(classId === "mage" ? 20 : 0, classId === "archer" ? 20 : 0)).toBe(normal);
+  });
+
+  it("сопротивление и оба пробивания имеют явные потолки", () => {
+    const s = geared(0);
+    s.equip.weapon = { uid: 8202, base: "weapon", rarity: 4, ilvl: 80,
+      name: "Потолки", sell: 1, stats: { resist: 1e6, armorPen: 1e6, magicPen: 1e6 } };
+    expect(getStats(s)).toMatchObject({ resist: MAGIC_RESIST_CAP, armorPen: PENETRATION_CAP, magicPen: PENETRATION_CAP });
+  });
+
+  it("глубина не ослабляет регенерацию и зелья", () => {
+    const s = geared(0);
+    s.equip.armor = { uid: 8203, base: "armor", rarity: 2, ilvl: 80,
+      name: "Регенерация", sell: 1, stats: { armor: 30, regen: 0.3 } };
+    const stats = runStats(s);
+    for (const depth of [1, 5, 20]) {
+      const start = { ...s, run: { ...s.run, active: true, kind: "portal" as const,
+        depth, hp: stats.maxHp / 4, maxHp: stats.maxHp, heroT: 0, enemyT: 0,
+        cds: Object.fromEntries(SKILLS.map(skill => [skill.id, 100])),
+        enemy: { ...spawnRunEnemy(1, "portal", depth), hp: 1e9, maxHp: 1e9 },
+      } };
+      const regenerated = reducer(start, { type: "TICK", dt: 0.1 });
+      expect(regenerated.run.hp - start.run.hp).toBeCloseTo(stats.maxHp * stats.regen / 100 * 0.1, 6);
+      const healed = reducer(start, { type: "RUN_USE_POTION" });
+      expect(healed.run.hp - start.run.hp).toBeCloseTo(stats.maxHp * 0.45, 6);
+      expect(healed.hero.potions).toBe(start.hero.potions - 1);
+      expect(healed.run.potUses).toBe(1);
+    }
   });
 
   it("спуск платит за дистанцию: отступление дороже гибели, кусок — только за победу", () => {
@@ -2210,8 +2395,8 @@ describe("Давление Бездны: Портал держит надеты�
     const out = dive(s, 12, 10, runStats(s).maxHp, false);
     const ratio = 10 / RUN_WAVES;
     expect(out.hero.gems - before.gems).toBe(Math.round((12 + 12 * 3) * ratio * PORTAL_RETREAT_PAY));
-    // Премия за давление: перерост в 11 ступеней обрезается шестью.
-    expect(out.shards - before.shards).toBe(Math.round(PORTAL_PRESSURE_SHARD_STEPS * PORTAL_PRESSURE_SHARDS * ratio));
+    // Осколки определяются тиром контента, а не надетым комплектом.
+    expect(out.shards - before.shards).toBe(Math.round(3 * PORTAL_TIER_SHARDS * ratio));
     expect(out.inv.length).toBe(before.inv);
     expect(out.portalDepth).toBe(before.depth);
 
@@ -2221,11 +2406,16 @@ describe("Давление Бездны: Портал держит надеты�
     expect(died.hero.gems).toBeLessThan(out.hero.gems);
   });
 
-  it("безопасный спуск под держателем не платит премией за давление", () => {
-    const out = dive(geared(7), 7, 20, 1e9, false);
-    expect(out.shards).toBe(0);
-    const risky = dive(geared(0), 7, 20, 1e9, false);
-    expect(risky.shards).toBeGreaterThan(0);
+  it("вложения в экипировку не уменьшают награду за ту же дистанцию", () => {
+    const equipped = geared(7);
+    const naked = geared(0);
+    for (const depth of [1, 5, 6, 10, 11, 15, 16, 20]) {
+      const out = dive(equipped, depth, 10, 1e9, false);
+      const plain = dive(naked, depth, 10, 1e9, false);
+      expect(out.shards - equipped.shards).toBe(plain.shards - naked.shards);
+      expect(out.hero.gems - equipped.hero.gems).toBe(plain.hero.gems - naked.hero.gems);
+      expect(out.shards - equipped.shards).toBe(Math.round(Math.ceil(depth / 5) * PORTAL_TIER_SHARDS * 10 / RUN_WAVES));
+    }
   });
 });
 
@@ -2237,6 +2427,7 @@ describe("Портал стоит крови по глубине, а перво�
     s.zones = 8;
     s.blood = blood;
     s.portalDepth = top;
+    s.portalCleared = top - 1;
     s.campaign = { ...s.campaign, reached: UNLOCK.portal };
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
@@ -2252,7 +2443,7 @@ describe("Портал стоит крови по глубине, а перво�
       modal: null,
       run: {
         ...s0.run, active: true, kind: "portal", depth, wave: RUN_WAVES, bosses: 3, heroT: 99, enemyT: 0,
-        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        cds: {}, vulnPct: 0, vulnT: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
         enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
       },
     };
@@ -2300,11 +2491,33 @@ describe("Портал стоит крови по глубине, а перво�
     expect(clear(five, 5).totals.blood - five.totals.blood).toBe(0);
   });
 
-  it("дно лестницы рекорда не даёт: дальше открывать нечего", () => {
+  it("XX оплачивается один раз, хотя следующей ступени уже нет", () => {
     const bottom = ladder(PORTAL_MAX_DEPTH);
     const won = clear(bottom, PORTAL_MAX_DEPTH);
     expect(won.portalDepth).toBe(PORTAL_MAX_DEPTH);
-    expect((won.modal as { record?: number } | null)?.record ?? 0).toBe(0);
+    expect(won.portalCleared).toBe(PORTAL_MAX_DEPTH);
+    expect((won.modal as { record?: number } | null)?.record).toBe(PORTAL_RECORD_GEMS * PORTAL_MAX_DEPTH);
+    expect((clear(won, PORTAL_MAX_DEPTH).modal as { record?: number } | null)?.record ?? 0).toBe(0);
+  });
+
+  it("престиж не выдаёт повторную премию за рекорд и не мешает заново открыть ступени", () => {
+    const won = clear(openAll(ladder(5)), 5);
+    won.modal = null;
+    won.zones = ZONES.length;
+    const reset = reducer(won, { type: "PRESTIGE_DO" });
+    expect(reset.prestige.count).toBe(won.prestige.count + 1);
+    expect(reset.portalDepth).toBe(1);
+    expect(reset.portalCleared).toBe(5);
+    const repeated = clear(reset, 1);
+    expect(repeated.portalDepth).toBe(2);
+    expect(repeated.portalCleared).toBe(5);
+    expect((repeated.modal as { record?: number } | null)?.record ?? 0).toBe(0);
+  });
+
+  it("миграция старого сейва не приписывает победу над ещё не пройденной XX", () => {
+    const old = ladder(20);
+    delete old.portalCleared;
+    expect(migrateState(old).portalCleared).toBe(19);
   });
 });
 
@@ -2316,6 +2529,7 @@ describe("Фокус Бездны: ступень дня платит вдвое
     s.zones = 8;
     s.blood = 99;
     s.portalDepth = PORTAL_MAX_DEPTH;
+    s.portalCleared = PORTAL_MAX_DEPTH;
     s.campaign = { ...s.campaign, reached: UNLOCK.portal };
     s.activity = { ...s.activity, lastClaimDate: todayStr() };
     s.modal = null;
@@ -2330,7 +2544,7 @@ describe("Фокус Бездны: ступень дня платит вдвое
       modal: null,
       run: {
         ...s0.run, active: true, kind: "portal", depth, wave: RUN_WAVES, bosses: 3, heroT: 99, enemyT: 0,
-        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        cds: {}, vulnPct: 0, vulnT: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
         enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
       },
     };
@@ -2345,7 +2559,7 @@ describe("Фокус Бездны: ступень дня платит вдвое
       modal: null,
       run: {
         ...s0.run, active: true, kind: "portal", depth, wave, bosses: 1, heroT: 99, enemyT: 0,
-        cds: {}, dotT: 0, dotDps: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
+        cds: {}, vulnPct: 0, vulnT: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0, potUses: 0,
         enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: false, gold: 0, xp: 0, lvl: 50, pierce: 0 },
       },
     };
@@ -2413,13 +2627,14 @@ describe("Фокус Бездны: ступень дня платит вдвое
     expect(paid(out.modal)).toBe(base);
   });
 
-  it("надбавка не трогает премию за давление: осколки считаются как раньше", () => {
+  it("фокус удваивает кристаллы, но не осколки за тир контента", () => {
     const s = stand();
     const focus = portalFocusDepth(s.portalDepth, todayStr());
-    const over = Math.max(0, focus - abyssHeldDepth(s));
     const out = retreat(s, focus, 10);
+    const alreadyPaid = retreat({ ...s, daily: { ...s.daily, portalFocusDate: todayStr() } }, focus, 10);
     expect(out.shards - s.shards)
-      .toBe(Math.round(Math.min(PORTAL_PRESSURE_SHARD_STEPS, over) * PORTAL_PRESSURE_SHARDS * (10 / RUN_WAVES)));
+      .toBe(Math.round(Math.ceil(focus / 5) * PORTAL_TIER_SHARDS * (10 / RUN_WAVES)));
+    expect(out.shards).toBe(alreadyPaid.shards);
   });
 
   it("дата выплаты переживает перезагрузку: надбавку нельзя снять дважды за сутки", () => {
@@ -2451,7 +2666,7 @@ describe("Фокус Бездны: ступень дня платит вдвое
 });
 
 describe("красный лут Портала: кусок Сета Бездны — событие, а не выдача", () => {
-  const ABYSS_BASES = Object.keys(ABYSS_SET) as BaseSlot[];
+  const ABYSS_BASES = PORTAL_BASES;
 
   /**
    * Портал с надетым комплектом: `worn` — сколько слотов сета надето, `filled` —
@@ -2469,7 +2684,7 @@ describe("красный лут Портала: кусок Сета Бездны
     s.modal = null;
     let uid = 1000;
     for (const b of ABYSS_BASES.slice(0, worn)) {
-      (s.equip as Record<string, unknown>)[b === "ring" ? "ring1" : b] = genAbyssItem(opts.ilvl ?? 45, ++uid, "mage", 17, b);
+      (s.equip as Record<string, unknown>)[b === "ring" ? "ring1" : b] = genAbyssItem(opts.ilvl ?? portalIlvl(1), ++uid, "mage", 17, b);
     }
     for (let i = 0; i < (opts.filled ?? 0); i++) {
       s.uidSeq = 5000 + i;
@@ -2488,32 +2703,39 @@ describe("красный лут Портала: кусок Сета Бездны
     const st: GameState = {
       ...s0,
       modal: null,
-      run: { ...s0.run, active: true, kind: "portal", depth, wave, bosses, heroT: 1, enemyT: 0, cds: {}, dotT: 0, dotDps: 0, enemy: null },
+      run: { ...s0.run, active: true, kind: "portal", depth, wave, bosses, heroT: 1, enemyT: 0, cds: {}, vulnPct: 0, vulnT: 0, enemy: null },
     };
-    const rs = runStats(st);
-    const e = spawnRunEnemy(wave, "portal", depth, { dps: rs.dps, hp: rs.maxHp });
+    const e = spawnRunEnemy(wave, "portal", depth);
     st.run.enemy = { ...e, hp: 1, maxHp: 1, boss: true };
     return reducer(st, { type: "TICK", dt: 0.1 });
   };
 
-  const pieces = (before: GameState, after: GameState) => (after.totals.setPieces ?? 0) - (before.totals.setPieces ?? 0);
+  const pieces = (before: GameState, after: GameState) => after.totals.items - before.totals.items;
 
   it("первый босс забега закрывает незакрытый слот без броска удачи", () => {
-    // Иначе комплект висел бы на рандоме: 5% на босса — это вечная недобранная
-    // семёрка. Волна 5 не последняя, так что награда за проход тут ни при чём.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    // Волна 5 не последняя, поэтому финальная награда не может скрыть пропуск добычи.
     const s = portal(3);
     const after = killBoss(s, 3, 5);
+    expect(after.inv.some(i => i.abyss && i.lootDepth === 3)).toBe(true);
     expect(pieces(s, after)).toBe(1);
-    expect(after.inv.some(i => i.abyss)).toBe(true);
   });
 
   it("второй и дальше боссы того же забега бросают удачу, а не дарят", () => {
     // Потолок константы — страховка от возврата к «красное пачками».
     expect(PORTAL_SET_DROP_CHANCE).toBeLessThanOrEqual(0.08);
-    const base = portal(20, 7); // глубина 20 перебивает порог +4, так что пул пуст не бывает
+    let seed = 7821;
+    vi.spyOn(Math, "random").mockImplementation(() => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    });
+    const base = portal(20, 7);
     let hits = 0;
     const N = 400;
-    for (let i = 0; i < N; i++) hits += pieces(base, killBoss(base, 20, 5, 1));
+    for (let i = 0; i < N; i++) {
+      const after = killBoss(base, 20, 5, 1);
+      hits += after.inv.filter(item => item.abyss && !item.uniqueId && !item.set).length;
+    }
     const rate = hits / N;
     // Ожидаем ~5%: нижняя граница отсекает «бросок всегда мимо», верхняя — флуд
     // (до правки каждый босс гарантированно отдавал кусок, то есть 100%).
@@ -2522,12 +2744,13 @@ describe("красный лут Портала: кусок Сета Бездны
   });
 
   it("проход Портала до 20-й волны всегда отдаёт свой кусок", () => {
-    // Это и есть праздник: забег закрыт — красный шмот в кармане, независимо от
-    // удачи на боссах.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    // Отсекаем случайную добычу босса, уникальный предмет и сет Атласа.
     const s = portal(20, 7);
     const after = killBoss(s, 20, RUN_WAVES, 1);
     expect(after.modal?.t).toBe("runover");
     expect((after.modal as unknown as { win?: boolean }).win).toBe(true);
+    expect(after.inv.filter(item => item.abyss && item.lootDepth === 20)).toHaveLength(1);
     expect(pieces(s, after)).toBeGreaterThanOrEqual(1);
   });
 
@@ -2541,22 +2764,23 @@ describe("красный лут Портала: кусок Сета Бездны
     expect(after.inv.length).toBeLessThanOrEqual(INV_CAP);
   });
 
-  it("худшая копия того же слота переплавляется в осколки, а не гниёт в рюкзаке", () => {
+  it("победа не переплавляет старые копии портального лута автоматически", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const s = portal(20, 7);
     let uid = 9000;
-    for (const b of ABYSS_BASES) {
-      const dup = genAbyssItem(10, ++uid, "mage", 5, b);
-      dup.sockets = 0; // без гнёзд — чтобы плавка не зависела от ролла гнёзд
+    for (const base of ABYSS_BASES) {
+      const duplicate = genAbyssItem(portalIlvl(1), ++uid, "mage", 5, base);
       s.uidSeq = uid;
-      s.inv = [...s.inv, dup];
+      s.inv = [...s.inv, duplicate];
     }
-    // Считаем именно хлам: выпавший кусок ложится в рюкзак, поэтому общий
-    // размер почти не меняется, а копия заведомо хуже должна исчезнуть.
+    const before = [...s.inv];
     const after = killBoss(s, 20, RUN_WAVES, 1);
-    const dups = (st: GameState) => st.inv.filter(i => i.abyss && i.ilvl <= 10).length;
-    expect(dups(s)).toBe(ABYSS_BASES.length);
-    expect(dups(after)).toBeLessThan(dups(s));
-    expect(after.shards).toBeGreaterThan(s.shards);
+    expect(after.run.active).toBe(false);
+    for (const item of before) {
+      expect(after.inv.find(candidate => candidate.uid === item.uid)).toEqual(item);
+    }
+    expect(after.inv.some(item => item.lootDepth === 20 && !before.some(old => old.uid === item.uid))).toBe(true);
+    expect(after.shards - s.shards).toBe(4 * PORTAL_TIER_SHARDS);
   });
 });
 
@@ -2844,8 +3068,8 @@ describe("эндгейм: тир похода, проходка в Бездну 
     // Награда растёт медленнее времени боя — в этом смысл выбора тира.
     expect(raidMods(9).gold).toBeLessThanOrEqual(RAID_GOLD_CAP);
     const s = base(5, 5);
-    const plain = spawnEnemy(8, 5, false, undefined, 0);
-    const raid = spawnEnemy(8, 5, false, undefined, raidTier(s));
+    const plain = spawnEnemy(8, 5, false, 0);
+    const raid = spawnEnemy(8, 5, false, raidTier(s));
     expect(raid.lvl).toBe((plain.lvl ?? 0) + raidMods(5).lvl);
     expect(raid.hp).toBeCloseTo(plain.hp * raidMods(5).hp, 3);
     expect(raid.gold).toBeGreaterThan(plain.gold);
@@ -2938,7 +3162,7 @@ describe("уровень-полюс: вкладки «Ещё» открываю�
     let st: GameState = {
       ...s,
       hero: { ...s.hero, level: gate - 1, xp: 0 },
-      battle: { ...s.battle, enemy: { ...spawnEnemy(0, 1, false, undefined, 0), hp: 1, maxHp: 1, xp: 5_000_000 } },
+      battle: { ...s.battle, enemy: { ...spawnEnemy(0, 1), hp: 1, maxHp: 1, xp: 5_000_000 } },
     };
     for (let i = 0; i < 40 && st.hero.level < gate; i++) st = reducer(st, { type: "TICK", dt: 0.1 } as never);
     expect(st.hero.level).toBeGreaterThanOrEqual(gate);
@@ -3021,7 +3245,7 @@ describe("редьюсер сам держит гейты систем", () => {
   });
 });
 
-describe("яд: одна тварь — один таймер", () => {
+describe("уязвимость: одна тварь — один таймер", () => {
   const archer = (patch?: Partial<GameState["battle"]>): GameState => {
     const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
     return {
@@ -3030,53 +3254,64 @@ describe("яд: одна тварь — один таймер", () => {
       skills: { ...s.skills, poison: 1 },
       battle: {
         ...s.battle,
-        enemy: { ...spawnEnemy(0, 1, false, undefined, 0), hp: 1e9, maxHp: 1e9 },
+        enemy: { ...spawnEnemy(0, 1), hp: 1e9, maxHp: 1e9 },
         cds: { triple: 99, poison: 0, rain: 99 },
         ...patch,
       },
     };
   };
 
-  it("каст по активному яду не продлевает его", () => {
+  it("каст по уже уязвимой тваре обновляет таймер, но не снижает силу", () => {
     let st = archer();
     st = reducer(st, { type: "CAST", id: "poison" });
-    expect(st.battle.dotT).toBe(POISON_T);
+    const skill = SKILLS.find(k => k.id === "poison")!;
+    const need = skill.vuln!(1) + getStats(st).vulnBonus;
+    expect(st.battle.vulnT).toBe(VULN_T);
+    expect(st.battle.vulnPct).toBeCloseTo(need, 6);
+    // С нулевым КД авто-каст обновлял бы таймер каждым тиком — закрываем его,
+    // чтобы увидеть именно затухание.
+    st = { ...st, battle: { ...st.battle, cds: { ...st.battle.cds, poison: 99 } } };
     for (let i = 0; i < 30; i++) st = reducer(st, { type: "TICK", dt: 0.1 });
-    const left = st.battle.dotT;
-    expect(left).toBeLessThan(POISON_T);
+    expect(st.battle.vulnT).toBeLessThan(VULN_T);
     st = { ...st, battle: { ...st.battle, cds: { ...st.battle.cds, poison: 0 } } };
     st = reducer(st, { type: "CAST", id: "poison" });
-    expect(st.battle.dotT).toBeCloseTo(left, 5);
+    // Повторный каст — полный свежий таймер и та же сила: цифра в HUD не должна
+    // таять от собственного навыка.
+    expect(st.battle.vulnT).toBe(VULN_T);
+    expect(st.battle.vulnPct).toBeCloseTo(need, 6);
   });
 
-  it("пассивная отрава не обновляется каждым ударом", () => {
-    const s = archer({ dotT: 4, dotDps: 100_000 });
-    let st: GameState = { ...s, passives: { ...s.passives, venomcraft: 10 } };
-    expect(getStats(st).dotPct).toBeGreaterThan(0);
+  it("уязвимость считает секунды и гаснет в ноль", () => {
+    let st: GameState = archer({ vulnPct: 40, vulnT: 4, cds: { triple: 99, poison: 99, rain: 99 } });
     for (let i = 0; i < 10; i++) st = reducer(st, { type: "TICK", dt: 0.1 });
-    // Секунда боя и десятки ударов: таймер счёл секунды, а не прыгнул обратно к 5.
-    expect(st.battle.dotT).toBeCloseTo(3, 5);
-    expect(st.battle.dotDps).toBe(100_000);
+    expect(st.battle.vulnT).toBeCloseTo(3, 5);
+    expect(st.battle.vulnPct).toBe(40);
+    st = reducer({ ...st, battle: { ...st.battle, vulnT: 0.05 } }, { type: "TICK", dt: 0.1 });
+    expect(st.battle.vulnT).toBe(0);
+    expect(st.battle.vulnPct).toBe(0);
   });
 
-  it("на чистой тваре яд садится снова", () => {
-    const s = archer({ dotT: 0.05, heroT: 0.99 });
-    const st = reducer({ ...s, passives: { ...s.passives, venomcraft: 10 } }, { type: "TICK", dt: 0.1 });
-    expect(st.battle.dotT).toBe(POISON_T);
+  it("«Тяжёлые наконечники» дают пробивание брони, а не отравление", () => {
+    const plain = archer({ cds: { triple: 99, poison: 99, rain: 99 } });
+    const st: GameState = { ...plain, passives: { ...plain.passives, venomcraft: 10 } };
+    expect(getStats(st).armorPen).toBeGreaterThan(getStats(plain).armorPen);
+    let next = reducer(st, { type: "TICK", dt: 0.1 });
+    next = reducer(next, { type: "TICK", dt: 0.1 });
+    expect(next.battle.vulnT).toBe(0);
   });
 
-  it("смерть твары обнуляет яд: у следующей — свой таймер", () => {
+  it("смерть твары обнуляет уязвимость: у следующей — свой таймер", () => {
     const dying = archer({
-      dotT: 4, dotDps: 100_000, heroT: 1,
-      // КД яда замотан: иначе авто-каст в этом же тике повесил бы яд на новую тварь,
-      // и проверить именно сброс таймера было бы нельзя.
+      vulnPct: 40, vulnT: 4, heroT: 1,
+      // КД «Пробивающей стрелы» замотан: иначе авто-каст в этом же тике повесил бы
+      // уязвимость на новую тварь, и проверить именно сброс таймера было бы нельзя.
       cds: { triple: 99, poison: 99, rain: 99 },
-      enemy: { ...spawnEnemy(0, 1, false, undefined, 0), hp: 1, maxHp: 100 },
+      enemy: { ...spawnEnemy(0, 1), hp: 1, maxHp: 100 },
     });
     const st = reducer(dying, { type: "TICK", dt: 0.1 });
     expect(st.battle.wave).toBe(2);
-    expect(st.battle.dotT).toBe(0);
-    expect(st.battle.dotDps).toBe(0);
+    expect(st.battle.vulnT).toBe(0);
+    expect(st.battle.vulnPct).toBe(0);
     expect(st.battle.enemy!.hp).toBeGreaterThan(0);
   });
 });
@@ -3181,18 +3416,19 @@ describe("анти-чит на стороне клиента: сейв не до
   });
 
   it("потолок флэта не трогает честный дроп и режет подделку", () => {
-    const legit = genAbyssItem(200, 5, "mage", 20);
-    const kept = migrateState({ ...newGame(), inv: [legit] } as any).inv[0];
-    // Гнёзда миграция раздаёт случайно, поэтому сверяем то, что детерминировано.
-    expect(kept.stats).toEqual(legit.stats);
-    expect(kept.rarity).toBe(legit.rarity);
-    expect(kept.ilvl).toBe(legit.ilvl);
-    expect(kept.sell).toBe(legit.sell);
+    vi.spyOn(Math, "random").mockReturnValue(0.1);
+    const legit = genAbyssItem(portalIlvl(20), 5, "mage", 20, "weapon");
+    const kept = migrateState({ ...newGame(), inv: [legit] }).inv[0];
+    expect(kept).toEqual(legit);
     const fake = { ...legit, stats: { ...legit.stats, dmg: 1e12, armor: 1e12 } };
-    const clamped = migrateState({ ...newGame(), inv: [fake] } as any).inv[0];
-    expect(clamped.stats.dmg).toBeLessThan(1e6);
-    expect(clamped.stats.armor).toBeLessThan(1e6);
-    expect(getStats(migrateState({ ...newGame(), equip: { ...newGame().equip, weapon: fake } } as any)).dps).toBeLessThan(1e6);
+    const clamped = migrateState({ ...newGame(), inv: [fake] }).inv[0];
+    expect(clamped.stats.dmg).toBe(itemStatRange(legit, "dmg")[1]);
+    expect(clamped.stats.armor).toBeUndefined();
+    const armor = genAbyssItem(portalIlvl(20), 6, "mage", 20, "armor");
+    const fakeArmor = { ...armor, stats: { ...armor.stats, armor: 1e12 } };
+    const normalizedArmor = migrateState({ ...newGame(), inv: [fakeArmor] }).inv[0];
+    expect(normalizedArmor.stats.armor).toBe(itemStatRange(armor, "armor")[1]);
+    expect(getStats(migrateState({ ...newGame(), equip: { ...newGame().equip, weapon: fake, armor: fakeArmor } })).dps).toBeLessThan(1e6);
   });
 
   it("билды из чужого сейва не добавляют больше PASSIVES[].max", () => {
@@ -3201,5 +3437,250 @@ describe("анти-чит на стороне клиента: сейв не до
     expect(cheated.passives.power).toBe(10);
     expect(getStats(cheated).dps).toBeCloseTo(getStats({ ...newGame(), passives: { power: 10 } } as any).dps, 3);
     expect(getStats(cheated).dps).toBeGreaterThan(base);
+  });
+});
+
+describe("Камень Бога: панель и бой считают одно и то же", () => {
+  const stone = (lvl: number): GameState => ({ ...newGame(), godstone: lvl });
+
+  it("прирост гаснет с каждым рангом, а не растёт линейно", () => {
+    expect(godstoneBonus(0).dmgPct).toBe(0);
+    expect(godstoneBonus(1).dmgPct).toBeCloseTo(6, 6);
+    expect(godstoneBonus(2).dmgPct).toBeLessThan(12);
+    const step = (l: number) => godstoneBonus(l + 1).dmgPct - godstoneBonus(l).dmgPct;
+    expect(step(10)).toBeLessThan(step(1));
+    expect(step(40)).toBeLessThan(step(20));
+  });
+
+  it("getStats берёт из godstoneBonus крит и удачу, а не свою копию формулы", () => {
+    const zero = getStats(stone(0));
+    const ten = getStats(stone(10));
+    const g = godstoneBonus(10);
+    expect(ten.pools.critInc - zero.pools.critInc).toBeCloseTo(g.crit, 6);
+    expect(ten.luck - zero.luck).toBeCloseTo(g.luck, 6);
+    expect(ten.pools.asPct - zero.pools.asPct).toBeCloseTo(g.asPct, 6);
+    // Крит Камень даёт в пул «% увеличено»: 30% к базе 10% — это +3 пункта, не +30.
+    expect(g.crit).toBeCloseTo(3 * 10 / (1 + 0.15 * 9), 6);
+  });
+});
+
+describe("точка предмета: множители, кламп и цена улучшения", () => {
+  const mage = () => reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+
+  it("плюс множит ядро сильнее вторичных аффиксов и упирается в потолок", () => {
+    expect(plusMult("dmg", 0)).toBe(1);
+    expect(plusMult("hp", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_FLAT_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("armor", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_FLAT_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("crit", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_AFFIX_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("dmg", 999)).toBe(plusMult("dmg", ITEM_PLUS_MAX));
+    expect(plusMult("dmg", -5)).toBe(1);
+  });
+
+  it("кламп срезает накрученный плюс, включая NaN и отрицательные", () => {
+    const it = genItem(20, 2, "mage", 0, 7200);
+    expect(clampItemAffixes({ ...it, plus: 99 }).plus).toBe(ITEM_PLUS_MAX);
+    expect(clampItemAffixes({ ...it, plus: 3 }).plus).toBe(3);
+    expect(clampItemAffixes({ ...it, plus: -5 }).plus).toBeUndefined();
+    expect(clampItemAffixes({ ...it, plus: NaN }).plus).toBeUndefined();
+  });
+
+  it("точка работает и в панели героя, и в силе предмета", () => {
+    const w = genItem(portalIlvl(10), 3, "mage", 0, 7100, "weapon", 10);
+    const flat = reducer({ ...mage(), inv: [w] }, { type: "EQUIP", uid: w.uid });
+    const plus = { ...flat, equip: { ...flat.equip, weapon: { ...w, plus: ITEM_PLUS_MAX } } };
+    expect(getStats(plus).dmg).toBeGreaterThan(getStats(flat).dmg);
+    expect(itemPower(plus.equip.weapon!)).toBeGreaterThan(itemPower(w));
+  });
+
+  it("UPGRADE_ITEM списывает ровно таблицу цен и ставит +1", () => {
+    let s = mage();
+    const w = genItem(20, 2, "mage", 0, 7300);
+    s = { ...s, inv: [w], resources: { ...s.resources, [SPARK_KEY]: 100 }, hero: { ...s.hero, gold: 10_000_000 } };
+    const next = reducer(s, { type: "UPGRADE_ITEM", uid: w.uid });
+    expect(next.inv[0]!.plus).toBe(1);
+    expect(next.resources[SPARK_KEY]).toBe(100 - itemPlusSparks(0));
+    expect(next.hero.gold).toBe(10_000_000 - itemPlusGold(0));
+    const equipped = reducer({ ...next, equip: { ...next.equip, weapon: next.inv[0]! }, inv: [] }, { type: "UPGRADE_ITEM", uid: w.uid });
+    expect(equipped.equip.weapon!.plus).toBe(2);
+    expect(equipped.resources[SPARK_KEY]).toBe(next.resources[SPARK_KEY]! - itemPlusSparks(1));
+  });
+
+  it("UPGRADE_ITEM отказывает на потолке, без искр и для инструмента", () => {
+    let s = mage();
+    const w = genItem(20, 2, "mage", 0, 7400);
+    s = { ...s, inv: [w], resources: { ...s.resources, [SPARK_KEY]: 200 }, hero: { ...s.hero, gold: 10_000_000 } };
+    const maxed = { ...s, inv: [{ ...w, plus: ITEM_PLUS_MAX }] };
+    const over = reducer(maxed, { type: "UPGRADE_ITEM", uid: w.uid });
+    expect(over.inv[0]!.plus).toBe(ITEM_PLUS_MAX);
+    expect(over.resources[SPARK_KEY]).toBe(200);
+    const poor = { ...s, resources: { ...s.resources, [SPARK_KEY]: 0 } };
+    const denied = reducer(poor, { type: "UPGRADE_ITEM", uid: w.uid });
+    expect(denied.inv[0]!.plus).toBeUndefined();
+    expect(denied.hero.gold).toBe(poor.hero.gold);
+    const tool = { ...s, inv: [{ ...w, isTool: true }] };
+    expect(reducer(tool, { type: "UPGRADE_ITEM", uid: w.uid })).toBe(tool);
+    expect(reducer(s, { type: "UPGRADE_ITEM", uid: 999999 })).toBe(s);
+  });
+
+  it("цена точки растёт, а полный апгрейд предмета стоит дороже недели фарма", () => {
+    for (let p = 0; p < ITEM_PLUS_MAX - 1; p++) {
+      expect(itemPlusSparks(p + 1)).toBeGreaterThan(itemPlusSparks(p));
+      expect(itemPlusGold(p + 1)).toBeGreaterThan(itemPlusGold(p));
+    }
+    let sparks = 0;
+    for (let p = 0; p < ITEM_PLUS_MAX; p++) sparks += itemPlusSparks(p);
+    expect(sparks).toBeGreaterThan(50);
+  });
+});
+
+describe("витрина лавки: сид, ротация и покупка", () => {
+  // Время под контролем: период, соль и цены обязаны быть воспроизводимыми.
+  const NOW = Math.floor(Date.now() / SHOP_ROTATION_MS) * SHOP_ROTATION_MS + 60_000;
+  const shopState = (over: Partial<GameState> = {}): GameState => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    return { ...s, hero: { ...s.hero, gold: 5_000_000, gems: 5_000 }, ...over };
+  };
+
+  it("набор карточек детерминирован и меняется только от обновления", () => {
+    const s = shopState();
+    const a = currentShopOffers(s, NOW);
+    expect(a.offers).toHaveLength(SHOP_CARDS);
+    expect(currentShopOffers(s, NOW).offers.map(o => o.id)).toEqual(a.offers.map(o => o.id));
+    const refreshed = { ...s, shop: { ...s.shop!, refresh: 1 } };
+    expect(currentShopOffers(refreshed, NOW).offers.map(o => o.id)).not.toEqual(a.offers.map(o => o.id));
+    const twin = { ...s, hero: { ...s.hero, gold: 1 } };
+    expect(currentShopOffers(twin, NOW).offers.map(o => o.id)).toEqual(a.offers.map(o => o.id));
+  });
+
+  it("смена периода обнуляет платные обновления и прошлые покупки", () => {
+    const s = shopState();
+    const stale: GameState = { ...s, shop: { ...s.shop!, period: shopPeriod(NOW) - 1, refresh: 3, bought: ["прошлое"] } };
+    const view = currentShopOffers(stale, NOW);
+    expect(view.period).toBe(shopPeriod(NOW));
+    expect(view.refresh).toBe(0);
+    expect(view.bought).toEqual([]);
+    expect(reducer(stale, { type: "SHOP_REFRESH" }).shop.period).toBe(shopPeriod(NOW));
+  });
+
+  it("Бездна и искра редки: не больше одной карточки каждого вида за набор", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const offers = shopOffers(seed, 4, 12);
+      expect(offers.filter(o => o.kind === "abyss").length).toBeLessThanOrEqual(1);
+      expect(offers.filter(o => o.kind === "spark").length).toBeLessThanOrEqual(1);
+      offers.forEach((o, i) => {
+        expect(o.id).toBe(`${seed.toString(36)}-${i}`);
+        if (o.kind === "abyss") {
+          expect(o.depth).toBe(shopAbyssDepth(12));
+          expect(o.currency).toBe("gems");
+          expect(o.cost).toBe(SHOP_ABYSS_GEM_BASE + SHOP_ABYSS_GEM_PER_DEPTH * (o.depth ?? 0));
+        }
+      });
+    }
+  });
+
+  it("шмотка Бездны берётся на следующей за открытой глубине и упирается в потолок", () => {
+    expect(shopAbyssDepth(0)).toBe(1);
+    expect(shopAbyssDepth(7)).toBe(8);
+    expect(shopAbyssDepth(PORTAL_MAX_DEPTH)).toBe(PORTAL_MAX_DEPTH);
+    expect(shopAbyssDepth(PORTAL_MAX_DEPTH + 40)).toBe(PORTAL_MAX_DEPTH);
+    expect(shopAbyssDepth(-3)).toBe(1);
+  });
+
+  it("золотые карточки дорожают вместе с зоной", () => {
+    const low = shopOffers(4242, 0, 3).filter(o => o.currency === "gold").map(o => o.cost);
+    const high = shopOffers(4242, 6, 3).filter(o => o.currency === "gold").map(o => o.cost);
+    expect(low.length).toBeGreaterThan(0);
+    expect(low.length).toBe(high.length);
+    for (let i = 0; i < low.length; i++) expect(high[i]!).toBeGreaterThan(low[i]!);
+  });
+
+  it("BUY_OFFER платит, выдаёт товар и не продаёт карточку дважды", () => {
+    const s = shopState();
+    for (const offer of currentShopOffers(s, NOW).offers) {
+      const paid = offer.currency === "gold" ? s.hero.gold : s.hero.gems;
+      const next = reducer(s, { type: "BUY_OFFER", id: offer.id });
+      expect(offer.currency === "gold" ? next.hero.gold : next.hero.gems).toBe(paid - offer.cost);
+      expect(next.shop.bought).toContain(offer.id);
+      if (offer.kind === "potions") expect(next.hero.potions).toBeGreaterThan(s.hero.potions);
+      else if (offer.kind === "boost") expect(next.buffs.length).toBe(s.buffs.length + 1);
+      else if (offer.kind === "abyss") expect(next.inv.length).toBeGreaterThan(s.inv.length);
+      else if (offer.resource) expect(next.resources[offer.resource]).toBe((s.resources[offer.resource] || 0) + offer.amount);
+      expect(reducer(next, { type: "BUY_OFFER", id: offer.id })).toBe(next);
+    }
+  });
+
+  it("покупка не по карману и чужой id не меняют витрину", () => {
+    const s = shopState();
+    const view = currentShopOffers(s, NOW);
+    const broke = { ...s, hero: { ...s.hero, gold: 0, gems: 0 } };
+    for (const offer of view.offers) {
+      const denied = reducer(broke, { type: "BUY_OFFER", id: offer.id });
+      expect(denied.shop.bought).not.toContain(offer.id);
+      expect(denied.hero.gems).toBe(0);
+    }
+    expect(reducer(s, { type: "BUY_OFFER", id: "чужой" })).toBe(s);
+  });
+
+  it("SHOP_REFRESH стоит кристаллов, дорожает и сбрасывает покупки", () => {
+    const s = shopState();
+    const before = currentShopOffers(s, NOW);
+    const next = reducer({ ...s, shop: { ...s.shop!, bought: [before.offers[0]!.id] } }, { type: "SHOP_REFRESH" });
+    expect(next.hero.gems).toBe(s.hero.gems - shopRefreshCost(0));
+    expect(next.shop.refresh).toBe(1);
+    expect(next.shop.bought).toEqual([]);
+    expect(currentShopOffers(next, NOW).offers.map(o => o.id)).not.toEqual(before.offers.map(o => o.id));
+    expect(shopRefreshCost(0)).toBeLessThan(shopRefreshCost(1));
+    expect(shopRefreshCost(99)).toBe(80);
+    const broke = { ...s, hero: { ...s.hero, gems: 0 } };
+    expect(reducer(broke, { type: "SHOP_REFRESH" }).shop.refresh).toBe(0);
+  });
+});
+
+describe("искры Пустоты: миграция счётчиков и рекламные слоты", () => {
+  it("старый сейв получает схему витрины и обнулённые счётчики искр", () => {
+    const legacy = newGame();
+    delete (legacy as unknown as Record<string, unknown>).shop;
+    legacy.daily = { ...legacy.daily, sparkFarm: 9999, portalSparks: 9999, expSparks: 9999 };
+    const out = migrateState(legacy);
+    expect(out.shop.period).toBe(shopPeriod(Date.now()));
+    expect(out.shop.refresh).toBe(0);
+    expect(Array.isArray(out.shop.bought)).toBe(true);
+    expect(out.daily.sparkFarm).toBe(FARM_SPARK_DAILY_CAP);
+    expect(out.daily.portalSparks).toBe(PORTAL_SPARK_DAILY_CAP);
+    expect(out.daily.expSparks).toBe(EXP_SPARK_DAILY_CAP);
+    expect(migrateState(out).shop.bought).toEqual(out.shop.bought);
+  });
+
+  it("отрицательные и битые счётчики искр не доживают до фарма", () => {
+    const s = newGame();
+    s.daily = { ...s.daily, sparkFarm: -4, portalSparks: NaN, expSparks: 1.7 };
+    const out = migrateState(s);
+    expect(out.daily.sparkFarm).toBe(0);
+    expect(out.daily.portalSparks).toBe(0);
+    expect(out.daily.expSparks).toBe(2);
+  });
+
+  it("переименование старых предметов доживает до сейва", () => {
+    const s = newGame();
+    s.hero.classId = "mage";
+    s.inv = [{ uid: 4201, base: "armor", name: "Пустотный мантия", rarity: 1, ilvl: 20, stats: {}, sell: 10 }];
+    s.equip = { ...s.equip, weapon: { uid: 4202, base: "weapon", name: "Ржавый лук", rarity: 1, ilvl: 20, stats: {}, sell: 10 } };
+    const out = migrateState(s);
+    expect(out.inv[0]!.name).toBe("Пустотная мантия");
+    expect(out.equip.weapon!.name).toBe("Ржавый посох");
+    expect(migrateState(out).inv[0]!.name).toBe("Пустотная мантия");
+  });
+
+  it("ролик даёт искру и обновление витрины строго до своего суточного лимита", () => {
+    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    const got = reducer(s, { type: "CLAIM_AD", kind: "spark" });
+    expect(got.resources[SPARK_KEY]).toBe((s.resources[SPARK_KEY] || 0) + (AD_SLOTS.spark.sparks || 1));
+    expect(reducer(got, { type: "CLAIM_AD", kind: "spark" })).toBe(got);
+    let x = got;
+    for (let i = 0; i < AD_SLOTS.shop_refresh.daily; i++) x = reducer(x, { type: "CLAIM_AD", kind: "shop_refresh" });
+    expect(x.shop.refresh).toBe(AD_SLOTS.shop_refresh.daily);
+    expect(x.shop.bought).toEqual([]);
+    expect(reducer(x, { type: "CLAIM_AD", kind: "shop_refresh" })).toBe(x);
   });
 });

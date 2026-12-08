@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Dispatch } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Dispatch } from "react";
+import { flushSync } from "react-dom";
 import type { Action, GameState, Stats } from "./types";
 import { accrueOffline, getStats, loadGame, newGame, reducer, saveGame, setSaveScope } from "./logic";
 import { registerCustomContent } from "./customContent";
 import { loadBalanceConfig } from "./balanceConfig";
 import { useVk } from "../platform/vk";
 
-const Ctx = createContext<{ s: GameState; d: Dispatch<Action>; stats: Stats; cloudBooted: boolean; cloudUnreachable: boolean; playOffline: () => void } | null>(null);
+const Ctx = createContext<{ s: GameState; d: Dispatch<Action>; stats: Stats; cloudBooted: boolean; cloudUnreachable: boolean; playOffline: () => void; enhanceSkill: (skillId: string) => Promise<void>; enhancementPending: boolean; enhancementBusy: boolean; enhancementOnline: boolean; enhancementMessage: string } | null>(null);
 
 /** vk_user_id из launch-параметров: по нему привязывается локальный сейв. */
 function vkUserIdFrom(params?: string): number | undefined {
@@ -23,7 +24,7 @@ function vkUserIdFrom(params?: string): number | undefined {
 // не потерять важный прогресс, даже если приложение убьют через секунду. Обычный
 // фарм (TICK) по-прежнему сохраняется по таймеру.
 const KEY_SYNC_ACTIONS = new Set<string>([
-  "CHOOSE_CLASS", "BUY_SHOP", "LEVEL_SKILL", "LEVEL_PASSIVE",
+  "CHOOSE_CLASS", "BUY_SHOP", "BUY_OFFER", "SHOP_REFRESH", "UPGRADE_ITEM", "LEVEL_SKILL", "LEVEL_PASSIVE",
   "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
   "CLAIM_SEASON_TIER", "CLAIM_AD",
   "UPGRADE_SLOT", "BUY_VIP", "BUY_META", "BUY_GODSTONE", "UP_GODSTONE",
@@ -37,10 +38,26 @@ const KEY_SYNC_ACTIONS = new Set<string>([
   "TOURNAMENT_CLAIM_TIER", "GUILD_BOSS_CLAIM",
   "SOCIAL_INVITE_FRIEND", "ATLAS_UP", "CHOOSE_PATH",
   "PET_UNLOCK", "PET_LEVEL_UP", "SOCKET_DRILL", "BESTIARY_CLAIM",
+  // Награда за зачистку похода и выбор рейдового уровня: без пуша пережиток
+  // дожидался 15-секундного сейва, и закрытая вкладка стоила игроку награды.
+  "CLAIM_ACT", "SET_RAID",
 ]);
 
 export function GameProvider({ children }: { children: ReactNode }) {
-  const { inVk, launchParams, syncProfile, loadGameState, saveGameState, fetchCustomItems, claimInbox, fetchBalance, guildMine, guildProgress } = useVk();
+  const { inVk, launchParams, syncProfile, loadGameState, saveGameState, fetchCustomItems, claimInbox, fetchBalance, guildMine, guildProgress,
+    enhanceSkill: serverEnhanceSkill, abandonEnhancementAttempt: serverAbandonAttempt, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, cloudConflict } = useVk();
+  const frozen = useRef(false);
+  const lockRef = useRef(isEnhancementLocked);
+  lockRef.current = isEnhancementLocked;
+  const blocked = () => frozen.current || lockRef.current();
+  const [enhancementMessage, setEnhancementMessage] = useState("");
+  const [networkOnline, setNetworkOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine);
+  useEffect(() => {
+    const update = () => setNetworkOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
   const vkUserId = useMemo(() => vkUserIdFrom(launchParams), [launchParams]);
   // Область локального сейва задаём до первого чтения: без этого старт в VK брал
   // общий ключ, который на одном WebView принадлежит первому зашедшему аккаунту.
@@ -48,8 +65,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
   setSaveScope({ vkUserId, inVk });
   const vkUserIdRef = useRef(vkUserId);
   vkUserIdRef.current = vkUserId;
-  const [s, d] = useReducer(reducer, null, () => loadGame());
+  const [s, rawDispatch] = useReducer(reducer, null, () => loadGame());
+  const d = useCallback((action: Action) => {
+    if (!frozen.current && !lockRef.current()) rawDispatch(action);
+  }, []);
   const ref = useRef(s);
+  const hydrationWait = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (!hydrationWait.current) return;
+    ref.current = s;
+    saveGame(s, vkUserIdRef.current);
+    const done = hydrationWait.current;
+    hydrationWait.current = null;
+    done();
+  }, [s]);
   // cloudBooted=true — облачный сейв либо загружен, либо подтверждено его отсутствие,
   // либо облако молчит после всех попыток. Пока false — показываем загрузку, чтобы не
   // мелькал попап «нового персонажа» до того, как пришёл реальный сейв с сервера.
@@ -63,6 +92,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setCloudBooted(true);
   }, []);
   const cloudReady = useRef(!inVk);
+  const cloudScope = useRef<string | null>(null);
   const guildReport = useRef({ kills: 0, gold: 0, lastSent: 0, inGuild: false });
   const lastTotals = useRef({ kills: 0, gold: 0 });
   ref.current = s;
@@ -71,6 +101,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const flushKey = (force: boolean) => {
     if (keySyncTimer.current) { clearTimeout(keySyncTimer.current); keySyncTimer.current = null; }
     const doPush = async () => {
+      if (blocked()) return;
       // Локальное зеркало пишем и в VK: раньше при недоступном облаке кнопка
       // «Играть офлайн» запускала игру, которая не сохранялась никуда, и прогресс
       // умирал вместе с вкладкой. Ключ — только свой, по vk_user_id.
@@ -94,6 +125,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const flushRef = useRef(flushKey);
   flushRef.current = flushKey;
   const dKey = useCallback((a: Action) => {
+    if (frozen.current || lockRef.current()) return;
     d(a);
     if (KEY_SYNC_ACTIONS.has(a.type)) flushRef.current(false);
   }, []);
@@ -114,10 +146,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
       d({ type: "TICK", dt });
     }, 100);
     const saver = setInterval(() => {
+      if (blocked()) return;
       saveGame(ref.current, vkUserIdRef.current);
       if (inVk && cloudReady.current) void saveGameState(ref.current);
     }, inVk ? 15_000 : 4_000);
     const onHide = () => {
+      if (blocked()) return;
       saveGame(ref.current, vkUserIdRef.current);
       if (inVk && cloudReady.current) void saveGameState(ref.current);
     };
@@ -137,11 +171,19 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // Без launch-параметров авторизация невозможна, поэтому не тянем 60 секунд:
   // быстро выходим в игру офлайн, а когда параметры появятся — подгружаем облако.
   useEffect(() => {
-    if (!inVk) return;
+    if (!inVk) { cloudScope.current = null; return; }
+    // Возврат сети лечит только незавершённый старт, а не откатывает живую игру.
+    if (cloudScope.current === launchParams && cloudReady.current) return;
+    cloudScope.current = launchParams;
+    cloudReady.current = false;
     setSaveScope({ vkUserId, inVk: true });
+    if (!networkOnline && launchParams) { setCloudUnreachable(true); return; }
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
     const loadCloud = async (attempt = 0) => {
-      const res = await loadGameState();
+      if (cancelled) return;
+      const res = await loadGameState(controller.signal);
       if (cancelled) return;
       if (res.ok) {
         if (res.state?.v === 1 && res.state.hero && res.state.battle) {
@@ -149,10 +191,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
           // сервера, поэтому перемотка локального времени награду не печатает.
           // Раньше в VK офлайн не начислялся вовсе — локальное начисление из
           // loadGame затиралось HYDRATE_STATE.
-          const cloud = accrueOffline(res.state, res.offlineSec ?? 0, res.serverNow ?? Date.now());
+          const cloud = lockRef.current() ? res.state : accrueOffline(res.state, res.offlineSec ?? 0, res.serverNow ?? Date.now());
           // В VK источником истины всегда является сейв текущего пользователя.
           ref.current = cloud;
-          d({ type: "HYDRATE_STATE", state: cloud });
+          rawDispatch({ type: "HYDRATE_STATE", state: cloud });
         } else if (!res.state) {
           // Облако пусто. Локальный сейв теперь всегда ключевой (свой аккаунт),
           // поэтому если на нём уже есть прогресс — игрок играл, пока облако
@@ -160,9 +202,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
           const local = ref.current;
           const fresh = (local.hero?.level ?? 1) > 1 || (local.totals?.kills ?? 0) > 0 ? local : newGame();
           ref.current = fresh;
-          d({ type: "HYDRATE_STATE", state: fresh });
+          rawDispatch({ type: "HYDRATE_STATE", state: fresh });
           await saveGameState(fresh);
         }
+        if (cancelled) return;
         cloudReady.current = true;
         if (!cancelled) { setCloudBooted(true); setCloudUnreachable(false); }
       } else if (!launchParams) {
@@ -181,7 +224,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setCloudUnreachable(true);
         if (attempt < 2) {
           // До 2 повторов с короткими паузами (2с, 4с) — итого максимум ~6с фоновых попыток.
-          setTimeout(() => void loadCloud(attempt + 1), 2000 * (attempt + 1));
+          retryTimer = setTimeout(() => void loadCloud(attempt + 1), 2000 * (attempt + 1));
         } else if (!cancelled) {
           // После всех попыток облако так и не ответило — выходим в офлайн, не трогая облачный сейв.
           setCloudBooted(true);
@@ -189,8 +232,51 @@ export function GameProvider({ children }: { children: ReactNode }) {
       }
     };
     void loadCloud();
-    return () => { cancelled = true; };
-  }, [inVk, launchParams, vkUserId]);
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+      controller.abort();
+    };
+  }, [inVk, launchParams, vkUserId, networkOnline]);
+
+  const enhancementOnline = inVk && Boolean(launchParams) && networkOnline && cloudBooted && cloudReady.current && (!cloudConflict || enhancementPending);
+  const enhanceSkill = useCallback(async (skillId: string): Promise<void> => {
+    if (frozen.current || enhancementBusy) return;
+    if (!enhancementOnline) { setEnhancementMessage("Нужно подключение к серверу без конфликта сохранения."); return; }
+    if (!canStartEnhancement()) { setEnhancementMessage("Дождитесь завершения другого серверного запроса."); return; }
+    frozen.current = true;
+    if (keySyncTimer.current) { clearTimeout(keySyncTimer.current); keySyncTimer.current = null; }
+    flushSync(() => setEnhancementMessage(""));
+    try {
+      const result = await serverEnhanceSkill(ref.current, skillId, state => new Promise<void>(resolve => {
+        hydrationWait.current = resolve;
+        rawDispatch({ type: "HYDRATE_STATE", state });
+      }));
+      const errors: Record<string, string> = {
+        online_required: "Усиление доступно только онлайн.",
+        save_failed: "Не удалось сохранить прогресс. Усиление не запущено.",
+        save_conflict: "Сначала разрешите конфликт облачного сохранения.",
+        state_revision_conflict: "Сейв изменился. Сначала разрешите конфликт облака.",
+        insufficient_gems: "Недостаточно кристаллов. Попытка не оплачена.",
+        skill_enhancement_max: "Достигнут максимальный ранг усиления.",
+        skill_locked: "Навык ещё не открыт.",
+        skill_path_locked: "Этот навык усиливается только в своём восхождении.",
+        pending_storage_unavailable: "Не удалось сохранить номер попытки. Проверьте доступ к хранилищу браузера.",
+      };
+      setEnhancementMessage(result.outcome
+        ? result.outcome.success ? `Усиление успешно: +${result.outcome.rankAfter}. Потрачено ${result.outcome.cost} кристаллов.`
+          : `Неудача: ранг +${result.outcome.rankAfter} сохранён. Потрачено ${result.outcome.cost} кристаллов.`
+        : errors[result.error ?? ""] ?? "Результат пока неизвестен. Проверьте ту же попытку: повторного списания не будет.");
+    } finally { frozen.current = false; }
+  }, [enhancementBusy, enhancementOnline, canStartEnhancement, serverEnhanceSkill]);
+
+  // Зависшую попытку можно отпустить: без этого экрана-заглушки хватило бы одной
+  // потерянной сети, чтобы игра встала на паузу до перезагрузки устройства.
+  const abandonAttempt = useCallback(async () => {
+    await serverAbandonAttempt();
+    setEnhancementMessage("Паузу сняли. Если сервер успел применить усиление, он вернёт его сам: ранги и траты живут в облачной копии.");
+    flushRef.current(true);
+  }, [serverAbandonAttempt]);
 
   const stats = useMemo(() => getStats(s), [s]);
   useEffect(() => {
@@ -232,8 +318,24 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // (farmTick без боя), и тогда useMemo не пересоздаёт значение → потребители не
   // ререндерятся без необходимости. dKey/cloudBooted стабильны, stats пересчитывается
   // только когда меняется s.
-  const ctxValue = useMemo(() => ({ s, d: dKey, stats, cloudBooted, cloudUnreachable, playOffline }), [s, stats, cloudBooted, cloudUnreachable, playOffline]);
-  return <Ctx.Provider value={ctxValue}>{children}</Ctx.Provider>;
+  const ctxValue = useMemo(() => ({ s, d: dKey, stats, cloudBooted, cloudUnreachable, playOffline, enhanceSkill, enhancementPending, enhancementBusy, enhancementOnline, enhancementMessage }),
+    [s, dKey, stats, cloudBooted, cloudUnreachable, playOffline, enhanceSkill, enhancementPending, enhancementBusy, enhancementOnline, enhancementMessage]);
+  return <Ctx.Provider value={ctxValue}>
+    {children}
+    {enhancementPending && <div className="fixed inset-0 z-[100] bg-abyss/90 grid place-items-center p-5" role="dialog" aria-modal="true" aria-label="Подтверждение усиления">
+      <div className="panel p-4 max-w-sm flex flex-col gap-3 text-sm text-fog">
+        <div>{enhancementBusy ? "Подтверждаем усиление на сервере…" : "Есть незавершённая попытка усиления. Игра приостановлена до подтверждения."}</div>
+        {enhancementMessage && <div role="status">{enhancementMessage}</div>}
+        {!enhancementOnline && <div>Нужно подключение к серверу.</div>}
+        <button className="btn btn-arc p-2" disabled={enhancementBusy || !enhancementOnline || !pendingSkillId} onClick={() => pendingSkillId && void enhanceSkill(pendingSkillId)}>
+          Проверить ту же попытку
+        </button>
+        {!enhancementBusy && <button className="p-2 text-[12px] text-dim" onClick={() => void abandonAttempt()}>
+          Не ждать ответа
+        </button>}
+      </div>
+    </div>}
+  </Ctx.Provider>;
 }
 
 export function useGame() {

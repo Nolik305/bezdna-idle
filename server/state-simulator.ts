@@ -3,131 +3,13 @@
  * Импортирует общую логику из shared-пакета (симлинк на src/game/).
  * Сервер — единственный авторитетный источник истины для финальных статов.
  */
-import { reducer, newGame, getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach } from "../src/game/logic.ts";
-import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, JOURNAL, clampItemAffixes, type ActDef } from "../src/game/data.ts";
+import { getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach } from "../src/game/logic.ts";
+import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
 import type { GameState, Item } from "../src/game/types.ts";
 import { getBalance } from "../src/game/balanceConfig.ts";
 
-// Максимальная допустимая дельта между клиентом и сервером (ресурсы).
-const MAX_RESOURCE_DRIFT = 0.1; // 10% отклонение допустимо
-// Макс. прирост золота в секунду
-const MAX_GOLD_PER_SEC = 5000;
-// Макс. убийств в секунду
-const MAX_KILLS_PER_SEC = 5;
-// Макс. прирост уровня за settle
+// Макс. прирост уровня за один принятый сейв: сверх него сейв отклоняется.
 const MAX_LEVEL_JUMP = 10;
-
-export interface SettleResult {
-  state: GameState;
-  serverTime: number;
-  corrections: string[];
-  rejected: boolean;
-}
-
-/**
- * Прогоняет серверную симуляцию за elapsedMs миллисекунд.
- * Возвращает новое состояние и список обнаруженных коррекций.
- */
-export function settleState(
-  previousState: GameState,
-  clientState: GameState,
-  lastTick: number,
-  now: number,
-): SettleResult {
-  const corrections: string[] = [];
-  const elapsedMs = now - lastTick;
-  const elapsedSec = elapsedMs / 1000;
-
-  if (elapsedSec < 0) {
-    return {
-      state: previousState,
-      serverTime: now,
-      corrections: ["timestamp_in_the_future"],
-      rejected: true,
-    };
-  }
-
-  // 1) Симулируем прогресс сервером: тикаем за elapsedSec
-  //    Тикаем каждые 0.1 сек для точности, но максимум 50 тиков за раз (5 сек),
-  //    чтобы не заблокировать событийный цикл.
-  const maxTicks = 50;
-  const tickSize = Math.min(0.1, elapsedSec / maxTicks);
-  const actualTicks = Math.min(maxTicks, Math.ceil(elapsedSec / 0.1));
-
-  let serverState = structuredClone(previousState);
-  for (let i = 0; i < actualTicks; i++) {
-    serverState = reducer(serverState, { type: "TICK", dt: tickSize });
-  }
-
-  // 2) Проверяем лимиты (анти-чит)
-  const prevHero = previousState.hero;
-  const goldDelta = serverState.hero.gold - previousState.hero.gold;
-  const goldPerSec = elapsedSec > 0 ? goldDelta / elapsedSec : 0;
-  if (goldPerSec > MAX_GOLD_PER_SEC) {
-    corrections.push(`gold_rate_exceeded: ${goldPerSec.toFixed(0)}/s`);
-    serverState.hero.gold = prevHero.gold + MAX_GOLD_PER_SEC * elapsedSec;
-  }
-
-  const killDelta = serverState.totals.kills - previousState.totals.kills;
-  const killsPerSec = elapsedSec > 0 ? killDelta / elapsedSec : 0;
-  if (killsPerSec > MAX_KILLS_PER_SEC) {
-    corrections.push(`kill_rate_exceeded: ${killsPerSec.toFixed(0)}/s`);
-  }
-
-  if (serverState.hero.level > previousState.hero.level + MAX_LEVEL_JUMP) {
-    corrections.push(`level_jump: ${serverState.hero.level} vs prev ${previousState.hero.level}`);
-    serverState.hero.level = previousState.hero.level + MAX_LEVEL_JUMP;
-  }
-
-  // 3) Сравниваем с клиентским состоянием
-  const stateDiffs = detectStateDiff(previousState, serverState, clientState);
-  corrections.push(...stateDiffs);
-
-  return {
-    state: serverState,
-    serverTime: now,
-    corrections,
-    rejected: false,
-  };
-}
-
-/**
- * Обнаруживает значимые расхождения между серверным и клиентским состоянием.
- */
-function detectStateDiff(
-  serverPrev: GameState,
-  serverNow: GameState,
-  clientNow: GameState,
-): string[] {
-  const diffs: string[] = [];
-
-  const checks: { key: string; server: number; client: number; tolerance: number }[] = [
-    { key: "gold", server: serverNow.hero.gold, client: clientNow.hero.gold, tolerance: Math.max(1, serverNow.hero.gold * MAX_RESOURCE_DRIFT) },
-    { key: "gems", server: serverNow.hero.gems, client: clientNow.hero.gems, tolerance: Math.max(1, serverNow.hero.gems * MAX_RESOURCE_DRIFT) },
-    { key: "xp", server: serverNow.hero.xp, client: clientNow.hero.xp, tolerance: Math.max(1, serverNow.hero.xp * MAX_RESOURCE_DRIFT) },
-  ];
-
-  for (const { key, server, client, tolerance } of checks) {
-    if (Math.abs(server - client) > tolerance) {
-      diffs.push(`${key}_drift: server=${Math.round(server)} client=${Math.round(client)}`);
-    }
-  }
-
-  const totalsChecks: { key: string; server: number; client: number }[] = [
-    { key: "kills", server: serverNow.totals.kills, client: clientNow.totals.kills },
-    { key: "bosses", server: serverNow.totals.bosses, client: clientNow.totals.bosses },
-    { key: "goldEarned", server: serverNow.totals.goldEarned, client: clientNow.totals.goldEarned },
-    { key: "items", server: serverNow.totals.items, client: clientNow.totals.items },
-  ];
-
-  for (const { key, server, client } of totalsChecks) {
-    if (server < client) {
-      diffs.push(`${key}_inflated: server=${server} client=${client}`);
-    }
-  }
-
-  return diffs;
-}
 
 /**
  * Офлайн-доход для игрока за указанный период.
@@ -187,8 +69,8 @@ function honestRates(state: GameState | null | undefined) {
   const raid = Math.min(RAID_MAX_TIER, Math.max(0, Math.floor(Number(state?.campaign?.raid) || 0)));
   const clean: GameState = {
     ...(state as GameState),
-    battle: { ...(state?.battle || {}), zone, wave },
-    campaign: { ...(state?.campaign || {}), raid },
+    battle: { ...(state?.battle || {}), zone, wave } as GameState["battle"],
+    campaign: { ...(state?.campaign || {}), raid } as GameState["campaign"],
   };
   return { rates: farmRates(zone, wave, raid), stats: getStats(clean) };
 }
@@ -266,28 +148,30 @@ export function campaignLevelGrant(prev: GameState | null, incoming: GameState, 
  * Сколько серверных секунд даёт право на догон при записи сейва.
  *
  * Обычный автосейв — время с прошлого ПРИНЯТОго сейва: частые сохранения не
- * должны сами увеличивать потолок. Перенос же сейва с устройства (облака ещё нет
- * или игрок явно выбрал «записать этот прогресс поверх облака») — это локальный
- * сейв неизвестной давности: считаем по возрасту аккаунта, как `sanitizeRaid`.
- * Без этого кнопка сброса всегда упиралась в двухсекундный догон автосейва:
- * облако оставалось беднее устройства, а следующий автосейв снова ловил конфликт,
- * из-за чего окно «облако или устройство» появлялось по кругу.
+ * должны сами увеличивать потолок. Первый сейв в облако — это перенос локального
+ * прогресса неизвестной давности: там окно равно возрасту аккаунта, иначе ветеран
+ * потерял бы банк на первом же синхроне.
  *
- * `heal` — то же окно, но выданное сервером после собственного отказа. Кнопка
- * сброса осталась ручным спасательным кругом: без неё игрок обязан заметить
- * листовку и нажать именно «поверх облака». Долечение закрывает дефицит само —
- * следующим же сейвом, — и потолок у него тот же, что у клиентского флага
- * `meta.cloudReset`, который и так объявляет сам клиент.
+ * `heal` — окно, которое сервер выдаёт после СОБСТВЕННОГО отказа: разрыв создала
+ * его же прошлая поправка, и следующий сейв обязан его закрыть. Но закрывать он
+ * должен не больше суток дохода. Щедрее окно становилось второй дырой: отказ
+ * кормил сам себя, а вместе с ним рос и потолок золота.
+ *
+ * Перенос «поверх облака» здесь окна не просит: серверный nonce разрешает только
+ * ОТКАТ вниз, а ставки по-прежнему считаются от прошлого принятого сейва.
  */
+export const HEAL_CATCHUP_SEC = 24 * 3600;
+
 export function saveWindowSec(opts: {
   hasCloud: boolean;
-  explicitReset: boolean;
   elapsedSec: number;
   ageSec: number;
   heal?: boolean;
 }): number {
-  if (!opts.hasCloud || opts.explicitReset || opts.heal) return Math.max(0, opts.ageSec);
-  return Math.max(0, opts.elapsedSec);
+  const age = Math.max(0, opts.ageSec);
+  if (!opts.hasCloud) return age;
+  const elapsed = Math.max(0, opts.elapsedSec);
+  return opts.heal ? Math.min(age, elapsed + HEAL_CATCHUP_SEC) : elapsed;
 }
 
 /**
@@ -364,8 +248,39 @@ const DAILY_ALLOWANCE = {
  * что могло накопиться за серверные часы. Ни одно слагаемое не зависит от числа
  * сохранений, иначе автосейв каждые 15 секунд сам же и разгоняет лимит.
  */
-export function auditProgress(incoming: GameState, prev: GameState | null, windowSec: number): string[] {
+export function normalizeSkillEnhancements(source: GameState | null | undefined): Record<string, number> {
+  const ranks: Record<string, number> = {};
+  // Оплаченные ранги принадлежат аккаунту, смена класса их не стирает.
+  for (const skill of SKILLS) {
+    const raw = source?.skillEnhancements?.[skill.id];
+    if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+    const rank = Math.min(SKILL_ENHANCE_CAP, Math.max(0, Math.floor(raw)));
+    if (rank > 0) ranks[skill.id] = rank;
+  }
+  return ranks;
+}
+
+export function normalizeGoldSkills(game: GameState): void {
+  const skills: Record<string, number> = {};
+  for (const skill of SKILLS) {
+    if (skill.classId !== game.hero?.classId) continue;
+    const raw = game.skills?.[skill.id];
+    if (raw === undefined) continue;
+    skills[skill.id] = typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(SKILL_LEVEL_CAP, Math.max(0, Math.floor(raw))) : 0;
+  }
+  game.skills = skills;
+}
+
+export function auditProgress(incoming: GameState, prev: GameState | null, windowSec: number, skillAuthority: GameState | null = prev): string[] {
   const fix: string[] = [];
+  // Даже перенос и старый клиент не могут выдать или стереть серверные усиления.
+  const enhancements = normalizeSkillEnhancements(skillAuthority);
+  if (JSON.stringify(incoming.skillEnhancements ?? {}) !== JSON.stringify(enhancements)) fix.push("skillEnhancements восстановлены сервером");
+  incoming.skillEnhancements = enhancements;
+  const skillsBefore = JSON.stringify(incoming.skills ?? {});
+  normalizeGoldSkills(incoming);
+  if (JSON.stringify(incoming.skills) !== skillsBefore) fix.push("skills нормализованы");
   const share = Math.min(Math.max(0, windowSec) / 86400, 1);
   const first = !prev;
   // Облака ещё нет -> это миграция локального сейва неизвестной давности:
@@ -377,7 +292,7 @@ export function auditProgress(incoming: GameState, prev: GameState | null, windo
   };
 
   // Зона и волна: их читает и maxGains (ставки фермы), и UI.
-  const b = incoming.battle as Record<string, unknown> | undefined;
+  const b = incoming.battle as unknown as Record<string, unknown> | undefined;
   if (b) {
     const zone = Math.min(ZONES.length - 1, Math.max(0, Math.floor(Number(b.zone) || 0)));
     if (Number(b.zone) !== zone) { fix.push(`battle.zone ${String(b.zone)}→${zone}`); b.zone = zone; }
@@ -395,13 +310,13 @@ export function auditProgress(incoming: GameState, prev: GameState | null, windo
   clampRoot("pathXp", Number(prev?.pathXp) || 0);
 
   // Счётчики: только вверх и только в рамках суток.
-  const totals = incoming.totals as Record<string, unknown> | undefined;
+  const totals = incoming.totals as unknown as Record<string, unknown> | undefined;
   if (totals) {
     for (const key of Object.keys(DAILY_ALLOWANCE)) {
       if (!key.startsWith("totals.")) continue;
       const field = key.slice("totals.".length) as keyof GameState["totals"];
       if (typeof totals[field] !== "number") continue;
-      const max = (Number((prev?.totals as Record<string, unknown> | undefined)?.[field]) || 0) + allow(key as keyof typeof DAILY_ALLOWANCE);
+      const max = (Number((prev?.totals as unknown as Record<string, unknown> | undefined)?.[field]) || 0) + allow(key as keyof typeof DAILY_ALLOWANCE);
       if (Number(totals[field]) > max) { fix.push(`${key} ${Math.round(Number(totals[field]))}→${Math.round(max)}`); totals[field] = Math.floor(max); }
     }
   }
@@ -412,7 +327,7 @@ export function auditProgress(incoming: GameState, prev: GameState | null, windo
   }
 
   // Структурные потолки того, что игра и так не пускает дальше.
-  const hero = incoming.hero as Record<string, unknown> | undefined;
+  const hero = incoming.hero as unknown as Record<string, unknown> | undefined;
   if (hero) {
     if (Number(hero.skillPoints) > MAX_HERO_LEVEL) { fix.push(`skillPoints ${String(hero.skillPoints)}→${MAX_HERO_LEVEL}`); hero.skillPoints = MAX_HERO_LEVEL; }
     if (Number(hero.potions) > POTION_CAP) { fix.push(`potions ${String(hero.potions)}→${POTION_CAP}`); hero.potions = POTION_CAP; }

@@ -13,7 +13,7 @@ export function BattleScreen() {
   const zone = ZONES[B.zone];
   const e = B.enemy;
 
-  const skills = skillsFor(s.hero.classId, s.path);
+  const skills = skillsFor(s.hero.classId, s.path, s.hero.level);
   const toBoss = B.wave % 10 === 0 ? 0 : 10 - (B.wave % 10);
   const skillsUsed = s.hero.skillPoints > 0;
   const tier = raidTier(s);

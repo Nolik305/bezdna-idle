@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { genItem, RUN_WAVES, SKILLS, SKILL_LEVEL_CAP, skillsFor } from "./data";
+import { genItem, RUN_WAVES, SKILLS, SKILL_LEVEL_CAP, autoCastMult, skillsFor } from "./data";
 import { itemStatRange, portalItemLevel, UNIQUE_ITEMS } from "./equipment";
 import { genUniqueItem, getStats, migrateState, newGame, reducer, SLOTS, spawnRunEnemy, todayStr } from "./logic";
 import { ARMOR_REDUCTION_CAP, BALANCE_VERSION, MAGIC_RESIST_CAP, PENETRATION_CAP, PORTAL_ENCOUNTERS,
@@ -167,14 +167,18 @@ describe("Портал: полные забеги с настоящим редь
     const initial = kit(classId, 1, 11, false);
     const started = reducer(initial, { type: "START_RUN", kind: "portal", depth: 1 });
     const stats = getStats(started);
-    const skills = skillsFor(classId, initial.path);
+    const skills = skillsFor(classId, initial.path, initial.hero.level);
+    // Авто-каст катит общий крит, а kit() возвращает Math.random на место — поэтому
+    // мокаем уже здесь: при 0.99 крит не выпадает ни на одном скилле, и сверка
+    // урона точная, а не средняя.
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
     // Порядок кастов тот же, что в редьюсере: скил с уязвимостью бьёт по чистому
     // множителю 1, а всё, что идёт за ним в этом же тике, — уже по уязвимой цели.
     let vulnPct = 0;
     let expectedDamage = 0;
     for (const skill of skills) {
       expectedDamage += Math.max(1, Math.round(damageToEnemy(
-        stats.dmg * skill.mult(1) * skill.hits(1) * 0.6 * (1 + vulnPct / 100), stats, started.run.enemy!, heroDamageType(classId),
+        stats.dmg * skill.mult(1) * skill.hits(1) * autoCastMult(stats) * (1 + vulnPct / 100), stats, started.run.enemy!, heroDamageType(classId),
       )));
       if (skill.vuln) vulnPct = Math.max(vulnPct, skill.vuln(1) + stats.vulnBonus);
     }

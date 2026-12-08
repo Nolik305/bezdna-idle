@@ -63,7 +63,7 @@ export const SKILLS: SkillDef[] = [
     id: "pyro_flame", classId: "mage", name: "Жаровня", icon: "flame", cd: 10, unlockLevel: 24,
     kind: "burst", path: "pyro", replaces: "frost",
     mult: l => (0.9 + 0.16 * skillRank(l)) / 3, hits: () => 1, vuln: l => 12 + 1.4 * skillRank(l),
-    desc: l => `Удар на ${Math.round((90 + 16 * skillRank(l)) / 3)}% и раскалённая корка: ${VULN_T} с цель получает на ${Math.round(12 + 1.4 * skillRank(l))}% больше урона от всего, что ты делаешь.`,
+    desc: l => `Удар на ${Math.round((90 + 16 * skillRank(l)) / 3)}% и раскалённая корка: ${VULN_T} с цель получает на ${Math.round(12 + 1.4 * skillRank(l))}% больше урона от всего, что ты делаешь. С 24-го уровня вытесняет «Ледяной раскол», до него раскол остаётся.`,
   },
   {
     id: "pyro_erupt", classId: "mage", name: "Пепельный залп", icon: "storm", cd: 18, unlockLevel: 32,
@@ -85,7 +85,7 @@ export const SKILLS: SkillDef[] = [
     id: "cryo_zero", classId: "mage", name: "Абсолютный ноль", icon: "moon", cd: 20, unlockLevel: 40,
     kind: "multi", path: "cryo", mult: l => (0.75 + 0.11 * skillRank(l)) / 3, hits: () => 3,
     freeze: l => 1.2 + 0.085 * skillRank(l),
-    desc: l => `3 осколка по ${Math.round((75 + 11 * skillRank(l)) / 3)}% урона. Дальше цель при −273: ${(1.2 + 0.085 * skillRank(l)).toFixed(1)} с она физически не может замахнуться.`,
+    desc: l => `3 осколка по ${Math.round((75 + 11 * skillRank(l)) / 3)}% урона. Дальше цель при −273: ${(1.2 + 0.085 * skillRank(l)).toFixed(1)} с она физически не может замахнуться. Боссов держит только на ${Math.round(BOSS_FREEZE_MULT * 100)}% этого.`,
   },
   {
     id: "meteor", classId: "mage", name: "Метеор «Хрум»", icon: "meteor", cd: 24, unlockLevel: 6,
@@ -115,15 +115,19 @@ export const skillCost = (lvl: number) => Math.round(70 * Math.pow(1.32, Math.ma
  * Набор активных скиллов с учётом восхождения: эксклюзивы другого пути не
  * доступны, а скилл, который эксклюзив «replaces», уступает ему слот.
  * Пока путь не выбран (акт I–III), игрок видит базовый набор целиком.
+ * `level` — уровень героя: замена убирает свой скилл только тогда, когда сама
+ * уже открыта. Без этого выбор «Пироманта» на 10-м уровне снимал «Ледяной
+ * раскол» (открыт с 3-го), а «Жаровня» выдавалась лишь с 24-го — игрок терял
+ * скилл и получал пустой слот.
  */
-export function skillsFor(classId: ClassId, path?: string | null): SkillDef[] {
+export function skillsFor(classId: ClassId, path?: string | null, level = Infinity): SkillDef[] {
   const kit = SKILLS.filter(k => k.classId === classId && (!k.path || k.path === path));
-  const replaced = new Set(kit.map(k => k.replaces).filter(Boolean) as string[]);
+  const replaced = new Set(kit.filter(k => k.replaces && level >= k.unlockLevel).map(k => k.replaces as string));
   return kit.filter(k => !replaced.has(k.id));
 }
 
-export function skillAllowed(def: SkillDef | undefined, classId: ClassId, path?: string | null): def is SkillDef {
-  return !!def && skillsFor(classId, path).some(k => k.id === def.id);
+export function skillAllowed(def: SkillDef | undefined, classId: ClassId, path?: string | null, level = Infinity): def is SkillDef {
+  return !!def && skillsFor(classId, path, level).some(k => k.id === def.id);
 }
 
 /** Пассивки, доступные очкам навыков: общие + классовые + ветка выбранного пути. */
@@ -683,7 +687,11 @@ export const HERO_ATLAS_CAP = 24;
 // пересобрать билд (замер симулятора: путь 60 и атлас 84 к 15-м суткам, дальше
 // играть было не во что). 620 даёт ~26М: финиш Атласа на 25-е сутки.
 export const pathXpNeed = (lvl: number) => Math.round(620 * Math.pow(lvl, 1.85));
-export const ATLAS_SWITCH_COST = 60; // кристаллы за смену восхождения
+/**
+ * Цена СМЕНЫ восхождения. Первый выбор свободен: иначе «подобрать скилы под
+ * бой» превращалось бы в бесплатный сброс 24 очков Атласа в любой момент.
+ */
+export const ATLAS_SWITCH_COST = 60;
 
 
 /* ================= СЕТЫ ================= */
@@ -1239,6 +1247,30 @@ export const FARM_SHARD_DAILY_CAP = 600;
  * бы в невидимый множитель, который никто не может проверить глазами.
  */
 export const VULN_T = 3;
+/**
+ * Множитель авто-каста: скил, который герой применяет сам, бьёт слабее тапа
+ * кнопкой. Прежние 0.6 без крита делали авто-каст «серым» уроном — ветки на
+ * крит.урон («Грань льда») на него не влияли, и игрок не понимал, почему скилы
+ * никогда не краснеют. Крит в авто-касте теперь катится общий, но база делится
+ * на его матожидание (autoCastMult), так что среднее осталось ровно 0.6: кривая
+ * Портала и фермы не поехала, изменился только разброс. Активный тап критом
+ * по-прежнему зарабатывает больше — у него демпфера нет.
+ */
+export const AUTO_CAST_MULT = 0.6;
+/** Матожидание одного урона от шанса и силы крита (крит +50% × сила 50% → 1.25). */
+export function critExpect(crit: number, critDmg: number): number {
+  return 1 + Math.max(0, crit) / 100 * Math.max(0, critDmg / 100 - 1);
+}
+/** База авто-каста под данный набор статов: среднее = AUTO_CAST_MULT при любом крите. */
+export function autoCastMult(stats: { crit: number; critDmg: number }): number {
+  return AUTO_CAST_MULT / critExpect(stats.crit, stats.critDmg);
+}
+/**
+ * Заморозка по боссам режется: «Абсолютный ноль» на 2.9 с снимал бы с босса
+ * пять замахов подряд, то есть весь его урон превращался в опцию. Полноценного
+ * иммунитета нет — цель всё равно стоит, но недолго.
+ */
+export const BOSS_FREEZE_MULT = 0.4;
 
 /**
  * Подпись мода Летописи. Крит и крит.урон здесь — «% увеличено» от базы оружия,
@@ -1551,6 +1583,14 @@ export const META: MetaDef[] = [
 
 export const RUN_WAVES = 20;
 export const RUN_BOSS_EVERY = 5;
+/**
+ * Пауза на смене волны в забеге: труп доигрывает падение, следующая тварь
+ * выходит на позицию, и игрок видит границу волны. Без неё тик успевал закрыть
+ * две волны сразу (замечание игрока: «12 волна, картинка остановилась — бац, я
+ * на 14-й»): автоатака убивала цель, runKill спавнил следующую, и тот же тик
+ * добивал её скилом. За 20 волн это +12 секунд забега, золотой выхлоп не трогает.
+ */
+export const RUN_SPAWN_GAP = 0.6;
 /**
  * Глотков зелья на один забег — как заряды фляг в PoE: пояс кормит ферму, а не
  * превращает спуск в бесконечное лечение. Без лимита полный пояс (40 ячеек по 45%

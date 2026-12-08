@@ -61,7 +61,7 @@ export function DuelScreen() {
   const stats = getStats(s);
   const rank = mmrRank(D.mmr);
   const nxt = nextRank(D.mmr);
-  const skills = skillsFor(s.hero.classId, s.path);
+  const skills = skillsFor(s.hero.classId, s.path, s.hero.level);
   const reported = useRef<Set<number>>(new Set());
   const [seasonNotice, setSeasonNotice] = useState<string | null>(null);
   const [rankRewardMsg, setRankRewardMsg] = useState<string | null>(null);

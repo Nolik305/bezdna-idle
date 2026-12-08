@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
 import { GEAR_VERSION, itemStatRange } from "./equipment";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, VULN_T, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
   FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
@@ -76,7 +76,7 @@ describe("progression balance and class passives", () => {
       const out = reducer(state, { type: "TICK", dt: 0.1 });
       const target = portal ? out.run.enemy : out.battle.enemy;
       const dealt = enemy.hp - target!.hp;
-      expect(dealt).toBe(Math.max(1, Math.round(getStats(s).dmg * skill.mult(rank) * skill.hits(rank) * 0.6)));
+      expect(dealt).toBe(Math.max(1, Math.round(getStats(s).dmg * skill.mult(rank) * skill.hits(rank) * autoCastMult(getStats(s)))));
       expect(out.totals.casts - state.totals.casts).toBe(1);
       return dealt;
     };
@@ -174,6 +174,95 @@ describe("сигнатурки восхождения мага", () => {
     const bare = stage({ ...mage("pyro", {}), path: null });
     expect(reducer(bare, { type: "CAST", id: "pyro_detonate" }).totals.casts).toBe(bare.totals.casts);
     expect(reducer(bare, { type: "LEVEL_SKILL", id: "cryo_zero" }).skills.cryo_zero).toBeUndefined();
+  });
+});
+
+describe("подклассы: крит в авто-касте, дверь по уровню, боссы к заморозке", () => {
+  const arena = (level: number, path: "pyro" | "cryo" | null, skills: Record<string, number>): GameState => {
+    let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = { ...s, hero: { ...s.hero, level }, path, skills, modal: null };
+    return { ...s, activity: { ...s.activity, lastClaimDate: todayStr() } };
+  };
+  const dummy = (as = 1, boss = false) => ({ ...spawnEnemy(0, 1), hp: 1e9, maxHp: 1e9, armor: 0, resist: 0, dmg: 40, as, boss });
+  const runArena = (s: GameState, ready: string[]): GameState => ({
+    ...s,
+    run: { ...s.run, active: true, kind: "portal" as const, depth: 1, wave: 1, hp: 1e9, maxHp: 1e9,
+      heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, frozenT: 0, spawnT: 0,
+      cds: Object.fromEntries(SKILLS.map(k => [k.id, ready.includes(k.id) ? 0 : 100])),
+      enemy: { ...spawnRunEnemy(1, "portal", 1), hp: 1e9, maxHp: 1e9 } },
+  });
+
+  it("«Жаровня» занимает слот «Раскола» только с 24-го уровня, а не сразу", () => {
+    const at20 = skillsFor("mage", "pyro", 20);
+    const at24 = skillsFor("mage", "pyro", 24);
+    // До 24-го «Раскол» не вытеснен: слот мёртвым не остаётся, эксклюзив виден
+    // как закрытая карточка, но кастуется только по уровню (см. следующий тест).
+    expect(at20.map(k => k.id)).toContain("frost");
+    expect(at20.map(k => k.id)).toContain("pyro_flame");
+    expect(at20.filter(k => k.unlockLevel <= 20)).toHaveLength(3);
+    // С 24-го «Раскол» уходит, набор схлопывается в пять активных.
+    expect(at24.map(k => k.id)).toContain("pyro_flame");
+    expect(at24.map(k => k.id)).not.toContain("frost");
+    expect(at24).toHaveLength(5);
+    // Без пути «Раскол» остаётся навсегда, эксклюзивы в набор не попадают.
+    const bare = skillsFor("mage", null).map(k => k.id);
+    expect(bare).toContain("frost");
+    expect(bare).not.toContain("pyro_flame");
+    // К 40-му обе ветки сходятся к пяти активным.
+    expect(skillsFor("mage", "pyro", 40)).toHaveLength(5);
+    expect(skillsFor("mage", "cryo", 40)).toHaveLength(5);
+    // Ранг вложенного скилла переезжает в эксклюзив на уровне его открытия.
+    const grown = arena(23, "pyro", { fireball: 5, frost: 7 });
+    grown.hero.xp = 1e9; // один забег через порог: важен сам переход 23 → 24+
+    grown.battle = { ...grown.battle, enemy: { ...spawnEnemy(0, 1), hp: 1, maxHp: 1 }, heroT: 1, enemyT: 0, paused: false };
+    const next = reducer(grown, { type: "TICK", dt: 0.1 } as any);
+    expect(next.hero.level).toBeGreaterThan(24);
+    expect(next.skills.pyro_flame).toBe(7);
+  });
+
+  it("авто-каст не бьёт скил, до которого герой ещё не дошёл", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99); // крит не катится, замер чистый
+    const s = runArena(arena(23, "pyro", { fireball: 10, frost: 10, pyro_flame: 10 }), ["fireball", "frost", "pyro_flame"]);
+    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.cds.frost).toBeGreaterThan(0);
+    expect(next.run.cds.pyro_flame ?? 0).toBe(0);
+  });
+
+  it("крит катится в авто-касте, но среднее не сдвигается", () => {
+    const hot = { crit: 40, critDmg: 150 };
+    expect(autoCastMult(hot) * critExpect(hot.crit, hot.critDmg)).toBeCloseTo(AUTO_CAST_MULT, 10);
+    expect(autoCastMult({ crit: 0, critDmg: 150 })).toBe(AUTO_CAST_MULT);
+    // Сила крита ниже 100% не должна раздувать базу: крит здесь просто не бьёт.
+    expect(autoCastMult({ crit: 20, critDmg: 90 })).toBe(AUTO_CAST_MULT);
+    const s = runArena(arena(40, "pyro", { fireball: 10 }), ["fireball"]);
+    const stats = getStats(s);
+    const shot = () => {
+      const out = reducer(s, { type: "TICK", dt: 0.1 } as any);
+      return { dmg: s.run.enemy!.hp - out.run.enemy!.hp, crits: out.totals.crits - s.totals.crits };
+    };
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const crit = shot();
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const plain = shot();
+    expect(crit.crits).toBe(1);
+    expect(plain.crits).toBe(0);
+    // Разница ровно в множителе крит.урона — то есть авто-каст бьёт критом.
+    expect(crit.dmg).toBeGreaterThan(plain.dmg);
+    expect(Math.abs(crit.dmg - plain.dmg * stats.critDmg / 100)).toBeLessThanOrEqual(1);
+  });
+
+  it("босс держит «Абсолютный ноль» на 40%, обычный враг — целиком", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const zero = SKILLS.find(k => k.id === "cryo_zero")!;
+    const cryo = arena(MAX_HERO_LEVEL, "cryo", { cryo_hail: 10, cryo_zero: 10 });
+    const cast = (boss: boolean) => reducer(
+      { ...cryo, battle: { ...cryo.battle, enemy: dummy(2, boss), heroT: 0, enemyT: 0, paused: false, frozenT: 0,
+        cds: Object.fromEntries(SKILLS.map(k => [k.id, k.id === "cryo_zero" ? 0 : 100])) } },
+      { type: "CAST", id: "cryo_zero" } as any);
+    expect(cast(false).battle.frozenT).toBeCloseTo(zero.freeze!(10), 6);
+    expect(cast(true).battle.frozenT).toBeCloseTo(zero.freeze!(10) * BOSS_FREEZE_MULT, 6);
+    expect(BOSS_FREEZE_MULT).toBeGreaterThan(0);
+    expect(BOSS_FREEZE_MULT).toBeLessThan(1);
   });
 });
 
@@ -1224,6 +1313,38 @@ describe("runTick: один тик не должен докидывать ски
     expect(next.modal).toBeNull();
     expect(next.run.wave).toBe(6);
     expect(next.shards).toBe(s.shards + 5);
+  });
+
+  it("за тик — не больше одной волны, даже когда автоатака и скил бьют одновременно", () => {
+    const s = mageRun(3);
+    s.run.heroT = 1;
+    s.run.spawnT = 0;
+    s.run.cds = {};
+    s.run.enemy = { ...spawnRunEnemy(3, "exp", 1), hp: 1 };
+    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.wave).toBe(4);
+    expect(next.run.spawnT).toBe(RUN_SPAWN_GAP);
+    // Остаток урона не утекает в только что заспавнённую тварь.
+    expect(next.run.enemy?.hp).toBe(next.run.enemy?.maxHp);
+  });
+
+  it("пока новая тварь входит, бой стоит: ни герой, ни враг, ни скиллы", () => {
+    const s = mageRun(3);
+    s.run.heroT = 1;
+    s.run.enemyT = 1;
+    s.run.spawnT = RUN_SPAWN_GAP;
+    s.run.enemy = { ...spawnRunEnemy(3, "exp", 1), hp: 1e9, maxHp: 1e9 };
+    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(next.run.wave).toBe(3);
+    expect(next.run.heroT).toBe(1);
+    expect(next.run.enemyT).toBe(1);
+    expect(next.run.enemy?.hp).toBe(1e9);
+    expect(next.totals.casts).toBe(s.totals.casts);
+    // Пауза конечна: истекла — герой снова бьёт.
+    let out = next;
+    for (let i = 0; i < 12 && out.run.spawnT > 0; i++) out = reducer(out, { type: "TICK", dt: 0.1 } as any);
+    expect(out.run.spawnT).toBe(0);
+    expect(out.run.enemy!.hp).toBeLessThan(1e9);
   });
 
   it("снимает уязвимость вместе с целью", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame, reducer, getStats, runStats, respawnTime, atlasPoints, atlasPointsForHeroLevel, atlasPointsSpent } from "./logic";
-import { SKILLS, PASSIVES, ASCENDANCIES, SETS, SHOP, META, ATLAS_NODES, UNLOCK } from "./data";
+import { SKILLS, PASSIVES, ASCENDANCIES, SETS, SHOP, META, ATLAS_NODES, UNLOCK, ATLAS_SWITCH_COST } from "./data";
 
 const tick = (s: any, dt = 0.1) => reducer(s, { type: "TICK", dt } as any);
 const hasNaN = (obj: any): boolean => {
@@ -176,10 +176,16 @@ describe("smoke: atlas (ascendancy + branches)", () => {
     expect(steel.as).not.toBe(venom.as);
   });
 
-  it("allows switching ascendancy without spending gems", () => {
+  it("даёт сменить восхождение только за кристаллы, первый выбор — свободен", () => {
     let state = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     state.hero.gems = 0;
     state = reducer(state, { type: "CHOOSE_PATH", id: "pyro" });
+    expect(state.path).toBe("pyro");
+    expect(state.hero.gems).toBe(0);
+    state = reducer(state, { type: "CHOOSE_PATH", id: "cryo" });
+    expect(state.path).toBe("pyro");
+    expect(state.hero.gems).toBe(0);
+    state.hero.gems = ATLAS_SWITCH_COST;
     state = reducer(state, { type: "CHOOSE_PATH", id: "cryo" });
     expect(state.path).toBe("cryo");
     expect(state.hero.gems).toBe(0);

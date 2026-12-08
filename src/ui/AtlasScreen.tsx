@@ -1,5 +1,5 @@
 import { useGame } from "../game/useGame";
-import { ASCENDANCIES, ATLAS_BRANCHES, ATLAS_NODES, PATH_LEVEL_CAP } from "../game/data";
+import { ASCENDANCIES, ATLAS_BRANCHES, ATLAS_NODES, ATLAS_SWITCH_COST, PATH_LEVEL_CAP } from "../game/data";
 import { atlasPoints, atlasPointsSpent, pathXpInto, SATURATION } from "../game/logic";
 import { Icon, SectionTitle } from "./bits";
 
@@ -54,6 +54,7 @@ export function AtlasScreen() {
                   <span style={{ color: a.color }}><Icon n={a.icon} className="w-4 h-4" /></span>
                   <span className="text-[12px] font-display text-fog">{a.name}</span>
                   {active && <span className="text-[9px] text-gold ml-auto">ВЫБРАНО</span>}
+                  {!active && s.path && <span className="text-[9px] text-dim ml-auto">смена · {ATLAS_SWITCH_COST} крист.</span>}
                 </div>
                 <div className="text-[10px] text-dim mt-1">{a.desc}</div>
               </button>

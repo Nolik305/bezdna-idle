@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP, TITLES, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold } from "../game/data";
+import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, ATLAS_SWITCH_COST, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP, TITLES, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold } from "../game/data";
 import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta, godstoneBonus, vulnFactor } from "../game/logic";
 import { Icon, ItemRow, ItemDetails, slotIcon, SectionTitle, rarColor, Bar, Overlay } from "./bits";
 import { itemSprite } from "../game/sprites";
@@ -300,7 +300,7 @@ function AtlasPathPanel() {
                   <Icon n={asc.icon} className="w-3.5 h-3.5" />{asc.name}
                 </div>
                 <div className="text-[8px] text-dim mt-0.5 leading-snug">{asc.desc}</div>
-                <div className="text-[9px] text-dim mt-0.5">{active ? "выбрано" : "сменить свободно"}</div>
+                <div className="text-[9px] text-dim mt-0.5">{active ? "выбрано" : s.path ? `смена · ${ATLAS_SWITCH_COST} крист.` : "выбрать"}</div>
               </button>
             );
           })}

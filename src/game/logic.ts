@@ -6,7 +6,7 @@ import {
   PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP, portalSparkChance, expSparkChance,
   SHOP_AD_REFRESH_DAILY, shopOffers, shopPeriod, shopRefreshCost, shopSeed,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
-  META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, shardReward,
+  META, RUN_WAVES, RUN_BOSS_EVERY, RUN_SPAWN_GAP, RUN_POTION_CHARGES, shardReward,
   PORTAL_BASES, PORTAL_SET_DROP_CHANCE,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
@@ -18,6 +18,7 @@ import {
   ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
   RAID_MAX_TIER, RAID_ZONE_CLEARS, RAID_POINTS, ACT_POINTS, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, raidMods, abyssPassChance,
   FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, VULN_T,
+  AUTO_CAST_MULT, autoCastMult, BOSS_FREEZE_MULT, ATLAS_SWITCH_COST,
   CRAFT_GEM_DAILY_CAP, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP,
   FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, PORTAL_MAX_DEPTH,
   AD_SLOTS, AD_DAILY_TOTAL,
@@ -626,7 +627,7 @@ function skillDamageMult(s: GameState, stats: Stats, id: string): number {
  */
 export function vulnFactor(s: GameState, stats: Stats): number {
   let best = 0;
-  for (const def of skillsFor(s.hero.classId, s.path)) {
+  for (const def of skillsFor(s.hero.classId, s.path, s.hero.level)) {
     if (s.hero.level < def.unlockLevel || !def.vuln) continue;
     const level = s.skills[def.id] || 1;
     const cooldown = def.cd * (1 - stats.cooldownPct / 100);
@@ -637,11 +638,13 @@ export function vulnFactor(s: GameState, stats: Stats): number {
 
 export function getSkillDps(s: GameState, stats = getStats(s), enemy: Partial<Enemy> = {}): number {
   let direct = 0;
-  for (const def of skillsFor(s.hero.classId, s.path)) {
+  // Среднее авто-каста = AUTO_CAST_MULT даже с критом: база в tick делится на
+  // матожидание крита, поэтому здесь множитель остаётся голым.
+  for (const def of skillsFor(s.hero.classId, s.path, s.hero.level)) {
     if (s.hero.level < def.unlockLevel) continue;
     const level = s.skills[def.id] || 1;
     const cooldown = def.cd * (1 - stats.cooldownPct / 100);
-    direct += stats.dmg * def.mult(level) * def.hits(level) * 0.6 * skillDamageMult(s, stats, def.id) / cooldown;
+    direct += stats.dmg * def.mult(level) * def.hits(level) * AUTO_CAST_MULT * skillDamageMult(s, stats, def.id) / cooldown;
   }
   return damageToEnemy(direct * vulnFactor(s, stats), stats, enemy, heroDamageType(s.hero.classId));
 }
@@ -1232,7 +1235,7 @@ function partyTick(s: GameState, dt: number): GameState {
 // Сила и награда растут с тиром (см. expedition*Mult в data.ts), ресурсы своей
 // зоны и XP экипированному питомцу.
 export const newRun = (kind: "exp" | "portal" = "exp", depth = 1): RunS => ({
-  active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, vulnPct: 0, vulnT: 0, frozenT: 0, hp: 0, maxHp: 0,
+  active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, vulnPct: 0, vulnT: 0, frozenT: 0, spawnT: 0, hp: 0, maxHp: 0,
   cds: {}, bosses: 0, potUses: 0, goldEarned: 0,
 });
 
@@ -1541,7 +1544,7 @@ function duelTick(st: GameState, dt: number) {
   D.skillT -= dt;
   if (D.skillT <= 0) {
     D.skillT = 7;
-    const ready = skillsFor(st.hero.classId, st.path).filter(k => st.hero.level >= k.unlockLevel && (D.cds[k.id] || 0) <= 0);
+    const ready = skillsFor(st.hero.classId, st.path, st.hero.level).filter(k => st.hero.level >= k.unlockLevel && (D.cds[k.id] || 0) <= 0);
     if (ready.length) {
       const def = ready[Math.floor(Math.random() * ready.length)];
       D.cds[def.id] = def.cd * (1 - stats.cooldownPct / 100);
@@ -1616,10 +1619,11 @@ function vulnMult(b: { vulnT: number; vulnPct: number }): number {
 /**
  * «Абсолютный ноль»: сек, в которые цель не замахивается вовсе. В отличие от
  * slow (краёт один замах) тут стоит таймер, поэтому на быстрых мобах freeze
- * снимает сразу несколько ударов, а на медленных — ноль-один.
+ * снимает сразу несколько ударов, а на медленных — ноль-один. Боссы стоят
+ * меньше (BOSS_FREEZE_MULT): полный заморозка превращала их урон в опцию.
  */
-function freeze(b: { frozenT: number }, secs: number) {
-  b.frozenT = Math.max(b.frozenT || 0, secs);
+function freeze(b: { frozenT: number }, secs: number, boss = false) {
+  b.frozenT = Math.max(b.frozenT || 0, secs * (boss ? BOSS_FREEZE_MULT : 1));
 }
 
 function runHeroHit(st: GameState, mult: number) {
@@ -1803,6 +1807,9 @@ function runKill(st: GameState) {
   st.run.enemy = spawnRunEnemy(st.run.wave, st.run.kind, st.run.depth);
   st.run.heroT = 0;
   st.run.enemyT = 0;
+  // Следующая тварь пока только входит: урон по ней в этом же тике не считается
+  // (см. RUN_SPAWN_GAP и runTick).
+  st.run.spawnT = RUN_SPAWN_GAP;
   if (wasBoss) {
     st.run.hp = Math.min(rs.maxHp, st.run.hp + rs.maxHp * 0.25);
     // Дары отменены, но босс обязан что-то отдавать: +5 осколков. Дневная
@@ -1989,6 +1996,15 @@ function gainXp(st: GameState, xp: number, silent = false) {
     st.hero.xp = 0;
   }
   if (leveled) {
+    // Эксклюзив пути получает ранг вытесненного скилла не только при выборе пути
+    // (CHOOSE_PATH), но и на том уровне, где он наконец открылся: иначе пиромант,
+    // вложившийся в «Ледяной раскол» до 24-го, на 24-м получил бы «Жаровню» 1-го
+    // ранга и потерял вложения ровно в момент перехода.
+    for (const def of skillsFor(st.hero.classId, st.path)) {
+      if (!def.path || !def.replaces || st.skills[def.id]) continue;
+      if (st.hero.level < def.unlockLevel || beforeLevel >= def.unlockLevel) continue;
+      st.skills = { ...st.skills, [def.id]: Math.max(1, st.skills[def.replaces] || 1) };
+    }
     st.hero.hp = getStats(st).maxHp;
     if (!silent) {
       if (!st.modal) st.modal = { t: "levelup", level: st.hero.level };
@@ -2684,7 +2700,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "CAST": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path, s.hero.level)) return s;
       const st = { ...s, battle: { ...s.battle, cds: { ...s.battle.cds }, fx: [...s.battle.fx], log: [...s.battle.log] }, totals: { ...s.totals }, weekly: { ...s.weekly, claimed: [...s.weekly.claimed] } };
       if (s.hero.level < def.unlockLevel) { toast(st, `${def.name}: откроется на ${def.unlockLevel} уровне`, "warn"); return st; }
       if (!st.battle.enemy || st.battle.paused) return s;
@@ -2698,7 +2714,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const killsBefore = st.totals.kills;
       for (let i = 0; i < hits && st.totals.kills === killsBefore; i++) heroHit(st, stats, def.mult(lvl) * skillDamageMult(st, stats, def.id));
       if (def.slow && st.battle.enemy && st.totals.kills === killsBefore) st.battle.enemyT = Math.max(0, st.battle.enemyT - 1);
-      if (def.freeze && st.battle.enemy && st.totals.kills === killsBefore) freeze(st.battle, def.freeze(lvl));
+      if (def.freeze && st.battle.enemy && st.totals.kills === killsBefore) freeze(st.battle, def.freeze(lvl), st.battle.enemy.boss);
       if (def.vuln && st.battle.enemy && st.totals.kills === killsBefore) vuln(st.battle, def.vuln(lvl) + (stats.vulnBonus || 0));
       pushLog(st, `${def.name}!`);
       return st;
@@ -2858,7 +2874,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "LEVEL_SKILL": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!skillAllowed(def, s.hero.classId, s.path) || s.hero.level < def.unlockLevel) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path, s.hero.level) || s.hero.level < def.unlockLevel) return s;
       const lvl = s.skills[a.id] || 1;
       if (lvl >= SKILL_LEVEL_CAP) return s;
       const cost = skillCost(lvl);
@@ -3201,7 +3217,7 @@ export function reducer(s: GameState, a: Action): GameState {
     case "RUN_CAST": {
       if (!s.run.active || !s.run.enemy || s.modal) return s;
       const def = SKILLS.find(k => k.id === a.id);
-      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path, s.hero.level)) return s;
       if (s.hero.level < def.unlockLevel) return s;
       if ((s.run.cds[a.id] || 0) > 0) return s;
       const st: GameState = { ...s, run: { ...s.run, cds: { ...s.run.cds } }, totals: { ...s.totals } };
@@ -3213,7 +3229,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const castWave = st.run.wave;
       for (let i = 0; i < def.hits(lvl) && st.run.active && st.run.wave === castWave; i++) runHeroHit(st, def.mult(lvl) * skillDamageMult(st, rs, def.id));
       if (def.slow && st.run.enemy && st.run.wave === castWave) st.run.enemyT = Math.max(0, st.run.enemyT - 1);
-      if (def.freeze && st.run.enemy && st.run.wave === castWave) freeze(st.run, def.freeze(lvl));
+      if (def.freeze && st.run.enemy && st.run.wave === castWave) freeze(st.run, def.freeze(lvl), st.run.enemy.boss);
       if (def.vuln && st.run.enemy && st.run.wave === castWave) vuln(st.run, def.vuln(lvl) + (rs.vulnBonus || 0));
       return st;
     }
@@ -3314,7 +3330,7 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "DUEL_CAST": {
       const def = SKILLS.find(k => k.id === a.id);
-      if (!skillAllowed(def, s.hero.classId, s.path)) return s;
+      if (!skillAllowed(def, s.hero.classId, s.path, s.hero.level)) return s;
       const st = { ...s, duel: { ...s.duel, cds: { ...s.duel.cds }, fx: [...s.duel.fx], log: [...s.duel.log] } };
       if (st.duel.state !== "fight" || !st.duel.foe) return s;
       if (s.hero.level < def.unlockLevel || (st.duel.cds[a.id] || 0) > 0) return s;
@@ -3373,8 +3389,18 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!def) return s;
       if (def.classId !== s.hero.classId) return s;
       if (s.path === a.id) return s;
-      const st = { ...s, skills: { ...s.skills } };
-      toast(st, s.path ? `Восхождение сменено на «${def.name}»` : `Выбрано восхождение «${def.name}»`, "gem");
+      // Свободная смена пути = бесплатный сброс очков Атласа: ветки лежат в
+      // s.atlas по id ноды, и игрок мог перераспределить вложенное между
+      // «Пиромантом» и «Архимагом» хоть перед каждым боем. Первый выбор
+      // свободен, дальше — ATLAS_SWITCH_COST кристаллами.
+      if (s.path && s.hero.gems < ATLAS_SWITCH_COST) {
+        const st = { ...s, hero: { ...s.hero } };
+        toast(st, `Смена восхождения стоит ${ATLAS_SWITCH_COST} кристаллов`, "warn");
+        return st;
+      }
+      const st = { ...s, hero: { ...s.hero }, skills: { ...s.skills } };
+      if (s.path) st.hero.gems -= ATLAS_SWITCH_COST;
+      toast(st, s.path ? `Восхождение сменено на «${def.name}» (−${ATLAS_SWITCH_COST} крист.)` : `Выбрано восхождение «${def.name}»`, "gem");
       st.path = a.id;
       // Эксклюзив пути стартует с ранга скилла, который он вытесняет: выбор
       // «Пироманта» не должен ронять урон накачанного «Ледяного раскола».
@@ -4159,33 +4185,43 @@ function runTick(s: GameState, dt: number): GameState {
   if (rs.regen > 0) R.hp = Math.min(rs.maxHp, R.hp + rs.maxHp * rs.regen / 100 * dt);
 
   if (R.vulnT > 0) { R.vulnT = Math.max(0, R.vulnT - dt); if (R.vulnT <= 0) R.vulnPct = 0; }
+  // Граница волны: пока новая тварь входит, ни один источник урона по ней не
+  // считается. Иначе замах из остатка таймера и авто-каст того же тика добивали
+  // следующий экран, и 12-я волна превращалась в 14-ю за одну сотую секунды.
+  if (R.spawnT > 0) R.spawnT = Math.max(0, R.spawnT - dt);
+  const gap = R.spawnT > 0;
 
-  R.heroT += rs.as * dt;
-  while (R.heroT >= 1 && R.enemy && R.active && !st.modal) { R.heroT -= 1; runHeroHit(st, 1); }
+  if (!gap) {
+    R.heroT += rs.as * dt;
+    while (R.heroT >= 1 && R.enemy && R.active && !st.modal) { R.heroT -= 1; runHeroHit(st, 1); }
+  }
   if (R.frozenT > 0) R.frozenT = Math.max(0, R.frozenT - dt);
-  if (R.enemy && R.active && R.frozenT <= 0) {
+  if (!gap && R.enemy && R.active && R.frozenT <= 0) {
     R.enemyT += R.enemy.as * dt;
     while (R.enemyT >= 1 && R.enemy && R.active && !st.modal) { R.enemyT -= 1; runEnemyHit(st); }
   }
   // авто-каст скила (пассивные скилы — применяются сами, сразу как вышли из КД)
-  if (R.enemy && R.active && !st.modal) {
-    for (const def of skillsFor(st.hero.classId, st.path)) {
+  if (R.enemy && R.active && !st.modal && R.spawnT <= 0) {
+    for (const def of skillsFor(st.hero.classId, st.path, st.hero.level)) {
       if (st.hero.level < def.unlockLevel) continue;
       if ((R.cds[def.id] || 0) > 0) continue;
       R.cds[def.id] = def.cd * (1 - rs.cooldownPct / 100);
       st.totals.casts += 1;
       st.weekly.casts += 1;
       const lvl = st.skills[def.id] || 1;
-      const dmg = Math.max(1, Math.round(damageToEnemy(rs.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * skillDamageMult(st, rs, def.id) * vulnMult(R), rs, R.enemy, heroDamageType(st.hero.classId))));
+      const isCrit = Math.random() * 100 < rs.crit;
+      let raw = rs.dmg * def.mult(lvl) * def.hits(lvl) * autoCastMult(rs) * skillDamageMult(st, rs, def.id) * vulnMult(R);
+      if (isCrit) raw *= rs.critDmg / 100;
+      const dmg = Math.max(1, Math.round(damageToEnemy(raw, rs, R.enemy, heroDamageType(st.hero.classId))));
       R.enemy = { ...R.enemy, hp: R.enemy.hp - dmg };
+      if (isCrit) st.totals.crits += 1;
+      st.totals.dmgDealt += dmg;
       if (def.slow) R.enemyT = Math.max(0, R.enemyT - 1);
-      if (def.freeze) freeze(R, def.freeze(lvl));
+      if (def.freeze) freeze(R, def.freeze(lvl), R.enemy.boss);
       if (def.vuln) vuln(R, def.vuln(lvl) + (rs.vulnBonus || 0));
-      // Смерть цели — граница волны: runKill обнуляет heroT/enemyT и спавнит
-      // следующего врага. На последней волне он
-      // оставляет R.enemy === null, и следующий каст этого же тика читал
-      // .hp у null (падение игрового цикла). Остаток скилов дожмёт в тике
-      // следующем — не позже 100 мс.
+      // Смерть цели — граница волны: runKill обнуляет heroT/enemyT, спавнит
+      // следующего врага и ставит паузу на вход. Остаток скилов этого же тика
+      // её уже не пробьёт — условие выше.
       if (R.enemy.hp <= 0) { runKill(st); break; }
     }
   }
@@ -4436,17 +4472,21 @@ function farmTick(s: GameState, dt: number): GameState {
 
   // авто-каст скила (пассивные скилы — применяются сами, сразу как вышли из КД)
   if (B.enemy && !B.paused && sameKillWindow()) {
-    for (const def of skillsFor(st.hero.classId, st.path)) {
+    for (const def of skillsFor(st.hero.classId, st.path, st.hero.level)) {
       if (st.hero.level < def.unlockLevel) continue;
       if ((B.cds[def.id] || 0) > 0) continue;
       B.cds[def.id] = def.cd * (1 - stats.cooldownPct / 100);
       st.totals.casts += 1;
       st.weekly.casts += 1;
       const lvl = st.skills[def.id] || 1;
-      const dmg = Math.max(1, Math.round(damageToEnemy(stats.dmg * def.mult(lvl) * def.hits(lvl) * 0.6 * skillDamageMult(st, stats, def.id) * vulnMult(B), stats, B.enemy, heroDamageType(st.hero.classId))));
+      const isCrit = Math.random() * 100 < stats.crit;
+      let raw = stats.dmg * def.mult(lvl) * def.hits(lvl) * autoCastMult(stats) * skillDamageMult(st, stats, def.id) * vulnMult(B);
+      if (isCrit) raw *= stats.critDmg / 100;
+      const dmg = Math.max(1, Math.round(damageToEnemy(raw, stats, B.enemy, heroDamageType(st.hero.classId))));
       B.enemy = { ...B.enemy, hp: B.enemy.hp - dmg };
+      if (isCrit) st.totals.crits += 1;
       if (def.slow && B.enemy) B.enemyT = Math.max(0, B.enemyT - 1);
-      if (def.freeze && B.enemy) freeze(B, def.freeze(lvl));
+      if (def.freeze && B.enemy) freeze(B, def.freeze(lvl), B.enemy.boss);
       if (def.vuln && B.enemy) vuln(B, def.vuln(lvl) + (stats.vulnBonus || 0));
       pushLog(st, `«${def.name}» — ${fmt(dmg)} урона`);
       if (B.enemy.hp <= 0) { killEnemy(st, stats); break; }

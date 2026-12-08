@@ -6,7 +6,7 @@ import { Icon, SectionTitle } from "./bits";
 export function SkillsScreen() {
   const { s, d, stats, enhanceSkill, enhancementPending, enhancementBusy, enhancementOnline, enhancementMessage } = useGame();
   const busy = enhancementPending || enhancementBusy;
-  const skills = skillsFor(s.hero.classId, s.path);
+  const skills = skillsFor(s.hero.classId, s.path, s.hero.level);
 
   return (
     <div className="flex flex-col gap-3">

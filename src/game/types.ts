@@ -295,6 +295,8 @@ export interface RunS {
   vulnT: number;
   /** Секунды, в которые враг в забеге не атакует («Абсолютный ноль»). */
   frozenT: number;
+  /** Пауза на смене волны (RUN_SPAWN_GAP): труп доигрывает, новая тварь входит. */
+  spawnT: number;
   hp: number;
   maxHp: number;
   cds: Record<string, number>;

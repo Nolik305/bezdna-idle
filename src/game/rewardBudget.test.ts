@@ -44,7 +44,7 @@ function readyRun(s: GameState, kind: "exp" | "portal", depth: number, wave = RU
   return {
     ...s, modal: null,
     run: {
-      ...s.run, active: true, kind, depth, wave, bosses: 3, heroT: 1, enemyT: 0,
+      ...s.run, active: true, kind, depth, wave, bosses: 3, heroT: 1, enemyT: 0, spawnT: 0,
       cds: { fireball: 100, frost: 100, meteor: 100 }, vulnPct: 0, vulnT: 0, hp: rs.maxHp, maxHp: rs.maxHp, goldEarned: 0,
       enemy: { key: "slime", name: "Тварь", hp: 1, maxHp: 1, dmg: 1, as: 1, boss: kind === "exp", gold: 0, xp: 0 },
     },

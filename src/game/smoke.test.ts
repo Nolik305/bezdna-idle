@@ -47,19 +47,35 @@ describe("smoke: core progression", () => {
 });
 
 describe("smoke: roguelike run", () => {
+  /**
+   * Модалка «награда за вход» висит до CLAIM_ACTIVITY, а любой урон в забеге
+   * гейтится по `!st.modal` — без неё забег стоит на месте и цикл крутит
+   * сотни тысяч тиков, не проверив ни одного боя.
+   */
   it("runs expedition to completion and abandons safely", () => {
     let s = newGame();
     s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = reducer(s, { type: "CLAIM_ACTIVITY" });
     s.hero.level = 30;
+    // Гейт «Рогалик» (акт II) здесь не предмет теста — открываем флагом.
+    s = { ...s, campaign: { ...s.campaign, opened: [...(s.campaign.opened || []), "run"] } };
     s = reducer(s, { type: "START_RUN", kind: "exp" });
+    expect(s.run.active).toBe(true);
+    let finished = false;
+    let wave = 0;
     for (let i = 0; i < 100000; i++) {
       s = tick(s, 0.1);
       if (s.modal?.t === "runover") {
+        finished = true;
+        wave = s.run.wave;
         s = reducer(s, { type: "RUN_CLOSE" });
         break;
       }
       if (hasNaN(s)) throw new Error("NaN in run: " + JSON.stringify(s.run));
     }
+    expect(finished).toBe(true);
+    expect(wave).toBeGreaterThan(1);
+    expect(s.run.active).toBe(false);
     s = reducer(s, { type: "START_RUN", kind: "exp" });
     s = reducer(s, { type: "ABANDON_RUN" });
     expect(s.run.active).toBe(false);
@@ -69,6 +85,7 @@ describe("smoke: roguelike run", () => {
   it("runs portal with blood", () => {
     let s = newGame();
     s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = reducer(s, { type: "CLAIM_ACTIVITY" });
     s.hero.level = 40;
     s.blood = 5;
     s.hero.gems = 500;
@@ -77,11 +94,13 @@ describe("smoke: roguelike run", () => {
     s.campaign = { ...s.campaign, claimed: [], reached: UNLOCK.portal };
     s = reducer(s, { type: "START_RUN", kind: "portal", depth: 1 });
     expect(s.run.active).toBe(true);
+    let finished = false;
     for (let i = 0; i < 80000; i++) {
       s = tick(s, 0.1);
-      if (s.modal?.t === "runover") { s = reducer(s, { type: "RUN_CLOSE" }); break; }
+      if (s.modal?.t === "runover") { finished = true; s = reducer(s, { type: "RUN_CLOSE" }); break; }
       if (hasNaN(s)) throw new Error("NaN in portal: " + JSON.stringify(s.run));
     }
+    expect(finished).toBe(true);
     expect(hasNaN(s)).toBe(false);
   });
 });

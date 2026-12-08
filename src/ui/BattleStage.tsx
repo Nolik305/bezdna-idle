@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { Fx } from "../game/types";
+import type { Fx, SkillFx } from "../game/types";
 import { AnimCtx, type AnimCtxValue, type SideAnim } from "./SpriteAnim";
 import { boltSheet, heroSheet, mobSheet, mobDeathMs, orbSheet, type AnimName } from "../game/spriteAnims";
 import type { ClassId } from "../game/types";
+import { Icon } from "./bits";
+import { ASCENDANCIES } from "../game/data";
 
 /**
  * Общая сцена боя: герой слева, противник справа, всплывающие числа, тряска и
@@ -81,6 +83,9 @@ function punch(el: HTMLElement | null, ...cls: string[]) {
 
 const LOOP: Record<"hero" | "foe", AnimName> = { hero: "idle", foe: "walk" };
 
+/** Подпись пути восхождения на плашке каста: «Взрыв горения · Пиромант». */
+const PATH_NAME = new Map(ASCENDANCIES.map(a => [a.id, a.name]));
+
 /** Время полёта снаряда: должно совпадать с boltFly в SpriteAnim.css. */
 const FLIGHT = 0.18;
 const FLIGHT_MS = FLIGHT * 1000;
@@ -111,6 +116,7 @@ export function BattleStage({
   hero,
   foe,
   fx,
+  skillFx,
   vs,
   children,
 }: {
@@ -121,6 +127,9 @@ export function BattleStage({
   foe: StageSide;
   /** Числа урона из состояния: [0] — самый свежий удар. */
   fx?: Fx[];
+  /** Касты навыков из состояния: [0] — самый свежий. Отдельный канал от fx,
+      потому что «обычная атака» и «скилл» не должны выглядеть одинаково. */
+  skillFx?: SkillFx[];
   /** Плашка «VS» между сторонами. */
   vs?: string;
   /** Что угодно поверх арены (индикатор яда, таймеры). */
@@ -499,6 +508,30 @@ export function BattleStage({
               </span>
               );
             })}
+          </div>
+        )}
+        {/* Каст навыка: вспышка темы на цели, росчерк у ударных и плашка с именем.
+            Имя — главное: без него игрок не отличит «Огненный шар» от «Метеора»,
+            а цвет сам по себе читается только у новых тем. */}
+        {!!skillFx?.length && (
+          <div className="absolute inset-0 pointer-events-none z-30">
+            {skillFx.map(s => (
+              <div key={s.id} className="pointer-events-none">
+                <div className={`skill-burst skill-${s.effect}`} style={{ left: `${s.x}%`, top: `${s.y}%` }} />
+                {s.motion === "strike" && (
+                  <div className={`skill-slash skill-${s.effect}`} style={{ left: `${s.x}%`, top: `${s.y}%` }} />
+                )}
+                <div className={`skill-badge skill-${s.effect}`}>
+                  <span className="skill-badge-name text-outline">
+                    <Icon n={s.icon} className="w-3.5 h-3.5 shrink-0" />
+                    <span>{s.name}</span>
+                  </span>
+                  {s.path && PATH_NAME.has(s.path) && (
+                    <span className="skill-badge-path">· {PATH_NAME.get(s.path)}</span>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
         {children}

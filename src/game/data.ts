@@ -5,6 +5,8 @@ import { GEAR_VERSION, itemStatRange, migrateEquipment, normalizeEquipment, norm
 /* ================= CLASSES ================= */
 export const CLASSES: Record<ClassId, {
   name: string; title: string; desc: string; color: string;
+  /** Класс есть в коде, но игрокам ещё не открыт: выбор закрыт и в экране, и в редьюсере. */
+  comingSoon?: boolean;
   base: { dmg: number; as: number; hp: number; crit: number };
 }> = {
   mage: {
@@ -13,11 +15,14 @@ export const CLASSES: Record<ClassId, {
     base: { dmg: 9.5, as: 0.85, hp: 95, crit: 5 },
   },
   archer: {
-    name: "Лучница", title: "Штурмовик кустов", color: "#4ade80",
+    name: "Лучница", title: "Штурмовик кустов", color: "#4ade80", comingSoon: true,
     desc: "Строчит стрелами как пулемёт, уворачивается от налогов и медленно, но верно закликивает врагов.",
     base: { dmg: 6.2, as: 1.4, hp: 115, crit: 9 },
   },
 };
+
+/** Класс открыт игрокам? На закрытом висит «Скоро», и выбрать его нельзя. */
+export const classOpen = (id: ClassId): boolean => CLASSES[id]?.comingSoon !== true;
 
 /* ================= SKILLS ================= */
 export interface SkillDef {
@@ -34,10 +39,20 @@ export interface SkillDef {
   vuln?: (lvl: number) => number;
   /** Сигнатура архимага: секунд, за которые цель вообще не замахивается. */
   freeze?: (lvl: number) => number;
+  /**
+   * «Разгон»: секунд, снятых с перезарядки остальных навыков при касте.
+   * Трогает только навыки с базовой перезарядкой от CDR_MIN_CD, таймер снимается
+   * один раз за каст и не запускает каскад в том же тике.
+   */
+  cdr?: (lvl: number) => number;
+  /** Сколько процентов нанесённого этим навыком урона возвращается герою как HP. */
+  heal?: (lvl: number) => number;
   /** Требует выбранное восхождение (ASCENDANCIES[].id). Без пути скилл недоступен. */
   path?: string;
   /** Какой скилл этот заменяет в наборе: вычитается из набора, когда путь выбран. */
   replaces?: string;
+  /** Тема для сцены: цвет/форма каста должны читаться по названию и действию. */
+  effect: "fire" | "ice" | "arrow" | "nature" | "arcane";
 }
 
 export const SKILL_LEVEL_CAP = 20;
@@ -52,11 +67,13 @@ export const SKILLS: SkillDef[] = [
     id: "fireball", classId: "mage", name: "Огненный шар", icon: "flame", cd: 6, unlockLevel: 1,
     kind: "burst", mult: l => (2.1 + 0.45 * skillRank(l)) / 3, hits: () => 1,
     desc: l => `Сгусток пламени на ${Math.round((210 + 45 * skillRank(l)) / 3)}% урона. Поджаривает даже совесть.`,
+    effect: "fire",
   },
   {
     id: "frost", classId: "mage", name: "Ледяной раскол", icon: "snow", cd: 10, unlockLevel: 3,
     kind: "burst", mult: l => (3 + 0.6 * skillRank(l)) / 3, hits: () => 1, slow: true,
     desc: l => `Лёд на ${Math.round((300 + 60 * skillRank(l)) / 3)}% урона, враг цепенеет и пропускает замах.`,
+    effect: "ice",
   },
   // — эксклюзивы восхождения (маг) —
   {
@@ -64,48 +81,100 @@ export const SKILLS: SkillDef[] = [
     kind: "burst", path: "pyro", replaces: "frost",
     mult: l => (0.9 + 0.16 * skillRank(l)) / 3, hits: () => 1, vuln: l => 12 + 1.4 * skillRank(l),
     desc: l => `Удар на ${Math.round((90 + 16 * skillRank(l)) / 3)}% и раскалённая корка: ${VULN_T} с цель получает на ${Math.round(12 + 1.4 * skillRank(l))}% больше урона от всего, что ты делаешь. С 24-го уровня вытесняет «Ледяной раскол», до него раскол остаётся.`,
+    effect: "fire",
   },
   {
     id: "pyro_erupt", classId: "mage", name: "Пепельный залп", icon: "storm", cd: 18, unlockLevel: 32,
     kind: "multi", path: "pyro", mult: l => (0.95 + 0.17 * skillRank(l)) / 3, hits: () => 3, slow: true,
     desc: l => `3 столпа пепла по ${Math.round((95 + 17 * skillRank(l)) / 3)}% урона и один замах врага мимо тебя. Пепел — это тоже огонь, просто медленнее.`,
+    effect: "fire",
   },
   {
     id: "pyro_detonate", classId: "mage", name: "Взрыв горения", icon: "void", cd: 14, unlockLevel: 40,
     kind: "burst", path: "pyro", mult: l => (1.5 + 0.21 * skillRank(l)) / 3, hits: () => 1,
     vuln: l => 9 + 1.1 * skillRank(l),
     desc: l => `Вспышка на ${Math.round((150 + 21 * skillRank(l)) / 3)}% урона и ${Math.round(9 + 1.1 * skillRank(l))}% уязвимости: если цель уже раскалена, дебафф просто обновится, слабее он стать не может.`,
+    effect: "fire",
   },
   {
     id: "cryo_hail", classId: "mage", name: "Град сосулек", icon: "crystal", cd: 18, unlockLevel: 32,
     kind: "multi", path: "cryo", mult: l => (0.5 + 0.08 * skillRank(l)) / 3, hits: () => 5, slow: true,
     desc: l => `5 сосулек по ${Math.round((50 + 8 * skillRank(l)) / 3)}% урона, цель цепенеет и пропускает замах.`,
+    effect: "ice",
   },
   {
     id: "cryo_zero", classId: "mage", name: "Абсолютный ноль", icon: "moon", cd: 20, unlockLevel: 40,
     kind: "multi", path: "cryo", mult: l => (0.75 + 0.11 * skillRank(l)) / 3, hits: () => 3,
     freeze: l => 1.2 + 0.085 * skillRank(l),
     desc: l => `3 осколка по ${Math.round((75 + 11 * skillRank(l)) / 3)}% урона. Дальше цель при −273: ${(1.2 + 0.085 * skillRank(l)).toFixed(1)} с она физически не может замахнуться. Боссов держит только на ${Math.round(BOSS_FREEZE_MULT * 100)}% этого.`,
+    effect: "ice",
   },
   {
     id: "meteor", classId: "mage", name: "Метеор «Хрум»", icon: "meteor", cd: 24, unlockLevel: 6,
     kind: "burst", mult: l => (6.5 + 1.1 * skillRank(l)) / 3, hits: () => 1,
     desc: l => `Небо падает на ${Math.round((650 + 110 * skillRank(l)) / 3)}% урона. Боссы пишут жалобы.`,
+    effect: "arcane",
   },
   {
     id: "triple", classId: "archer", name: "Тройной выстрел", icon: "arrows", cd: 6, unlockLevel: 1,
     kind: "multi", mult: l => (1.05 + 0.22 * skillRank(l)) / 3, hits: () => 3,
     desc: l => `3 стрелы по ${Math.round((105 + 22 * skillRank(l)) / 3)}% урона. Одна — в цель, две — для стиля.`,
+    effect: "arrow",
   },
   {
     id: "poison", classId: "archer", name: "Пробивающая стрела", icon: "target", cd: 9, unlockLevel: 3,
     kind: "burst", mult: l => (1.6 + 0.24 * skillRank(l)) / 3, hits: () => 1, vuln: l => 9 + 1.2 * skillRank(l),
     desc: l => `Стрела на ${Math.round((160 + 24 * skillRank(l)) / 3)}% урона. После неё ${VULN_T} с цель получает на ${Math.round(9 + 1.2 * skillRank(l))}% больше урона — шкура сама себя не держит.`,
+    effect: "nature",
   },
   {
     id: "rain", classId: "archer", name: "Ливень стрел", icon: "rain", cd: 22, unlockLevel: 6,
     kind: "multi", mult: l => (0.7 + 0.13 * skillRank(l)) / 3, hits: () => 8,
     desc: l => `8 стрел по ${Math.round((70 + 13 * skillRank(l)) / 3)}% урона. Погода: дождь, местами боль.`,
+    effect: "arrow",
+  },
+  // — эксклюзивы восхождения (лучница) —
+  // Бюджет снят с мага: «Пиромант» платит частью урона базового скилла за
+  // дебафф («Ледяной раскол» 50%/с → «Жаровня» 13.7%/с), «Ледяной архимаг» просто
+  // добавляет два скилла (+22% к сырому урону навыков). Лучница повторяет ту же
+  // схему: стальной путь режет «Тройной выстрел» (90.8%/с → 55.5%/с) и берёт
+  // разворот ротации, кровавому хватит двух новых стрел, потому что ядовитая
+  // «Пробивающая» остаётся в наборе.
+  {
+    id: "steel_flurry", classId: "archer", name: "Скорострел", icon: "arrows", cd: 5, unlockLevel: 24,
+    kind: "multi", path: "steel", replaces: "triple",
+    mult: l => (0.48 + 0.08 * skillRank(l)) / 3, hits: () => 4,
+    desc: l => `4 лёгкие стрелы по ${Math.round((48 + 8 * skillRank(l)) / 3)}% урона каждые 5 с. С 24-го уровня вытесняет «Тройной выстрел»: попадание легче, зато залпов вдвое больше и рука отдыхает.`,
+    effect: "arrow",
+  },
+  {
+    id: "steel_pierce", classId: "archer", name: "Сквозной выстрел", icon: "bow", cd: 12, unlockLevel: 32,
+    kind: "burst", path: "steel", slow: true,
+    mult: l => (1.5 + 0.29 * skillRank(l)) / 3, hits: () => 1,
+    desc: l => `Тяжёлая стрела на ${Math.round((150 + 29 * skillRank(l)) / 3)}% урона идёт насквозь: цель сбивается и пропускает замах.`,
+    effect: "arrow",
+  },
+  {
+    id: "steel_barrage", classId: "archer", name: "Шквал сотни", icon: "storm", cd: 20, unlockLevel: 40,
+    kind: "multi", path: "steel",
+    mult: l => (0.22 + 0.05 * skillRank(l)) / 3, hits: () => 9,
+    cdr: l => 2.2 + 0.09 * skillRank(l),
+    desc: l => `9 стрел по ${Math.round((22 + 5 * skillRank(l)) / 3)}% урона. Барабанная дробь разгоняет руку: навыки с перезарядкой от 10 с готовятся на ${(2.2 + 0.09 * skillRank(l)).toFixed(1)} с быстрее.`,
+    effect: "arrow",
+  },
+  {
+    id: "venom_rip", classId: "archer", name: "Разрыв", icon: "thorn", cd: 15, unlockLevel: 32,
+    kind: "multi", path: "venom", slow: true,
+    mult: l => (0.85 + 0.06 * skillRank(l)) / 3, hits: () => 3,
+    desc: l => `3 засечки по ${Math.round((85 + 6 * skillRank(l)) / 3)}% урона. От такой боли враг замах не завершает.`,
+    effect: "nature",
+  },
+  {
+    id: "venom_feast", classId: "archer", name: "Кровавый пир", icon: "drop", cd: 14, unlockLevel: 40,
+    kind: "burst", path: "venom",
+    mult: l => (1.9 + 0.2 * skillRank(l)) / 3, hits: () => 1, heal: l => 14 + 1.5 * skillRank(l),
+    desc: l => `Выстрел на ${Math.round((190 + 20 * skillRank(l)) / 3)}% урона, и из раны — обратно в тебя: ${(14 + 1.5 * skillRank(l)).toFixed(0)}% нанесённого возвращается как HP. Крит умножает и урон, и лечение.`,
+    effect: "nature",
   },
 ];
 
@@ -167,6 +236,15 @@ export const PASSIVES: PassiveDef[] = [
   { id: "rapid_fire", name: "Шквал стрел", icon: "arrows", max: 10, stat: "as", classId: "archer", desc: rank => `+${rank * 2}% к скорости атаки` },
   { id: "venomcraft", name: "Тяжёлые наконечники", icon: "arrows", max: 10, stat: "armorPen", classId: "archer", desc: rank => `+${rank * 1.2}% пробивания брони` },
   { id: "hunter", name: "Охотничий инстинкт", icon: "paw", max: 10, stat: "goldPct", classId: "archer", desc: rank => `+${rank * 2}% к золоту и добыче` },
+  // — ветки восхождения лучницы: та же цена (8 рангов очков навыков), но каждый
+  // узел крутит свой рычаг, чтобы «Стальной» и «Кровавый» не были двумя именами
+  // одного набора цифр.
+  { id: "steel_tension", name: "Тугая тетива", icon: "bow", max: 8, stat: "extraSkillDamagePct", classId: "archer", path: "steel", desc: rank => `+${rank * 3.5}% к урону навыков` },
+  { id: "steel_rhythm", name: "Накат", icon: "bolt", max: 8, stat: "as", classId: "archer", path: "steel", desc: rank => `+${(rank * 1.8).toFixed(1)}% к скорости атаки` },
+  { id: "steel_sight", name: "Глазомер", icon: "star", max: 8, stat: "crit", classId: "archer", path: "steel", desc: rank => `крит +${rank * 2.5}% от базы` },
+  { id: "venom_thirst", name: "Кровавая жажда", icon: "drop", max: 8, stat: "lifesteal", classId: "archer", path: "venom", desc: rank => `+${(rank * 0.4).toFixed(1)}% к вампиризму` },
+  { id: "venom_torn", name: "Рваные раны", icon: "thorn", max: 8, stat: "armorPen", classId: "archer", path: "venom", desc: rank => `+${(rank * 1.8).toFixed(1)}% пробивания брони` },
+  { id: "venom_ferocity", name: "Свирепость", icon: "fang", max: 8, stat: "critDmg", classId: "archer", path: "venom", desc: rank => `+${rank * 12}% к критическому урону` },
 ];
 
 /* ================= ZONES & MOBS ================= */
@@ -626,9 +704,11 @@ export const ASCENDANCIES: AscendancyDef[] = [
     desc: "Быстрее и больнее: «Град сосулек» вдобавок к расколу, «Абсолютный ноль» вовсе останавливает цель, всё крутится вокруг перезарядки. Криты чаще и злее.",
     mods: { crit: 18, critDmg: 25 }, cooldownPct: 20 },
   { id: "steel", classId: "archer", name: "Стальной стрелок", icon: "arrows", color: "#4ade80",
-    desc: "Скорость и пробивание. Автокаст навыков наносит больше урона.", mods: { as: 10, dmgPct: 4 }, extraSkillDamagePct: 30 },
-  { id: "venom", classId: "archer", name: "Кровавый стрелок", icon: "arrows", color: "#c084fc",
-    desc: "Пробивает броню, бьёт в крит и живёт за счёт чужой крови.", mods: { critDmg: 30, luck: 6, armorPen: 18 }, lifesteal: 4, dodge: 10 },
+    desc: "Барабан: «Скорострел» заменяет «Тройной выстрел» четырьмя лёгкими стрелами, «Сквозной выстрел» сбивает замах, «Шквал сотни» разгоняет перезарядку долгих навыков. Скорость атаки и урон навыков.",
+    mods: { as: 10, dmgPct: 4 }, extraSkillDamagePct: 30 },
+  { id: "venom", classId: "archer", name: "Кровавый стрелок", icon: "fang", color: "#c084fc",
+    desc: "Кровь: «Пробивающая стрела» остаётся в наборе и держит цель уязвимой, «Разрыв» крадёт замах, «Кровавый пир» бьёт тяжело и возвращает часть нанесённого как HP. Пробивает броню, критует злее и живёт за счёт чужой крови.",
+    mods: { critDmg: 30, luck: 6, armorPen: 18 }, lifesteal: 4, dodge: 10 },
 ];
 
 export interface AtlasNodeDef {
@@ -1247,6 +1327,12 @@ export const FARM_SHARD_DAILY_CAP = 600;
  * бы в невидимый множитель, который никто не может проверить глазами.
  */
 export const VULN_T = 3;
+/**
+ * Порог «Разгона»: снимает перезарядку только долгим навыкам. Быстрые (5–9 с)
+ * при таком сбросе выстрелили бы вдвое чаще, и одна сигнатура перетянула бы на
+ * себя весь урон набора — замер стального пути держится на 10+ секундных слотах.
+ */
+export const CDR_MIN_CD = 10;
 /**
  * Множитель авто-каста: скил, который герой применяет сам, бьёт слабее тапа
  * кнопкой. Прежние 0.6 без крита делали авто-каст «серым» уроном — ветки на

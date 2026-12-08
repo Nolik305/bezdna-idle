@@ -134,6 +134,8 @@ interface VkContextValue {
   getDuelOpponent: (mmr: number) => Promise<DuelOpponent | null>;
   reportDuelResult: (opponentId: number, win: boolean) => Promise<DuelResultReport | null>;
   share: (text: string) => Promise<void>;
+  /** Скопировать контакт/текст: в VK через мост, в превью — через clipboard API. */
+  copyText: (text: string) => Promise<boolean>;
   loadFriends: () => Promise<number>;
   claimInvite: (inviteeVkId: number) => Promise<{ ok: boolean; gems?: number; error?: string }>;
   isAdmin: boolean;
@@ -149,6 +151,8 @@ interface VkContextValue {
   fetchChatMessages: () => Promise<ChatMessage[] | null>;
   sendChatMessage: (text: string) => Promise<ChatSendResult>;
   deleteChatMessage: (id: number) => Promise<boolean>;
+  /** Жалоба на сообщение игрока: kind — глобальный чат или чат гильдии. */
+  reportMessage: (kind: "chat" | "guild", messageId: number, reason?: string) => Promise<{ ok: boolean; error?: string }>;
   // Гильдии
   guildMine: () => Promise<{ ok: boolean; guild: GuildInfo | null }>;
   guildSearch: (q: string) => Promise<GuildSummary[]>;
@@ -169,6 +173,22 @@ interface VkContextValue {
   adminListBans: () => Promise<ChatBan[]>;
   adminBanUser: (vk_user_id: number, days: number, reason?: string) => Promise<boolean>;
   adminUnbanUser: (vk_user_id: number) => Promise<boolean>;
+  adminReports: () => Promise<ContentReport[] | null>;
+  adminResolveReport: (id: number) => Promise<boolean>;
+}
+
+/** Обращение игрока на неприемлемый контент (жалоба в чате). */
+export interface ContentReport {
+  id: number;
+  kind: "chat" | "guild";
+  messageId: number;
+  reporterId: number;
+  authorId: number;
+  authorName: string;
+  content: string;
+  reason: string;
+  createdAt: number;
+  resolved: boolean;
 }
 
 /** Счётчик наградо-рекламы: выдачи по слотам (kind) и по суткам, сутки — UTC. */
@@ -242,6 +262,8 @@ export interface GuildSummary {
 const VkContext = createContext<VkContextValue | null>(null);
 // Единая точка конфигурации API-URL (и для серверных вызовов, и для отображения в UI).
 export const API_URL = import.meta.env.VITE_API_URL || "https://195.208.93.20.nip.io";
+// VK ID разработчика: доступ к админке и публичный контакт поддержки (2.4.1).
+export const DEV_VK_ID = Number(import.meta.env.VITE_ADMIN_VK_ID || 835693694);
 
 /*---- Сессионный токен ----
    Подпись VK живёт сутки и повторяется в каждом запросе, поэтому её копирование
@@ -437,8 +459,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
   const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
-  const ADMIN_VK_ID = Number(import.meta.env.VITE_ADMIN_VK_ID || 835693694);
-  const isAdmin = Boolean(user && user.id === ADMIN_VK_ID);
+  const isAdmin = Boolean(user && user.id === DEV_VK_ID);
 
   useEffect(() => {
     let cancelled = false;
@@ -639,6 +660,19 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const share = async (text: string) => {
     if (navigator.share) await navigator.share({ title: "Бездна Idle", text }).catch(() => undefined);
+  };
+
+  const copyText = async (text: string) => {
+    if (inVk) {
+      const ok = await bridge.send("VKWebAppCopyText", { text }).then(() => true).catch(() => false);
+      if (ok) return true;
+    }
+    try {
+      await navigator.clipboard?.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   /* Каталог вознаграждаемых роликов VK отдаёт только по запросу, поэтому доступность
@@ -1201,6 +1235,20 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  const reportMessage = async (kind: "chat" | "guild", messageId: number, reason?: string) => {
+    if (!launchParams) return { ok: false, error: "offline" };
+    const response = await withTimeout(apiFetch(`${API_URL}/api/chat/report`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
+      body: JSON.stringify({ kind, messageId, reason: reason ?? "" }),
+    }), 8000).catch(() => null);
+    if (!response?.ok) {
+      const payload = await response?.json().catch(() => null) as { error?: string } | null;
+      return { ok: false, error: payload?.error ?? "error" };
+    }
+    return { ok: true };
+  };
+
   // ---- Гильдии ----
   const guildReq = async (path: string, init?: RequestInit): Promise<Response | null> => {
     if (!inVk || !launchParams) return null;
@@ -1326,6 +1374,22 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  const adminReports = async (): Promise<ContentReport[] | null> => {
+    const response = await guildReq("/api/admin/reports");
+    // null — запрос не прошёл: очередь не должна притворяться пустой.
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { items?: ContentReport[] } | null;
+    return payload?.items ?? [];
+  };
+
+  const adminResolveReport = async (id: number): Promise<boolean> => {
+    const response = await guildReq("/api/admin/reports/resolve", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+    return Boolean(response?.ok);
+  };
+
   /**
    * VK отдаёт друзей только через нативный диалог выбора по явному тапу игрока,
    * поэтому не зовём их при старте: молчаливый запрос без жеста в клиенте висит.
@@ -1349,7 +1413,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, copyText, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

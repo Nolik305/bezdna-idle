@@ -162,3 +162,21 @@ CREATE TABLE IF NOT EXISTS referrals (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS referrals_inviter_idx ON referrals (inviter_vk_id, created_at DESC);
+
+-- Жалобы игроков на пользовательский контент. Правила VK Mini Apps 2.5.2:
+-- одной автоматики мало, нужна кнопка «Пожаловаться»; 2.5.3: разбор в срок.
+-- Текст сохраняется снимком — сообщение живёт 3 дня, жалоба может прийти позже.
+CREATE TABLE IF NOT EXISTS content_reports (
+  id BIGSERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('chat', 'guild')),
+  message_id BIGINT NOT NULL,
+  reporter_vk_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  author_vk_id BIGINT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at TIMESTAMPTZ,
+  resolved_by BIGINT,
+  UNIQUE (kind, message_id, reporter_vk_id)
+);
+CREATE INDEX IF NOT EXISTS content_reports_open_idx ON content_reports (resolved_at, created_at DESC);

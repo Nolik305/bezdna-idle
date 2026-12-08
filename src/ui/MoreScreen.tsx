@@ -9,6 +9,7 @@ import { SoundSeg } from "./SoundSeg";
 import { BUILD_VERSION, BUILD_DATE } from "../buildInfo";
 import { AdminPanel } from "./AdminPanel";
 import { CraftSeg } from "./CraftScreen";
+import { HelpSeg } from "./HelpScreen";
 import { EventSeg } from "./EventScreen";
 import { GuildSeg } from "./GuildScreen";
 
@@ -27,7 +28,7 @@ const SocialScreen = lazy(() => import("./SocialScreen").then(m => ({ default: m
 const AtlasScreen = lazy(() => import("./AtlasScreen").then(m => ({ default: m.AtlasScreen })));
 const JournalScreen = lazy(() => import("./JournalScreen").then(m => ({ default: m.JournalScreen })));
 
-export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
+export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "help" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
 
 /** Иконки витрины: часть — имена спрайтов, часть — готовые эмодзи ресурсов. */
 const isEmoji = (icon: string) => /\p{Extended_Pictographic}/u.test(icon);
@@ -491,13 +492,16 @@ function OptSeg() {
 export function MoreScreen({ initialSeg = "opt" }: { initialSeg?: MoreSegment }) {
   const { isAdmin } = useVk();
   const [seg, setSeg] = useState<MoreSegment>(initialSeg);
-  const tabs: { id: MoreSegment; n: string; i: string }[] = [{ id: "opt", n: "Опции", i: "sliders" }];
+  const tabs: { id: MoreSegment; n: string; i: string }[] = [
+    { id: "opt", n: "Опции", i: "sliders" },
+    { id: "help", n: "Помощь", i: "question" },
+  ];
   if (isAdmin) tabs.push({ id: "admin", n: "Админ", i: "gear" });
-  const showTabs = isAdmin && (seg === "opt" || seg === "admin");
+  const showTabs = tabs.length > 1 && (seg === "opt" || seg === "help" || seg === "admin");
   return (
     <div className="flex flex-col gap-3">
       {showTabs && (
-        <div className="grid grid-cols-2 gap-1.5 p-1.5 panel">
+        <div className={`grid ${tabs.length > 2 ? "grid-cols-3" : "grid-cols-2"} gap-1.5 p-1.5 panel`}>
           {tabs.map(t => (
             <button key={t.id} onClick={() => setSeg(t.id)}
               className={`relative py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all duration-150 ${seg === t.id ? "bg-gold/15 text-gold border border-gold/40" : "text-dim border border-transparent"}`}>
@@ -528,6 +532,7 @@ export function MoreScreen({ initialSeg = "opt" }: { initialSeg?: MoreSegment })
         {seg === "social" && <SocialScreen />}
       </Suspense>
       {seg === "opt" && <OptSeg />}
+      {seg === "help" && <HelpSeg onBack={() => setSeg("opt")} />}
       {seg === "admin" && <AdminPanel />}
     </div>
   );

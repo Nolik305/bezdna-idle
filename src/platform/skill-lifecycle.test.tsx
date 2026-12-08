@@ -280,7 +280,9 @@ describe("cloud boot reconnect lifecycle", () => {
     platform.loadGameState.mockResolvedValue({ ok: true, state: newGame() });
     render();
     await settle();
-    gameContext().d({ type: "CHOOSE_CLASS", classId: "archer", name: "Local progress" });
+    // Лучница под «Скоро», поэтому прогресс проверяется на mage-выборе: важен
+    // перенос локального сейва, а не сам класс.
+    gameContext().d({ type: "CHOOSE_CLASS", classId: "mage", name: "Local progress" });
     await settle();
     expect(gameContext().s.hero.name).toBe("Local progress");
     connect(false);
@@ -288,7 +290,7 @@ describe("cloud boot reconnect lifecycle", () => {
     await settle();
     expect(platform.loadGameState).toHaveBeenCalledTimes(1);
     expect(gameContext().s.hero.name).toBe("Local progress");
-    expect(gameContext().s.hero.classId).toBe("archer");
+    expect(gameContext().s.hero.classId).toBe("mage");
 
     platform.launchParams = "vk_app_id=1&vk_user_id=456&sign=test";
     render();

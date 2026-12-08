@@ -67,4 +67,18 @@ describe("SkillsScreen crystal enhancements", () => {
     expect(html).toContain("путь");
     if (path === "pyro") expect(html).not.toContain("Лёд на");
   });
+
+  it.each(["steel", "venom"] as const)("ветка %s у лучницы — такой же набор, а не пустые карточки", path => {
+    context.s.hero.classId = "archer";
+    context.s.path = path;
+    const kit = skillsFor("archer", path, context.s.hero.level);
+    const html = renderToStaticMarkup(<SkillsScreen />);
+    // Паритет с магом: пять активных навыков на ветке.
+    expect(kit).toHaveLength(5);
+    expect(buttons(html)).toHaveLength(kit.length);
+    expect(html).toContain(path === "steel" ? "Скорострел" : "Кровавый пир");
+    expect(html).toContain("путь");
+    // «Скорострел» реально садится в слот «Тройного выстрела», а не лежит рядом.
+    if (path === "steel") expect(html).not.toContain("Одна — в цель, две — для стиля");
+  });
 });

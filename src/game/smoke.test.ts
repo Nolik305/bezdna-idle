@@ -11,6 +11,15 @@ const hasNaN = (obj: any): boolean => {
   return false;
 };
 
+// Лучница сейчас под «Скоро», и редьюсер её не пропускает — а её скилы и портальный
+// бой кто-то должен гонять, поэтому у smoke-теста она берётся в обход выбора.
+const playArcher = (s: any, name = "Тест"): any => {
+  const st = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name });
+  st.hero.classId = "archer";
+  st.hero.hp = getStats(st).maxHp;
+  return st;
+};
+
 describe("smoke: core progression", () => {
   it("farms, levels, and equips without NaN/crash", () => {
     let s = newGame();
@@ -30,7 +39,7 @@ describe("smoke: core progression", () => {
 
   it("exercises all skills and passives", () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = playArcher(s);
     s.hero.level = 20;
     s.hero.skillPoints = 100;
     s.hero.gold = 1000000;
@@ -84,7 +93,7 @@ describe("smoke: roguelike run", () => {
 
   it("runs portal with blood", () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = playArcher(s);
     s = reducer(s, { type: "CLAIM_ACTIVITY" });
     s.hero.level = 40;
     s.blood = 5;

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
 import { GEAR_VERSION, itemStatRange } from "./equipment";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
   FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
 import { newGame, reducer, emptyCampaign, getStats, godstoneBonus, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, combatDps, portalEntryCost, portalBloodChance, portalFocusDepth, currentShopOffers } from "./logic";
-import type { BaseSlot, GameState, Item } from "./types";
+import type { BaseSlot, ClassId, GameState, Item } from "./types";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -21,6 +21,19 @@ const openAll = (s: GameState): GameState => ({
   ...s,
   campaign: emptyCampaign({ ...s.campaign, opened: Object.keys(FEATURE_NAMES) }),
 });
+
+/**
+ * Лучница сейчас под «Скоро», и редьюсер закрытый класс не пропускает — а её
+ * скилы и ветки в коде есть, и боевую математику кто-то должен проверять.
+ * Тесты садятся на класс в обход выбора.
+ */
+const playAs = (s: GameState, classId: ClassId, name = "Тест"): GameState => {
+  const st = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name });
+  st.hero.classId = classId;
+  st.hero.hp = getStats(st).maxHp;
+  return st;
+};
+const playArcher = (s: GameState, name = "Тест"): GameState => playAs(s, "archer", name);
 
 describe("progression balance and class passives", () => {
   it("последнее улучшение навыка оплачивается один раз и останавливается на ранге 20", () => {
@@ -59,7 +72,7 @@ describe("progression balance and class passives", () => {
 
   it.each(SKILLS)("$id: вложение в ранг усиливает автокаст на ферме и в Портале", skill => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
-    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: skill.classId, name: "Тест" });
+    const s = playAs(newGame(), skill.classId);
     // Эксклюзив восхождения кастуется только на своём пути и со своего уровня.
     s.hero.level = Math.max(20, skill.unlockLevel);
     s.path = skill.path ?? null;
@@ -76,7 +89,11 @@ describe("progression balance and class passives", () => {
       const out = reducer(state, { type: "TICK", dt: 0.1 });
       const target = portal ? out.run.enemy : out.battle.enemy;
       const dealt = enemy.hp - target!.hp;
-      expect(dealt).toBe(Math.max(1, Math.round(getStats(s).dmg * skill.mult(rank) * skill.hits(rank) * autoCastMult(getStats(s)))));
+      // «Стальной стрелок» добавляет +30% к урону навыков прямо из восхождения,
+      // поэтому ожидаемая цифра умножается на ту же прибавку, что читает боевой тик.
+      const expectDealt = Math.max(1, Math.round(getStats(s).dmg * skill.mult(rank) * skill.hits(rank)
+        * autoCastMult(getStats(s)) * (1 + getStats(s).extraSkillDamagePct / 100)));
+      expect(dealt).toBe(expectDealt);
       expect(out.totals.casts - state.totals.casts).toBe(1);
       return dealt;
     };
@@ -263,6 +280,117 @@ describe("подклассы: крит в авто-касте, дверь по �
     expect(cast(true).battle.frozenT).toBeCloseTo(zero.freeze!(10) * BOSS_FREEZE_MULT, 6);
     expect(BOSS_FREEZE_MULT).toBeGreaterThan(0);
     expect(BOSS_FREEZE_MULT).toBeLessThan(1);
+  });
+});
+
+describe("ветки лучницы: паритет с магом", () => {
+  const archer = (path: "steel" | "venom" | null, skills: Record<string, number> = {}, passives: Record<string, number> = {}): GameState => {
+    let s = playArcher(newGame());
+    s = { ...s, hero: { ...s.hero, level: MAX_HERO_LEVEL }, path, skills, passives, modal: null };
+    return { ...s, activity: { ...s.activity, lastClaimDate: todayStr() } };
+  };
+  const dummy = (as = 1) => ({ ...spawnEnemy(0, 1), hp: 1e9, maxHp: 1e9, armor: 0, resist: 0, dmg: 40, as });
+  const stage = (s: GameState, ready: string[]): GameState => ({
+    ...s,
+    hero: { ...s.hero, hp: 1 },
+    battle: {
+      ...s.battle, enemy: dummy(), heroT: 0, enemyT: 0,
+      cds: Object.fromEntries(SKILLS.map(k => [k.id, ready.includes(k.id) ? 0 : 100])),
+      vulnPct: 0, vulnT: 0, frozenT: 0, paused: false,
+    },
+  });
+
+  it("обе ветки сходятся к пяти активным навыкам, как у мага", () => {
+    const steel = skillsFor("archer", "steel", 40).map(k => k.id);
+    const venom = skillsFor("archer", "venom", 40).map(k => k.id);
+    expect(steel).toHaveLength(5);
+    expect(venom).toHaveLength(5);
+    // «Скорострел» садится в слот «Тройного выстрела», «Кровавый» ничего не вытесняет
+    // и держит «Пробивающую стрелу» — свой источник уязвимости.
+    expect(steel).toContain("steel_flurry");
+    expect(steel).not.toContain("triple");
+    expect(venom).toContain("poison");
+    expect(venom).toContain("venom_feast");
+    expect(venom).not.toContain("steel_barrage");
+    // До 24-го уровня эксклюзивы видны как закрытые карточки, но слот живёт
+    // старой стрелой: «Тройной выстрел» вытесняется только своим открытием.
+    const at20 = skillsFor("archer", "steel", 20);
+    expect(at20.map(k => k.id)).toContain("triple");
+    expect(at20.map(k => k.id)).toContain("steel_flurry");
+    expect(at20.filter(k => k.unlockLevel <= 20)).toHaveLength(3);
+    // Без пути эксклюзивов нет вовсе.
+    const bare = skillsFor("archer", null).map(k => k.id);
+    expect(bare).toEqual(["triple", "poison", "rain"]);
+    expect(skillsFor("mage", "pyro", 40)).toHaveLength(steel.length);
+    expect(skillsFor("mage", "cryo", 40)).toHaveLength(venom.length);
+  });
+
+  it("«Шквал сотни» разгоняет долгие навыки и не трогает быстрые", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const barrage = SKILLS.find(k => k.id === "steel_barrage")!;
+    const rush = barrage.cdr!(10);
+    let s = stage(archer("steel", { steel_barrage: 10 }), ["steel_barrage"]);
+    s = { ...s, battle: { ...s.battle, cds: { ...s.battle.cds, rain: 30, steel_pierce: 30, poison: 30, steel_flurry: 30 } } };
+    const out = reducer(s, { type: "CAST", id: "steel_barrage" });
+    expect(rush).toBeGreaterThan(0);
+    expect(out.battle.cds.rain).toBe(30 - rush);
+    expect(out.battle.cds.steel_pierce).toBe(30 - rush);
+    // Порог CDR_MIN_CD: короткое (cd 5 и 9) не разгоняется вовсе — иначе темп
+    // набора удваивался бы от одной сигнатуры.
+    expect(out.battle.cds.poison).toBe(30);
+    expect(out.battle.cds.steel_flurry).toBe(30);
+    expect(30 - rush).toBeGreaterThan(0);
+    // Свой КД ставится полным, разгон его не съедает.
+    expect(out.battle.cds.steel_barrage).toBeCloseTo(barrage.cd * (1 - getStats(s).cooldownPct / 100), 6);
+  });
+
+  it("«Кровавый пир» возвращает процент от нанесённого урона", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99); // без крита: замер чистый
+    const feast = SKILLS.find(k => k.id === "venom_feast")!;
+    const s = stage(archer("venom", { venom_feast: 10 }), ["venom_feast"]);
+    const stats = getStats(s);
+    const out = reducer(s, { type: "CAST", id: "venom_feast" });
+    const dealt = s.battle.enemy!.hp - out.battle.enemy!.hp;
+    expect(dealt).toBeGreaterThan(0);
+    // 1 HP не спасает от лечебного выстрела: цель миллиардная, урон больше хпшки.
+    // Вампир самой ветки (+4% из восхождения) капает в heroHit, «пир» — сверху.
+    expect(out.hero.hp - s.hero.hp).toBeCloseTo(dealt * (feast.heal!(10) + stats.lifesteal) / 100, 6);
+    expect(out.hero.hp).toBeLessThanOrEqual(stats.maxHp);
+  });
+
+  it("очковые пассивки веток работают только на своём пути", () => {
+    const steelRanks = { steel_tension: 8, steel_rhythm: 8, steel_sight: 8 };
+    const venomRanks = { venom_thirst: 8, venom_torn: 8, venom_ferocity: 8 };
+    const bare = getStats(archer("steel", {}, {}));
+    const steel = getStats(archer("steel", {}, steelRanks));
+    expect(steel.extraSkillDamagePct - bare.extraSkillDamagePct).toBeCloseTo(3.5 * 8, 6);
+    expect(steel.critDmg).toBe(bare.critDmg);
+    const venomBare = getStats(archer("venom", {}, {}));
+    // На чужом пути ранги лежат в сейве мёртвым грузом: респека очков нет,
+    // «Тугая тетива» на «Кровавом» не даёт ничего.
+    expect(getStats(archer("venom", {}, steelRanks)).extraSkillDamagePct).toBe(venomBare.extraSkillDamagePct);
+    const venom = getStats(archer("venom", {}, venomRanks));
+    // «Свирепость» качает пул «% к крит.урону», а не пункты: 4 ранга = база 150
+    // × 48% = +72 ровно (до мягкого потолка 320), восемь уже режет saturate.
+    const four = getStats(archer("venom", {}, { venom_ferocity: 4 }));
+    expect(four.critDmg - venomBare.critDmg).toBeCloseTo(150 * 12 * 4 / 100, 6);
+    expect(venom.critDmg).toBeGreaterThan(four.critDmg);
+    expect(venom.armorPen - venomBare.armorPen).toBeCloseTo(1.8 * 8, 6);
+    expect(venom.lifesteal).toBeGreaterThan(venomBare.lifesteal);
+    expect(venom.extraSkillDamagePct).toBe(venomBare.extraSkillDamagePct);
+    // Стальные узлы: навык, рука, глаз. Каждый со своим шкалом, без дублей.
+    expect(steel.as).toBeGreaterThan(bare.as);
+    expect(steel.crit).toBeGreaterThan(bare.crit);
+    expect(steel.armorPen).toBe(bare.armorPen);
+  });
+
+  it("выбор ветки поднимает оценку боя, как и у мага", () => {
+    const skills = { triple: 10, poison: 10, rain: 10, steel_flurry: 10, steel_pierce: 10, steel_barrage: 10 };
+    const steel = archer("steel", skills);
+    expect(combatDps({ ...steel, path: null })).toBeLessThan(combatDps(steel));
+    const vSkills = { triple: 10, poison: 10, rain: 10, venom_rip: 10, venom_feast: 10 };
+    const venom = archer("venom", vSkills);
+    expect(combatDps({ ...venom, path: null })).toBeLessThan(combatDps(venom));
   });
 });
 
@@ -824,7 +952,7 @@ describe("resources & crafting", () => {
 
   it("крит собирается слоями: база оружия и «% увеличено» отдельно", () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "К" });
+    s = playArcher(s, "К");
     s = { ...s, modal: null };
     const bare = getStats(s).crit;
     // Ветка урона: d2 9% × 5 + d6 11% × 4 = +89% к шансу крита от базы
@@ -835,7 +963,7 @@ describe("resources & crafting", () => {
 
   it("крит с оружия — база, крит с кольца — процент от этой базы", () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "К" });
+    s = playArcher(s, "К");
     s = { ...s, modal: null };
     const weapon = { uid: 1, base: "weapon", name: "Пушка", rarity: 4, ilvl: 60, stats: { dmg: 50, crit: 20 }, sell: 1 };
     const ring = { uid: 2, base: "ring", name: "Кольцо", rarity: 4, ilvl: 60, stats: { crit: 100 }, sell: 1 };
@@ -1437,7 +1565,7 @@ describe("престиж: гейт достижим, ветки покупают
 
   it("сброс сохраняет класс, имя и кристаллы", () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Лучник" });
+    s = playArcher(s, "Лучник");
     s = { ...s, zones: ZONES.length, hero: { ...s.hero, gems: 340 } };
     const next = reducer(openAll(s), { type: "PRESTIGE_DO" });
     expect(next.hero.classId).toBe("archer");
@@ -1924,7 +2052,7 @@ describe("бестиарий: записи рождаются из реальн�
   // конкретный вид, чтобы проверить открытие, «изучено» и бонусы коллекции.
   const farmKeys = (keys: string[], perKey: number) => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = playArcher(s);
     s.hero.level = 30;
     s.modal = null;
     for (const key of keys) {
@@ -1983,7 +2111,7 @@ describe("турнир: сезон считается по реальным ду
   // валюта покупала кристаллы. Теперь источник очков один — окончание дуэли.
   const duelToEnd = () => {
     let s = newGame();
-    s = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    s = playArcher(s);
     s = reducer(openAll(s), { type: "DUEL_SEARCH" });
     s = reducer(s, { type: "DUEL_FOUND" });
     s = reducer(s, { type: "DUEL_CONFIRM" });
@@ -3364,11 +3492,25 @@ describe("редьюсер сам держит гейты систем", () => {
     expect(left.run.active).toBe(false);
     expect(left.toasts.some(t => t.text.includes("ещё закрыта"))).toBe(false);
   });
+
+  it("лучница под «Скоро»: выбор отбит, но уже играющий ею сейв живёт", () => {
+    const s = fresh();
+    expect(classOpen("mage")).toBe(true);
+    expect(classOpen("archer")).toBe(false);
+    const tried = reducer(s, { type: "CHOOSE_CLASS", classId: "archer", name: "Хакер" });
+    expect(tried.hero.classId).toBe("mage");
+    expect(tried.hero.name).toBe("Тест");
+    expect(tried.hero.gold).toBe(s.hero.gold);
+    expect(tried.toasts.some(t => t.kind === "warn" && t.text.includes("кузне"))).toBe(true);
+    // У тех, кто успел взять её до замка, боевая математика остаётся её же.
+    const hers = { ...s, hero: { ...s.hero, classId: "archer" as const } };
+    expect(getStats(hers).as).toBeGreaterThan(getStats(s).as);
+  });
 });
 
 describe("уязвимость: одна тварь — один таймер", () => {
   const archer = (patch?: Partial<GameState["battle"]>): GameState => {
-    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "archer", name: "Тест" });
+    const s = playArcher(newGame());
     return {
       ...s,
       hero: { ...s.hero, level: 10 },

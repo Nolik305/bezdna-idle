@@ -159,6 +159,68 @@ button:disabled { cursor: default; }
    полёта снаряда, и во время задержки число должно оставаться невидимым. */
 .fx-float { animation: floatUp 0.95s ease-out both; }
 
+/* ---- каст навыков ----
+   Отдельный канал от цифр урона: обычный удар и скилл не должны выглядеть
+   одинаково. Каст собирается из трёх слоёв — вспышка темы на цели, плашка с
+   именем навыка (что именно сработало) и росчерк для ударных навыков. */
+@keyframes skillBurst {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+  22% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.7); }
+}
+.skill-burst {
+  position: absolute; width: 76px; height: 76px; border-radius: 9999px;
+  background: radial-gradient(circle, currentColor 0%, transparent 68%);
+  animation: skillBurst 0.9s ease-out both;
+}
+@keyframes skillBadge {
+  0% { opacity: 0; transform: translateY(8px) scale(0.7); }
+  14% { opacity: 1; transform: translateY(0) scale(1.06); }
+  26% { transform: translateY(0) scale(1); }
+  74% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-10px) scale(0.96); }
+}
+/* Плашка стоит в правом верхнем углу арены: слева там уже висят счётчики
+   уязвимости и заморозки, а по ширине она ограничена, чтобы не вылезти за
+   экран на 360 px. Путь восхождения уходит второй строкой — в одну линию
+   «Сквозной выстрел · Стальной стрелок» не помещается. */
+.skill-badge {
+  position: absolute; right: 6px; top: 4px; max-width: 140px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  border-radius: 10px; padding: 3px 8px 4px 6px;
+  background: rgba(8, 10, 15, 0.84); border: 1px solid currentColor;
+  box-shadow: 0 0 12px -2px currentColor;
+  animation: skillBadge 1.15s ease-out both;
+}
+.skill-badge-name {
+  display: flex; align-items: center; gap: 4px; white-space: nowrap;
+  font-family: var(--font-display); font-size: 11px; line-height: 1.15;
+}
+/* Путь восхождения подписан своим цветом, а не темой навыка: у «Стального
+   стрелка» путь зелёный, и на огненной теме он читался бы как часть взрыва. */
+.skill-badge-path {
+  font-size: 9px; line-height: 1.1; white-space: nowrap;
+  color: var(--color-dim);
+}
+.skill-fire { color: #ff6b3d; }
+.skill-ice { color: #4cc3ff; }
+.skill-arrow { color: #f0b429; }
+.skill-nature { color: #4ade80; }
+.skill-arcane { color: #c084fc; }
+@keyframes skillSlash {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(-38deg) scaleX(0.1); }
+  30% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate(-50%, -50%) rotate(-38deg) scaleX(1); }
+}
+/* Ударный навык: росчерк вместо вспышки-шара — у «залпа» и «удара» должен
+   быть разный силуэт, иначе тема есть, а действия не видно. */
+.skill-slash {
+  position: absolute; width: 96px; height: 3px; border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  box-shadow: 0 0 10px currentColor;
+  animation: skillSlash 0.5s ease-out both;
+}
+
 @keyframes shakeHit {
   0%, 100% { transform: translateX(0); }
   20% { transform: translateX(-5px) rotate(-1.5deg); }

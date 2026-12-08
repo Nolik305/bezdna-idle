@@ -157,6 +157,7 @@ function ActiveRun() {
           vs="text-dim/25"
           hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, hpStep: Math.max(1, R.maxHp * 0.05), classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
           foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
+          skillFx={R.skillFx}
         >
           <div
             className="absolute top-2 left-3 flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"

@@ -19,7 +19,7 @@ vi.mock("react-dom", () => ({
 }));
 // Мишень портала вычисляется до вызова createPortal, поэтому без неё падает и мок.
 (globalThis as unknown as { document: unknown }).document = { body: {} };
-vi.mock("../platform/vk", () => ({ useVk: () => ({ isAdmin: false }), API_URL: "" }));
+vi.mock("../platform/vk", () => ({ useVk: () => ({ isAdmin: false }), API_URL: "", DEV_VK_ID: 1 }));
 vi.mock("./art", () => ({ HeroArt: () => null, MonsterArt: () => null }));
 vi.mock("./BattleStage", () => ({ BattleStage: () => null }));
 vi.mock("./AdButton", () => ({

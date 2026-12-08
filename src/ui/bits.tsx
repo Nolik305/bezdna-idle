@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { RARITY, STAT_LABEL, SLOT_INFO } from "../game/data";
 import { itemSprite } from "../game/sprites";
 import type { Item, Slot, StatKey } from "../game/types";
+import type { ChatMessage } from "../platform/vk";
 import { GEAR_VERSION, itemStatRange, lootTier, uniqueDefinition } from "../game/equipment";
 import type { SkillDef } from "../game/data";
 
@@ -41,6 +42,7 @@ const P: Record<string, ReactNode> = {
   gear: (<><circle cx="12" cy="12" r="3.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2" /></>),
   check: (<path d="m4 12.5 5 5L20 6.5" />),
   lock: (<><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>),
+  flag: (<><path d="M6 3v18" /><path d="M6 4h11l-2 4 2 4H6" /></>),
   x: (<path d="M5 5l14 14M19 5 5 19" />),
   plus: (<path d="M12 5v14M5 12h14" />),
   dots: (<><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><circle cx="19" cy="12" r="1.6" fill="currentColor" /></>),
@@ -113,6 +115,47 @@ export function Icon({ n, className = "w-5 h-5", filled = false, style }: {
       stroke="currentColor" strokeWidth={filled ? 0 : 2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       {P[n] ?? P.spark}
     </svg>
+  );
+}
+
+/** «5м назад» из метки времени — одинаково нужно в обоих чатах. */
+export function relTime(ts: number): string {
+  const d = Date.now() - ts;
+  if (d < 60_000) return "сейчас";
+  if (d < 3600_000) return `${Math.floor(d / 60_000)}м`;
+  if (d < 86400_000) return `${Math.floor(d / 3600_000)}ч`;
+  return `${Math.floor(d / 86400_000)}д`;
+}
+
+/**
+ * Строка сообщения чата. Общая для глобального и гильдейского чатов:
+ * «✕» — своё или админское, «⚑» — жалоба на чужое (правила VK 2.5.2).
+ */
+export function MsgRow({ m, isAdmin, reported, maxW = "max-w-[85%]", onRemove, onReport }: {
+  m: ChatMessage; isAdmin: boolean; reported: boolean; maxW?: string;
+  onRemove: () => void; onReport: () => void;
+}) {
+  return (
+    <div className={`flex flex-col ${m.me ? "items-end" : "items-start"}`}>
+      <div className={`${maxW} rounded-xl px-2.5 py-1.5 border ${m.me ? "bg-arc/12 border-arc/40" : "bg-abyss/60 border-line/60"}`}>
+        <div className="flex items-center gap-1.5 mb-0.5">
+          <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
+          <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>
+            {m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName}
+          </span>
+          <span className="text-[9px] text-dim/70">{relTime(m.ts)}</span>
+          {(m.me || isAdmin) && (
+            <button onClick={onRemove} className="text-[10px] text-dim/60 hover:text-ember leading-none" title="Удалить">✕</button>
+          )}
+          {!m.me && (
+            <button onClick={onReport} disabled={reported}
+              className={`text-[10px] leading-none ${reported ? "text-dim/30 cursor-default" : "text-dim/60 hover:text-gold"}`}
+              title="Пожаловаться на сообщение">⚑</button>
+          )}
+        </div>
+        <div className="text-[12px] text-fog leading-snug break-words">{m.text}</div>
+      </div>
+    </div>
   );
 }
 

@@ -413,6 +413,8 @@ describe("skill foundation", () => {
       pyro_flame: [0.9, 0.16], pyro_erupt: [0.95, 0.17], pyro_detonate: [1.5, 0.21],
       cryo_hail: [0.5, 0.08], cryo_zero: [0.75, 0.11],
       triple: [1.05, 0.22], poison: [1.6, 0.24], rain: [0.7, 0.13],
+      steel_flurry: [0.48, 0.08], steel_pierce: [1.5, 0.29], steel_barrage: [0.22, 0.05],
+      venom_rip: [0.85, 0.06], venom_feast: [1.9, 0.2],
     };
     for (const skill of SKILLS) {
       for (const rank of [1, 3, 20]) expect(skill.mult(rank)).toBeCloseTo((old[skill.id][0] + old[skill.id][1] * rank) / 3);

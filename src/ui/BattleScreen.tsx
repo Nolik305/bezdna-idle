@@ -118,6 +118,7 @@ export function BattleScreen() {
         hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-24 h-32", classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
         foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss, elite: e?.elite, id: B.wave }}
         fx={B.fx}
+        skillFx={B.skillFx}
       >
         {/* Индикатор уязвимости живёт всегда, просто пустой: пересоздание узла плюс скачок
             ширины на смене цифры и есть то «дерганье», которое видно на ферме. */}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useVk, type AdStats, type ChatMessage, type ChatBan } from "../platform/vk";
+import { useVk, type AdStats, type ChatMessage, type ChatBan, type ContentReport } from "../platform/vk";
 import { SETS, ZONES, MOBS, AD_SLOTS, AD_DAILY_TOTAL } from "../game/data";
 import { fmt } from "../game/logic";
 import { DEFAULT_BALANCE, type DropPoolEntry } from "../game/balanceConfig";
@@ -219,8 +219,68 @@ function relTime(ts: number): string {
   return `${Math.floor(d / 86400_000)}д`;
 }
 
+function ReportsBlock({ onDeleteChat, onDeleteGuild, onBan }: {
+  onDeleteChat: (id: number) => Promise<boolean>;
+  onDeleteGuild: (id: number) => Promise<boolean>;
+  onBan: (vkId: number) => void;
+}) {
+  const { adminReports, adminResolveReport } = useVk();
+  const [reports, setReports] = useState<ContentReport[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // null — запрос не прошёл: очередь не показываем пустой, чтобы не выглядит
+  // будто жалоб нет, хотя они просто не догрузились.
+  const load = () => void adminReports().then(list => {
+    if (list) setReports(list.filter(r => !r.resolved));
+  });
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [adminReports]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resolve = async (id: number) => {
+    setBusy(true);
+    if (await adminResolveReport(id)) setReports(prev => (prev ?? []).filter(r => r.id !== id));
+    setBusy(false);
+  };
+
+  const removeAndResolve = async (r: ContentReport) => {
+    if (!confirm("Удалить нарушение и закрыть жалобу?")) return;
+    setBusy(true);
+    const gone = r.kind === "chat" ? await onDeleteChat(r.messageId) : await onDeleteGuild(r.messageId);
+    if (gone || await adminResolveReport(r.id)) setReports(prev => (prev ?? []).filter(x => x.id !== r.id));
+    setBusy(false);
+  };
+
+  return (
+    <div className="border-t border-line/60 pt-3 flex flex-col gap-2">
+      <SectionTitle icon="flag" right={<span className="text-[10px] text-dim">авто-обновление 10с</span>}>ЖАЛОБЫ ИГРОКОВ</SectionTitle>
+      <div className="text-[9px] text-dim -mt-1">По правилам VK нарушение убираем не позднее 48 часов после жалобы.</div>
+      {reports === null && <div className="text-[11px] text-dim text-center py-2">Загрузка…</div>}
+      {reports !== null && reports.length === 0 && <div className="text-[10px] text-dim text-center py-1">Открытых жалоб нет.</div>}
+      {(reports ?? []).map(r => (
+        <div key={r.id} className="rounded-lg border border-ember/40 bg-ember/5 px-2.5 py-2 text-[11px]">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[9px] uppercase text-dim">{r.kind === "guild" ? "чат гильдии" : "общий чат"}</span>
+            <span className="text-fog font-bold">{r.authorName || `id${r.authorId}`}</span>
+            <span className="text-[9px] text-dim">{new Date(r.createdAt).toLocaleString("ru-RU")}</span>
+            <span className="text-[9px] text-dim">· от id{r.reporterId}</span>
+          </div>
+          <div className="text-fog/90 break-words mt-1">«{r.content}»</div>
+          {r.reason && <div className="text-[10px] text-dim mt-0.5">причина: {r.reason}</div>}
+          <div className="flex items-center gap-1.5 mt-1.5">
+            <button onClick={() => void removeAndResolve(r)} disabled={busy}
+              className="btn btn-ember px-2 py-1 text-[10px]">Удалить</button>
+            <button onClick={() => void resolve(r.id)} disabled={busy}
+              className="btn btn-dark px-2 py-1 text-[10px]">Разобрался</button>
+            <button onClick={() => onBan(r.authorId)} disabled={busy}
+              className="text-ember text-[10px] px-1 ml-auto">⛔ забанить</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ChatAdminTab() {
-  const { fetchChatMessages, deleteChatMessage, adminListBans, adminBanUser, adminUnbanUser } = useVk();
+  const { fetchChatMessages, deleteChatMessage, deleteGuildChatMessage, adminListBans, adminBanUser, adminUnbanUser } = useVk();
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [bans, setBans] = useState<ChatBan[]>([]);
@@ -274,6 +334,13 @@ function ChatAdminTab() {
           </div>
         </div>
       ))}
+
+      {/* Жалобы */}
+      <ReportsBlock
+        onDeleteChat={deleteChatMessage}
+        onDeleteGuild={deleteGuildChatMessage}
+        onBan={vkId => setBanId(String(vkId))}
+      />
 
       {/* Баны */}
       <div className="border-t border-line/60 pt-3 flex flex-col gap-2">

@@ -164,6 +164,7 @@ export function DuelScreen() {
             hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-26 h-32", as: stats.as, classId: s.hero.classId, rarity: orbRarity(s) }}
             foe={{ node: foe ? <HeroArt classId={foe.classId} side="foe" /> : null, className: "w-26 h-32", as: foe?.as, classId: foe?.classId }}
             fx={D.fx}
+            skillFx={D.skillFx}
           >
             <div
               className="absolute top-2 left-3 flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"

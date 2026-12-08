@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useVk, type ChatMessage } from "../platform/vk";
-import { Avatar, Icon } from "./bits";
+import { Icon, MsgRow } from "./bits";
 
 // Открытая панель опрашивается часто, закрытая — редко: раньше список тянулся
 // каждые 5 секунд всегда, и на экране с включённым автобоем это лишний запрос
@@ -11,14 +11,6 @@ const POLL_IDLE_MS = 20000;
 const PENDING_TTL_MS = 60_000;
 /** Насколько близко к низу надо стоять, чтобы считать список прижатый. */
 const STICK_PX = 48;
-
-function relTime(ts: number): string {
-  const d = Date.now() - ts;
-  if (d < 60_000) return "сейчас";
-  if (d < 3600_000) return `${Math.floor(d / 60_000)}м`;
-  if (d < 86400_000) return `${Math.floor(d / 3600_000)}ч`;
-  return `${Math.floor(d / 86400_000)}д`;
-}
 
 export function ChatPanel() {
   const vk = useVk();
@@ -33,6 +25,9 @@ export function ChatPanel() {
   // stale=true — последний опрос не ответил: показываем это, а не молча
   // держим вид, будто список актуальный.
   const [stale, setStale] = useState(false);
+  // Жалоба — на одно сообщение один раз за сессию: повторные отправки только
+  // засоряют очередь модерации (на сервере они и так схлопываются unique-ключом).
+  const [reported, setReported] = useState<Set<number>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const msgsRef = useRef<ChatMessage[]>([]);
@@ -129,6 +124,8 @@ export function ChatPanel() {
       setNotice("Лимит сообщений на час исчерпан.");
     } else if (res.error === "empty") {
       setNotice("Пустое сообщение.");
+    } else if (res.error === "links") {
+      setNotice("Ссылки в чате запрещены.");
     } else {
       setNotice("Не удалось отправить. Проверь соединение.");
     }
@@ -137,6 +134,13 @@ export function ChatPanel() {
 
   const remove = async (id: number) => {
     if (await apiRef.current.deleteChatMessage(id)) applyList(msgsRef.current.filter(m => m.id !== id));
+  };
+
+  const report = async (id: number) => {
+    if (reported.has(id)) return;
+    setReported(prev => new Set(prev).add(id));
+    const res = await apiRef.current.reportMessage("chat", id);
+    setNotice(res.ok ? "Жалоба отправлена — разберём в течение 48 часов." : "Не удалось отправить жалобу.");
   };
 
   return (
@@ -182,21 +186,8 @@ export function ChatPanel() {
               </div>
             )}
             {msgs.map(m => (
-              <div key={m.id} className={`flex flex-col ${m.me ? "items-end" : "items-start"}`}>
-                <div className={`max-w-[85%] rounded-xl px-2.5 py-1.5 border ${m.me ? "bg-arc/12 border-arc/40" : "bg-abyss/60 border-line/60"}`}>
-                  <div className="flex items-center gap-1.5 mb-0.5">
-                    <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
-                    <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>
-                      {m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName}
-                    </span>
-                    <span className="text-[9px] text-dim/70">{relTime(m.ts)}</span>
-                    {(m.me || isAdmin) && (
-                      <button onClick={() => remove(m.id)} className="text-[10px] text-dim/60 hover:text-ember leading-none" title="Удалить">✕</button>
-                    )}
-                  </div>
-                  <div className="text-[12px] text-fog leading-snug break-words">{m.text}</div>
-                </div>
-              </div>
+              <MsgRow key={m.id} m={m} isAdmin={isAdmin} reported={reported.has(m.id)}
+                onRemove={() => remove(m.id)} onReport={() => report(m.id)} />
             ))}
           </div>
 
@@ -215,7 +206,7 @@ export function ChatPanel() {
               className="btn btn-arc px-3 py-1.5 text-[12px]">{sending ? "…" : "➤"}</button>
           </div>
           {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
-          <div className="px-3 pb-1.5 text-[8px] text-dim/50">мат заменяется, лимит 1 сообщ./2 сек · удаляются сообщения старше 3 дней</div>
+          <div className="px-3 pb-1.5 text-[8px] text-dim/50">мат заменяется, ссылки запрещены, лимит 1 сообщ./2 сек · ⚑ — жалоба, разбираем за 48 ч</div>
         </div>
       )}
     </>

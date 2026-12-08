@@ -1,7 +1,7 @@
 import { useGame } from "../game/useGame";
 import { Icon } from "./bits";
 import { featureUnlocked, fmt } from "../game/logic";
-import { ACTS, UNLOCK } from "../game/data";
+import { ACTS, UNLOCK, classOpen } from "../game/data";
 
 export function BaseScreen() {
   const { s, d } = useGame();
@@ -103,19 +103,25 @@ export function BaseScreen() {
               <div className="mt-2 pt-2 border-t border-white/5">
                 <div className="text-[8px] text-dim mb-1">Назначить героя:</div>
                 <div className="flex gap-1">
-                  {["mage", "archer"].map((classId) => (
+                  {(["mage", "archer"] as const).map((classId) => {
+                    const open = classOpen(classId);
+                    return (
                     <button
                       key={classId}
-                      onClick={() => d({ type: "BASE_ASSIGN_HERO", buildingId, classId: classId as any })}
+                      disabled={!open}
+                      onClick={() => d({ type: "BASE_ASSIGN_HERO", buildingId, classId })}
                       className={`px-2 py-1 rounded text-[8px] ${
-                        building.assignedHero === classId 
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" 
+                        !open
+                          ? "bg-black/20 text-dim/50 border border-white/5 saturate-0 cursor-not-allowed"
+                          : building.assignedHero === classId
+                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                           : "bg-black/20 text-dim border border-white/5"
                       }`}
                     >
-                      {classId === "mage" ? "Маг" : "Лучник"}
+                      {classId === "mage" ? "Маг" : "Лучница · скоро"}
                     </button>
-                  ))}
+                    );
+                  })}
                   <button
                     onClick={() => d({ type: "BASE_ASSIGN_HERO", buildingId, classId: null })}
                     className={`px-2 py-1 rounded text-[8px] ${

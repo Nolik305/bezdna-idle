@@ -14,6 +14,7 @@ import { DuelScreen } from "./ui/DuelScreen";
 import { PartyScreen } from "./ui/PartyScreen";
 import { Modals } from "./ui/Modals";
 import { ChatPanel } from "./ui/ChatPanel";
+import { ConsentScreen, readConsent } from "./ui/ConsentScreen";
 import { useVk, VkProvider } from "./platform/vk";
 import { initAudioLifecycle, playToastSound } from "./audio/engine";
 
@@ -376,6 +377,9 @@ function LoadingScreen({ unreachable = false, onPlayOffline, stage }: { unreacha
 function AppContent() {
   const { ready, initStage } = useVk();
   const [minimumReady, setMinimumReady] = useState(false);
+  // Игра не стартует, пока условия не приняты: GameProvider вообще не монтируется,
+  // поэтому сейв не пишется и облако не дёргается (правила VK Mini Apps 1.1.4).
+  const [consented, setConsented] = useState(() => readConsent() > 0);
 
   useEffect(() => {
     const timer = setTimeout(() => setMinimumReady(true), 700);
@@ -386,6 +390,7 @@ function AppContent() {
   // музыка ставится на паузу в свёрнутой вкладке.
   useEffect(() => initAudioLifecycle(), []);
 
+  if (!consented) return <ConsentScreen onAccept={() => setConsented(true)} />;
   if (!ready || !minimumReady) return <LoadingScreen stage={initStage} />;
   return <GameProvider><Shell /></GameProvider>;
 }

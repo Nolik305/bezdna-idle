@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useGame } from "../game/useGame";
-import { CLASSES, LOGIN_REWARDS } from "../game/data";
+import { CLASSES, LOGIN_REWARDS, classOpen } from "../game/data";
 import { fmtTime } from "../game/logic";
 import { fmt } from "../game/logic";
 import { Icon, Overlay } from "./bits";
@@ -40,19 +40,33 @@ function ClassModal() {
       <div className="grid grid-cols-2 gap-3 mb-4">
         {(Object.keys(CLASSES) as ClassId[]).map(id => {
           const c = CLASSES[id];
-          const active = sel === id;
+          const open = classOpen(id);
+          const active = open && sel === id;
           return (
-            <button key={id} onClick={() => setSel(id)}
-              className={`panel p-3 text-left transition-all duration-150 ${active ? "-translate-y-0.5" : "opacity-75"}`}
+            <button key={id} disabled={!open} onClick={() => setSel(id)}
+              className={`panel p-3 text-left transition-all duration-150 ${active ? "-translate-y-0.5" : ""} ${open ? "opacity-75" : "opacity-45 saturate-0 cursor-not-allowed"}`}
               style={active ? { borderColor: c.color, boxShadow: `0 0 18px ${c.color}44` } : undefined}>
-              <div className="h-24 mb-1"><HeroArt classId={id} /></div>
-              <div className="font-display text-[15px]" style={{ color: c.color }}>{c.name}</div>
-              <div className="text-[10px] text-dim mb-1.5">{c.title}</div>
-              <div className="text-[10px] text-fog/80 space-y-0.5">
-                <div>Урон: {c.base.dmg}</div>
-                <div>Скорость: {c.base.as}/с</div>
-                <div>Базовое HP: {c.base.hp}</div>
+              <div className="relative h-24 mb-1">
+                <HeroArt classId={id} />
+                {!open && (
+                  <span className="absolute top-0 right-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-abyss/85 border border-line text-[9px] font-display tracking-wider text-dim">
+                    <Icon n="lock" className="w-3 h-3" />СКОРО
+                  </span>
+                )}
               </div>
+              <div className={`font-display text-[15px] ${open ? "" : "text-dim"}`} style={open ? { color: c.color } : undefined}>
+                {c.name}
+              </div>
+              <div className="text-[10px] text-dim mb-1.5">{open ? c.title : "ещё в кузне"}</div>
+              {open ? (
+                <div className="text-[10px] text-fog/80 space-y-0.5">
+                  <div>Урон: {c.base.dmg}</div>
+                  <div>Скорость: {c.base.as}/с</div>
+                  <div>Базовое HP: {c.base.hp}</div>
+                </div>
+              ) : (
+                <div className="text-[10px] text-dim/70 leading-snug">Ремесленники точат ей лук. Загляни позже.</div>
+              )}
             </button>
           );
         })}

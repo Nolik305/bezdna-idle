@@ -57,6 +57,18 @@ export interface Enemy {
   damageType?: DamageType;
 }
 
+export interface SkillFx {
+  id: number;
+  name: string;
+  icon: string;
+  path: string | null;
+  effect: "fire" | "ice" | "arrow" | "nature" | "arcane";
+  motion: "strike" | "salvo" | "barrage";
+  x: number;
+  y: number;
+  life: number;
+}
+
 export interface Fx {
   id: number;
   text: string;
@@ -111,6 +123,7 @@ export interface BattleS {
   skillT: number; // таймер авто-каста скила
   cds: Record<string, number>;
   fx: Fx[];
+  skillFx: SkillFx[];
   statuses: CombatStatus[]; // активные статусы (баффы/дебаффы)
   log: string[];
   paused: boolean;
@@ -236,6 +249,7 @@ export interface DuelS {
   frozenT: number;
   cds: Record<string, number>;
   fx: Fx[];
+  skillFx: SkillFx[];
   log: string[];
   result: "win" | "lose" | null;
   delta: number;
@@ -295,6 +309,7 @@ export interface RunS {
   vulnT: number;
   /** Секунды, в которые враг в забеге не атакует («Абсолютный ноль»). */
   frozenT: number;
+  skillFx: SkillFx[];
   /** Пауза на смене волны (RUN_SPAWN_GAP): труп доигрывает, новая тварь входит. */
   spawnT: number;
   hp: number;

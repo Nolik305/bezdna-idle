@@ -1,18 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useVk, type GuildInfo, type GuildMember, type ChatMessage } from "../platform/vk";
 import { fmt } from "../game/logic";
-import { Avatar, Bar, Icon, SectionTitle } from "./bits";
+import { Avatar, Bar, Icon, MsgRow, SectionTitle } from "./bits";
 
 const POLL_CHAT_MS = 5000;
 const STICK_PX = 40;
-
-function relTime(ts: number): string {
-  const d = Date.now() - ts;
-  if (d < 60_000) return "сейчас";
-  if (d < 3600_000) return `${Math.floor(d / 60_000)}м`;
-  if (d < 86400_000) return `${Math.floor(d / 3600_000)}ч`;
-  return `${Math.floor(d / 86400_000)}д`;
-}
 
 const ROLE_NAMES: Record<string, string> = { owner: "👑 Владелец", officer: "Офицер", member: "Участник" };
 
@@ -24,6 +16,7 @@ function GuildChat({ guildId }: { guildId: number }) {
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const [reported, setReported] = useState<Set<number>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const msgsRef = useRef<ChatMessage[]>([]);
@@ -40,6 +33,7 @@ function GuildChat({ guildId }: { guildId: number }) {
   useEffect(() => {
     applyList([]);
     setStale(false);
+    setReported(new Set());
     let alive = true;
     const load = async () => {
       const list = await apiRef.current.fetchGuildChat();
@@ -84,12 +78,20 @@ function GuildChat({ guildId }: { guildId: number }) {
     } else if (res.error === "too_fast") setNotice("Слишком часто! Подожди пару секунд.");
     else if (res.error === "hourly_limit") setNotice("Лимит сообщений на час исчерпан.");
     else if (res.error === "not_in_guild") setNotice("Ты больше не в этой гильдии.");
+    else if (res.error === "links") setNotice("Ссылки в чате запрещены.");
     else setNotice("Не удалось отправить.");
     setSending(false);
   };
 
   const remove = async (id: number) => {
     if (await apiRef.current.deleteGuildChatMessage(id)) applyList(msgsRef.current.filter(m => m.id !== id));
+  };
+
+  const report = async (id: number) => {
+    if (reported.has(id)) return;
+    setReported(prev => new Set(prev).add(id));
+    const res = await apiRef.current.reportMessage("guild", id);
+    setNotice(res.ok ? "Жалоба отправлена — разберём в течение 48 часов." : "Не удалось отправить жалобу.");
   };
 
   return (
@@ -108,21 +110,8 @@ function GuildChat({ guildId }: { guildId: number }) {
           </div>
         )}
         {msgs.map(m => (
-          <div key={m.id} className={`flex flex-col ${m.me ? "items-end" : "items-start"}`}>
-            <div className={`max-w-[88%] rounded-xl px-2.5 py-1.5 border ${m.me ? "bg-arc/12 border-arc/40" : "bg-abyss/60 border-line/60"}`}>
-              <div className="flex items-center gap-1.5 mb-0.5">
-                <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
-                <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>
-                  {m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName}
-                </span>
-                <span className="text-[9px] text-dim/70">{relTime(m.ts)}</span>
-                {(m.me || isAdmin) && (
-                  <button onClick={() => remove(m.id)} className="text-[10px] text-dim/60 hover:text-ember leading-none" title="Удалить">✕</button>
-                )}
-              </div>
-              <div className="text-[12px] text-fog leading-snug break-words">{m.text}</div>
-            </div>
-          </div>
+          <MsgRow key={m.id} m={m} isAdmin={isAdmin} reported={reported.has(m.id)} maxW="max-w-[88%]"
+            onRemove={() => remove(m.id)} onReport={() => report(m.id)} />
         ))}
       </div>
       <div className="flex gap-1.5">
@@ -352,7 +341,16 @@ function NoGuild({ reload }: { reload: () => void }) {
     setBusy(true);
     const res = await apiRef.current.guildCreate(name.trim(), tag.trim());
     setBusy(false);
-    if (!res.ok) { setError({ name_taken: "Имя занято", already_in_guild: "Ты уже в гильдии" }[res.error ?? ""] ?? "Ошибка создания"); return; }
+    if (!res.ok) {
+      setError({
+        name_taken: "Имя занято",
+        already_in_guild: "Ты уже в гильдии",
+        name_short: "Имя слишком короткое (мин. 2 символа)",
+        name_profanity: "Название содержит запрещённые слова — выбери другое",
+        name_link: "Название не должно содержать ссылку",
+      }[res.error ?? ""] ?? "Ошибка создания");
+      return;
+    }
     reload();
   };
 
@@ -387,6 +385,7 @@ function NoGuild({ reload }: { reload: () => void }) {
             <button onClick={create} disabled={busy} className="btn btn-gold flex-1 py-2 text-[11px]">СОЗДАТЬ ГИЛЬДИЮ</button>
           </div>
         </div>
+        <div className="text-[9px] text-dim/60 mt-1.5">Название модерируется: без мата и ссылок · до 24 символов</div>
         {error && <div className="text-[11px] text-ember mt-2">{error}</div>}
       </div>
 

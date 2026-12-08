@@ -6,6 +6,7 @@ import { Pool } from "pg";
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
 import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { clientIpOf } from "./client-ip.ts";
+import { checkMessage, checkGuildName, hasBadWords, hasLink } from "./text-filter.ts";
 import { transactSkillEnhancement } from "./skill-enhancement.ts";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
 import { readBuildInfo } from "../tools/build-info.mjs";
@@ -628,32 +629,7 @@ const chatThrottle = new Map(); // vk_user_id -> { last, hourStart, hourCount }
 let chatLastPrune = 0; // для периодической уборки старых сообщений
 const CHAT_MIN_INTERVAL_MS = 2000;
 const CHAT_MAX_PER_HOUR = 90;
-const CHAT_MAX_LEN = 200;
-// Нормализует строку: Unicode NFD → снимает диакритику, приводит к lowerCase
-// Это позволяет обнаруживать "хулё" → "хуё", "хул€" → "хуё" и т.д.
-function normalizeStr(s: string): string {
-  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-}
 
-// Базовый список (в normalizeStr-форме для сравнения).
-// Дополнительная нормализация через NFD покрывает варианты с диакритикой.
-const BAD_WORDS_RAW = ["хуй","хуя","хуё","пизд","бля","бляд","ебал","ебать","ебан","залуп","мудак","мудач","гандон","пидор","петух","шлюх","сука","сучка","охуе","нахуй","похуй","гнид","тварь","ублюд","долбоеб","долбоёб","срать","говно","дерьмо","мразь","козёл"];
-const BAD_WORDS_NORMALIZED = BAD_WORDS_RAW.map(w => normalizeStr(w));
-
-function filterText(raw) {
-  let t = String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[<>]/g, "").trim().slice(0, CHAT_MAX_LEN);
-  if (!t) return "";
-  const tNorm = normalizeStr(t);
-  for (const w of BAD_WORDS_NORMALIZED) {
-    const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-    if (re.test(tNorm)) {
-      // Заменяем каждое совпадение в оригинальной строке
-      const wordRe = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-      t = t.replace(wordRe, "***");
-    }
-  }
-  return t.trim();
-}
 // Разрешает сообщение только тогда, когда оно будет принято. Прежняя версия
 // двигала last и тратила почасовую квоту и на отказах: повторная попытка
 // отодвигала кулдаун, а лимит в 90 сообщений съедался отклонёнными запросами.
@@ -1579,8 +1555,9 @@ const server = http.createServer(async (req, res) => {
       const throttle = chatAllowed(id);
       if (!throttle.ok) return json(res, 429, { error: throttle.code });
       const body = await readBody(req);
-      const text = filterText(body?.text);
-      if (!text) return json(res, 400, { error: "empty" });
+      const check = checkMessage(body?.text);
+      if (!check.ok) return json(res, 400, { error: check.code });
+      const text = check.text;
       // имя и аватар из профиля игрока (если есть)
       const nameRes = await pool.query(
         "SELECT first_name, last_name, avatar_url FROM players WHERE vk_user_id = $1", [id]
@@ -1677,9 +1654,13 @@ const server = http.createServer(async (req, res) => {
     // Создать гильдию
     if (req.method === "POST" && req.url === "/api/guild/create") {
       const body = await readBody(req);
-      const name = safeText(body?.name, 24);
+      // Название гильдии видно всем в поиске и в клауне, поэтому мат здесь
+      // не цензуруется звёздочками, как в чате, а отвергается целиком.
+      const nameCheck = checkGuildName(body?.name);
+      if (!nameCheck.ok) return json(res, 400, { error: nameCheck.code });
+      const name = nameCheck.text;
       const tag = safeText(body?.tag, 6);
-      if (name.length < 2) return json(res, 400, { error: "name_short" });
+      if (hasBadWords(tag) || hasLink(tag)) return json(res, 400, { error: "name_profanity" });
       const inGuild = await pool.query("SELECT 1 FROM guild_members WHERE vk_user_id = $1", [id]);
       if (inGuild.rows.length) return json(res, 400, { error: "already_in_guild" });
       const dup = await pool.query("SELECT 1 FROM guilds WHERE name = $1", [name]);
@@ -1942,8 +1923,9 @@ const server = http.createServer(async (req, res) => {
       const throttle = chatAllowed(`g${id}`);
       if (!throttle.ok) return json(res, 429, { error: throttle.code });
       const body = await readBody(req);
-      const text = filterText(body?.text);
-      if (!text) return json(res, 400, { error: "empty" });
+      const check = checkMessage(body?.text);
+      if (!check.ok) return json(res, 400, { error: check.code });
+      const text = check.text;
       const nameRes = await pool.query("SELECT first_name, last_name, avatar_url FROM players WHERE vk_user_id = $1", [id]);
       const row = nameRes.rows[0];
       const userName = [row?.first_name, row?.last_name].filter(Boolean).join(" ").trim().slice(0, 40) || "Бродяга";
@@ -1969,6 +1951,35 @@ const server = http.createServer(async (req, res) => {
         ? await pool.query("DELETE FROM guild_chat_messages WHERE id = $1 AND guild_id = $2 RETURNING id", [mid, gid])
         : await pool.query("DELETE FROM guild_chat_messages WHERE id = $1 AND guild_id = $2 AND vk_user_id = $3 RETURNING id", [mid, gid, id]);
       return json(res, 200, { ok: result.rowCount > 0 });
+    }
+
+    /* ---- Жалобы игроков (правила VK Mini Apps 2.5.2–2.5.3) ---- */
+    // Автоматического фильтра недостаточно: при постмодерации обязана быть
+    // возможность пожаловаться, а разбор — уложиться в 48 часов. Текст
+    // сохраняется снимком: сообщение живёт 3 дня, жалоба может прийти позже.
+    if (req.method === "POST" && req.url === "/api/chat/report") {
+      if (!allowedRequest(`report:${id}`, 20)) return json(res, 429, { error: "too_many" });
+      const body = await readBody(req);
+      const kind = body?.kind === "guild" ? "guild" : body?.kind === "chat" ? "chat" : null;
+      const mid = Number(body?.messageId);
+      if (!kind || !Number.isInteger(mid) || mid <= 0) return json(res, 400, { error: "bad_request" });
+      let found = null;
+      if (kind === "chat") {
+        found = await pool.query("SELECT vk_user_id, user_name, text FROM chat_messages WHERE id = $1", [mid]);
+      } else {
+        const gid = await myGuild();
+        if (!gid) return json(res, 403, { error: "not_in_guild" });
+        found = await pool.query("SELECT vk_user_id, user_name, text FROM guild_chat_messages WHERE id = $1 AND guild_id = $2", [mid, gid]);
+      }
+      const msg = found.rows[0];
+      if (!msg) return json(res, 404, { error: "not_found" });
+      if (Number(msg.vk_user_id) === id) return json(res, 400, { error: "self" });
+      await pool.query(`
+        INSERT INTO content_reports (kind, message_id, reporter_vk_id, author_vk_id, content, reason)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (kind, message_id, reporter_vk_id) DO NOTHING
+      `, [kind, mid, id, Number(msg.vk_user_id), String(msg.text).slice(0, 200), safeText(body?.reason, 120)]);
+      return json(res, 200, { ok: true });
     }
 
     /* ---- Админка (только ADMIN_VK_IDS) ---- */
@@ -2109,6 +2120,41 @@ const server = http.createServer(async (req, res) => {
           name: [r.first_name, r.last_name].filter(Boolean).join(" ").trim() || "Бродяга",
           avatar_url: r.avatar_url,
         })) });
+      }
+
+      // Жалобы игроков: сначала открытые, свежайшие сверху.
+      if (req.method === "GET" && req.url === "/api/admin/reports") {
+        const result = await pool.query(`
+          SELECT r.id, r.kind, r.message_id, r.reporter_vk_id, r.author_vk_id, r.content, r.reason,
+                 r.created_at, r.resolved_at, p.first_name, p.last_name
+          FROM content_reports r LEFT JOIN players p ON p.vk_user_id = r.author_vk_id
+          ORDER BY (r.resolved_at IS NULL) DESC, r.created_at DESC LIMIT 100
+        `);
+        return json(res, 200, { items: result.rows.map(r => ({
+          id: Number(r.id),
+          kind: r.kind,
+          messageId: Number(r.message_id),
+          reporterId: Number(r.reporter_vk_id),
+          authorId: Number(r.author_vk_id),
+          authorName: [r.first_name, r.last_name].filter(Boolean).join(" ").trim() || "Бродяга",
+          content: r.content,
+          reason: r.reason,
+          createdAt: new Date(r.created_at).getTime(),
+          resolved: Boolean(r.resolved_at),
+        })) });
+      }
+
+      // Разобрать жалобу: { id }. Сообщение удаляется своим DELETE-роутом,
+      // здесь только закрывается обращение, чтобы оно не висело в списке.
+      if (req.method === "POST" && req.url === "/api/admin/reports/resolve") {
+        const body = await readBody(req);
+        const rid = Number(body?.id);
+        if (!Number.isInteger(rid) || rid <= 0) return json(res, 400, { error: "bad_request" });
+        const result = await pool.query(`
+          UPDATE content_reports SET resolved_at = now(), resolved_by = $2
+          WHERE id = $1 AND resolved_at IS NULL RETURNING id
+        `, [rid, id]);
+        return json(res, 200, { ok: result.rowCount > 0 });
       }
 
       // Забанить: { vk_user_id, days?, reason? } (days = 0/null → вечно)

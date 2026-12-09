@@ -62,11 +62,12 @@ function ActiveParty() {
         </div>
         <h2 className="font-display text-xl text-fog text-outline">{party.bossName}</h2>
         <div className="text-[10px] text-dim mb-1">Пати 4/4 · общий урон по боссу</div>
-        {/* Арена та же, что на ферме: у пати нет всплывающих чисел, поэтому трясём
-            по накопленному урону — порог указан в долях от запаса здоровья. */}
+        {/* Арена та же, что на ферме: у пати появился свой канал чисел (PartyS.fx),
+            а пороги накопленного урона держат тряску на месте (hpStep). */}
         <BattleStage
           tint="#f0b429"
           height="h-40"
+          fx={party.fx}
           hero={{
             hp: party.heroHp,
             hpStep: Math.max(1, party.heroMaxHp * 0.05),

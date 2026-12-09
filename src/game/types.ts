@@ -128,6 +128,7 @@ export interface BattleS {
   log: string[];
   paused: boolean;
   respawnT: number; // автовоскрешение: сек до возрождения (0 = не мёртв)
+  spawnT: number; // сек до входа новой волны: пауза и плашка «ВОЛНА N» (см. FARM_SPAWN_GAP)
   /** Смерти подряд на волне, которая тебе не по зубам: разгоняет отлёжку (см. RESPAWN_PENALTY_CAP). */
   deathStreak?: number;
   /** Волна последней смерти: сброс streak — когда она всё-таки пройдена. */
@@ -288,6 +289,7 @@ export interface PartyS {
   bossLvl: number;
   t: number; // оставшееся время
   atkT: number;
+  fx: Fx[]; // числа урона: удары пати по боссу и замахи босса по пати
   heroHp: number;
   heroMaxHp: number;
   heroReviveT: number;

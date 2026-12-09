@@ -134,6 +134,15 @@ export function BattleScreen() {
           style={{ opacity: (B.frozenT || 0) > 0 ? 1 : 0 }}>
           <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(B.frozenT || 0)}с
         </div>
+        {/* Граница волны, как в забеге: новая тварь входит с паузой, и на неё плашка с номером. */}
+        {B.spawnT > 0 && (
+          <div key={B.wave} className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center pointer-events-none">
+            <span className="anim-pop font-display text-[13px] tracking-[0.22em] px-3 py-1 rounded-lg bg-black/60 border tabular-nums"
+              style={{ color: zone.tint, borderColor: zone.tint + "66" }}>
+              ВОЛНА {B.wave}{e?.boss ? " · БОСС" : ""}
+            </span>
+          </div>
+        )}
       </BattleStage>
 
         <div className="relative px-4 pb-3">

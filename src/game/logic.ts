@@ -6,7 +6,7 @@ import {
   PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP, portalSparkChance, expSparkChance,
   SHOP_AD_REFRESH_DAILY, shopOffers, shopPeriod, shopRefreshCost, shopSeed,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
-  META, RUN_WAVES, RUN_BOSS_EVERY, RUN_SPAWN_GAP, RUN_POTION_CHARGES, shardReward,
+  META, RUN_WAVES, RUN_BOSS_EVERY, RUN_SPAWN_GAP, FARM_SPAWN_GAP, PARTY_BOSS_SWING, RUN_POTION_CHARGES, shardReward,
   PORTAL_BASES, PORTAL_SET_DROP_CHANCE,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
@@ -1074,19 +1074,38 @@ export function offlineRates(s: GameState, stats = getStats(s)): { gold: number;
   };
 }
 
-function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: number, profiles: PartyBotProfile[] = []): PartyS {
+function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: number, profiles: PartyBotProfile[] = [], heroDps = 0): PartyS {
   const boss = MOBS[dun.bossKey];
-  const bossHp = Math.round(6000 * Math.pow(dun.tier, 1.8));
+  // Запас здоровья босса привязан к фактическому дпс пати. Прежний фиксированный
+  // «6000·tier^1.8» фарм-герой съедал за секунды, и «сложное» подземелье
+  // превращалось в формальность. Бюджет = дпс живых × PARTY_TIME; коэффициент
+  // 0.75: проходится, если пати почти не умирает, — каждое возрождение (5 с простоя)
+  // уже отъедает время таймера.
+  const share = 0.16 + 0.02 * dun.tier;
+  const tierBaseHp = Math.round(6000 * Math.pow(dun.tier, 1.8));
+  const bossTarget = { armor: dun.tier * 55, resist: dun.tier * 4, lvl: dun.minLevel + dun.tier * 2 };
+  const mateStats = { ...stats, armorPen: 0, magicPen: 0 };
   const localNames = [...MATE_NAMES].sort(() => Math.random() - 0.5).slice(0, 3);
   const bots = profiles.slice(0, 3);
+  // Тот же композит, что у дуэлей (dmg·as + maxHp/10): относительная сила бота
+  // к лидеру. Раньше power упирался в кап от крохотного baseline и серверный
+  // игрок в пати всегда бил одинаково слабо.
+  const leaderPower = Math.max(1, stats.dmg * stats.as + stats.maxHp / 10);
   const mates = Array.from({ length: 3 }, (_, index) => {
     const profile = bots[index];
+    const classId: ClassId = profile?.classId || (index % 2 === 0 ? "archer" : "mage");
     const maxHp = Math.round(900 * Math.pow(dun.tier, 1.3) * (1 + index * 0.12));
     const baselineDps = 10 + 18 * Math.pow(dun.tier, 1.3);
-    const dps = profile?.power > 0 ? Math.min(baselineDps * 1.3, Math.max(baselineDps * 0.8, profile.power)) : baselineDps;
+    // Помощник бьёт на 16–26% дпс героя (по тиру), а не на «свою» цифру: иначе
+    // на высоких уровнях в пати два зрителя — то самое «герои не бьют». Сырое
+    // значение завышается так, чтобы после той же брони (damageToEnemy в
+    // partyTick считает по такому же target) вклад остался на уровне доли.
+    const effProbe = Math.max(0.2, damageToEnemy(1000, mateStats, bossTarget, heroDamageType(classId)) / 1000);
+    const rel = profile ? Math.min(1.3, Math.max(0.85, profile.power / leaderPower)) : 0.85 + Math.random() * 0.3;
+    const dps = Math.max(baselineDps, Math.round(((heroDps * share) / effProbe) * rel));
     return {
       name: profile?.name || localNames[index],
-      classId: profile?.classId || (index % 2 === 0 ? "archer" : "mage" as ClassId),
+      classId,
       level: profile?.level || Math.max(dun.minLevel, heroLevel - 2 + Math.floor(Math.random() * 5)),
       bot: true,
       source: profile ? "server" as const : "local" as const,
@@ -1096,6 +1115,7 @@ function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: numbe
       reviveT: 0,
     };
   });
+  const bossHp = Math.max(tierBaseHp, Math.round(heroDps * (1 + share * 3) * PARTY_TIME * 0.75));
   return {
     tier: dun.tier,
     bossKey: dun.bossKey,
@@ -1106,6 +1126,7 @@ function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: numbe
     bossLvl: dun.minLevel + dun.tier * 2,
     t: PARTY_TIME,
     atkT: 0,
+    fx: [],
     heroHp: stats.maxHp,
     heroMaxHp: stats.maxHp,
     heroReviveT: 0,
@@ -1172,13 +1193,19 @@ function partyTick(s: GameState, dt: number): GameState {
     hero: { ...s.hero },
     inv: [...s.inv],
     totals: { ...s.totals },
-    party: s.party ? { ...s.party, mates: s.party.mates.map(m => ({ ...m })), reward: { ...s.party.reward } } : null,
+    party: s.party ? { ...s.party, mates: s.party.mates.map(m => ({ ...m })), reward: { ...s.party.reward }, fx: [...(s.party.fx || [])] } : null,
   };
   const party = st.party;
   if (!party || party.state !== "fight") return st;
 
   party.t = Math.max(0, party.t - dt);
   party.atkT += dt;
+  party.fx = party.fx.map(f => ({ ...f, life: f.life - dt })).filter(f => f.life > 0);
+  // Числа над ареной пати: без них бой выглядит так, будто никто никого не бьёт.
+  const show = (text: string, kind: "dmg" | "hurt", x: number, y: number) => {
+    st.fxSeq += 1;
+    party.fx = [{ id: st.fxSeq, text, kind, x, y, life: 0.9 }, ...party.fx].slice(0, 14);
+  };
 
   const heroStats = getStats(st);
   const target = { armor: party.tier * 55, resist: party.tier * 4, lvl: party.bossLvl };
@@ -1209,8 +1236,17 @@ function partyTick(s: GameState, dt: number): GameState {
     if (party.heroReviveT === 0) party.heroHp = Math.round(party.heroMaxHp * 0.6);
   }
 
-  while (party.atkT >= 1 && party.state === "fight") {
-    party.atkT -= 1;
+  // Босс бьёт чаще, чем раз в секунду, и целится в % запаса цели: фиксированный
+  // bossDmg терялся на эндгейм-хп — отсюда «бьет очень редко». Замах слева —
+  // по.hero/слоту цели; справа — взносы героя и каждого живого помощника.
+  while (party.atkT >= PARTY_BOSS_SWING && party.state === "fight") {
+    party.atkT -= PARTY_BOSS_SWING;
+    if (party.heroHp > 0) show(`-${fmt(Math.max(1, Math.round(heroDps * PARTY_BOSS_SWING)))}`, "dmg", 62 + Math.random() * 8, 30 + Math.random() * 20);
+    for (const mate of party.mates) {
+      if (mate.hp <= 0) continue;
+      const dealt = damageToEnemy(mate.dps, mateStats, target, heroDamageType(mate.classId)) * PARTY_BOSS_SWING;
+      show(`-${fmt(Math.max(1, Math.round(dealt)))}`, "dmg", 70 + Math.random() * 12, 26 + Math.random() * 26);
+    }
     const targets = [
       ...(party.heroHp > 0 ? ["hero"] : []),
       ...party.mates.map((mate, index) => mate.hp > 0 ? index : -1).filter(index => index >= 0),
@@ -1219,18 +1255,22 @@ function partyTick(s: GameState, dt: number): GameState {
       finishParty(st, false);
       break;
     }
-    const target = targets[Math.floor(Math.random() * targets.length)];
-    if (target === "hero" && heroStats.dodge > 0 && Math.random() * 100 < heroStats.dodge) continue;
-    const raw = party.bossDmg * (0.85 + Math.random() * 0.3);
-    if (target === "hero") {
+    const pick = targets[Math.floor(Math.random() * targets.length)];
+    if (pick === "hero") {
+      if (heroStats.dodge > 0 && Math.random() * 100 < heroStats.dodge) { show("УКЛОН!", "hurt", 16 + Math.random() * 6, 56 + Math.random() * 8); continue; }
+      const raw = Math.max(party.bossDmg, party.heroMaxHp * 0.04) * (0.85 + Math.random() * 0.3);
       const damage = Math.max(1, Math.round(raw * (1 - enemyDamageReduction(heroStats, {
         lvl: party.bossLvl, damageType: party.tier % 2 === 0 ? "magic" : "physical",
       }))));
       party.heroHp = Math.max(0, party.heroHp - damage);
+      show(`-${fmt(damage)}`, "hurt", 16 + Math.random() * 6, 56 + Math.random() * 8);
       if (party.heroHp === 0) party.heroReviveT = 5;
     } else {
-      const mate = party.mates[target as number];
-      mate.hp = Math.max(0, mate.hp - Math.max(1, Math.round(raw)));
+      const mate = party.mates[pick as number];
+      const raw = Math.max(party.bossDmg, mate.maxHp * 0.1) * (0.85 + Math.random() * 0.3);
+      const damage = Math.max(1, Math.round(raw));
+      mate.hp = Math.max(0, mate.hp - damage);
+      show(`-${fmt(damage)}`, "hurt", 20 + ((pick as number) % 2) * 8, 54 + Math.floor((pick as number) / 2) * 8);
       if (mate.hp === 0) mate.reviveT = 5;
     }
   }
@@ -2446,6 +2486,9 @@ function killEnemy(st: GameState, stats: Stats) {
   st.battle.vulnPct = 0;
   st.battle.frozenT = 0;
   st.battle.enemy = spawnEnemy(st.battle.zone, st.battle.wave, st.battle.bossLocked, raidTier(st));
+  // Граница волны, как в забеге: тварь входит под плашку «ВОЛНА N» и за паузу
+  // не замахивается (гейт по spawnT в farmTick); герой долбит сразу.
+  st.battle.spawnT = FARM_SPAWN_GAP;
 }
 
 function enemyHit(st: GameState, stats: Stats) {
@@ -2545,7 +2588,7 @@ export function newGame(): GameState {
     hero: { classId: "mage", name: "Бродяга", level: 1, xp: 0, skillPoints: 1, gold: 100, gems: 10, potions: 2, hp: 95 },
     equip: { weapon: null, helm: null, amulet: null, armor: null, gloves: null, boots: null, ring1: null, ring2: null },
     inv: [], skills: {}, skillEnhancements: {}, balanceVersion: BALANCE_VERSION, passives: {},
-    battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, frozenT: 0, skillT: 4, cds: {}, fx: [], skillFx: [], statuses: [], log: [], paused: false, respawnT: 0, bossLocked: false, combo: 0 },
+    battle: { zone: 0, wave: 1, enemy: null, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, frozenT: 0, skillT: 4, cds: {}, fx: [], skillFx: [], statuses: [], log: [], paused: false, respawnT: 0, spawnT: 0, bossLocked: false, combo: 0 },
     zones: 1, bossDone: ZONES.map(() => false),
     totals: { kills: 0, bosses: 0, crits: 0, goldEarned: 0, dmgDealt: 0, items: 0, legendaries: 0, maxWave: 0, deaths: 0, casts: 0, potions: 0, questsDone: 0, partyWins: 0, setPieces: 0, runWins: 0, blood: 0 },
     journal: { claimed: [] },
@@ -3546,7 +3589,8 @@ export function reducer(s: GameState, a: Action): GameState {
       if (st.daily.tickets < 1) { toast(st, "Нет билетов пати. +3 каждый день", "warn"); return st; }
       st.daily.tickets -= 1;
       const stats = getStats(s);
-      st.party = spawnParty(dun, stats, s.hero.level, a.bots);
+      const pTarget = { armor: dun.tier * 55, resist: dun.tier * 4, lvl: dun.minLevel + dun.tier * 2 };
+      st.party = spawnParty(dun, stats, s.hero.level, a.bots, combatDps(s, stats, pTarget));
       st.battle.paused = true;
       pushLog(st, `Пати вошла в «${dun.name}». Босс уже точит зубы`);
       return st;
@@ -4537,6 +4581,7 @@ function farmTick(s: GameState, dt: number): GameState {
     });
   }
   for (const k of Object.keys(B.cds)) if (B.cds[k] > 0) B.cds[k] = Math.max(0, B.cds[k] - dt);
+  if (B.spawnT > 0) B.spawnT = Math.max(0, B.spawnT - dt);
   if (st.weekly.week !== weekKey()) st.weekly = emptyWeekly();
 
   // автовоскрешение — без модалок и кликов
@@ -4555,6 +4600,7 @@ function farmTick(s: GameState, dt: number): GameState {
       B.wave = Math.max(1, B.wave - back);
       const revived = getStats(st);
       B.enemy = spawnEnemy(B.zone, B.wave, false, raidTier(st));
+      B.spawnT = FARM_SPAWN_GAP;
       st.hero.hp = revived.maxHp;
       noteWall(st, oldWave);
       if (B.wave < oldWave) {
@@ -4577,6 +4623,11 @@ function farmTick(s: GameState, dt: number): GameState {
   // волну. Накопленное не теряется, а отстреливает в следующем тике (100 мс).
   const killsAtStart = st.totals.kills;
   const sameKillWindow = () => st.totals.kills === killsAtStart;
+  // Волна ещё входит (spawnT): та же граница, что в забеге, — плашка «ВОЛНА N»
+  // и вход без удара. В отличие от забега герой бьёт и за паузу: фиксанный
+  // простой резал бы gold/hr фарм-билдов до −30% (замер в Бездне), а тварь за
+  // свои 0.55 с всё равно не успевает замахнуться на тех, кто убивает быстрее.
+  const gap = B.spawnT > 0;
 
   if (B.vulnT > 0) { B.vulnT = Math.max(0, B.vulnT - dt); if (B.vulnT <= 0) B.vulnPct = 0; }
   if (B.enemy && !B.paused && sameKillWindow()) {
@@ -4584,7 +4635,7 @@ function farmTick(s: GameState, dt: number): GameState {
     while (B.heroT >= 1 && B.enemy && !B.paused && sameKillWindow()) { B.heroT -= 1; heroHit(st, stats, 1); }
   }
   if (B.frozenT > 0) B.frozenT = Math.max(0, B.frozenT - dt);
-  if (B.enemy && !B.paused && B.frozenT <= 0) {
+  if (B.enemy && !gap && !B.paused && B.frozenT <= 0) {
     B.enemyT += B.enemy.as * dt;
     while (B.enemyT >= 1 && B.enemy && !B.paused) { B.enemyT -= 1; enemyHit(st, stats); }
   }
@@ -4698,6 +4749,7 @@ export function migrateState(input: GameState): GameState {
     skillFx: [],
     log: [...(s.battle?.log || [])],
     respawnT: s.battle?.respawnT ?? 0,
+    spawnT: s.battle?.spawnT ?? 0,
   };
   if (s.vip == null) s.vip = 0;
   if (!s.slotLevel) s.slotLevel = { weapon: 0, helm: 0, amulet: 0, armor: 0, gloves: 0, boots: 0, ring1: 0, ring2: 0 };
@@ -4974,7 +5026,9 @@ export function migrateState(input: GameState): GameState {
       const dungeon = DUNGEONS.find(def => def.tier === s.party!.tier);
       if (dungeon) {
         const old = s.party;
-        s.party = spawnParty(dungeon, getStats(s), s.hero.level);
+        const g = getStats(s);
+        const dTarget = { armor: dungeon.tier * 55, resist: dungeon.tier * 4, lvl: dungeon.minLevel + dungeon.tier * 2 };
+        s.party = spawnParty(dungeon, g, s.hero.level, [], combatDps(s, g, dTarget));
         s.party.t = old.t;
         s.party.bossHp *= hpRatio(old.bossHp, old.bossMaxHp);
         s.party.heroHp *= hpRatio(old.heroHp, old.heroMaxHp);

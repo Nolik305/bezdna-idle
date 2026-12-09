@@ -77,7 +77,8 @@ describe("визуал каста навыков", () => {
     expect(fx.icon).toBe("flame");
     expect(fx.effect).toBe("fire");
     expect(fx.motion).toBe("strike");
-    // Обычная атака идёт своим каналом: цифра урона не подменяет плашку каста.
-    expect(next.battle.fx.some(f => f.kind === "dmg" || f.kind === "crit")).toBe(true);
+    // Атака идёт своим каналом: цифра урона скилла (синяя, kind «skill») не
+    // подменяет плашку каста, но и молнии на экране быть не должно.
+    expect(next.battle.fx.some(f => f.kind === "dmg" || f.kind === "crit" || f.kind === "skill")).toBe(true);
   });
 });

@@ -1,10 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useGame } from "../game/useGame";
-import { activeSeasonalEvent, ACTS, CLASSES, DAILIES, QUESTS, WEEKLIES, ZONES } from "../game/data";
-import { actClaimable, featureLockLabel, featureUnlocked, getMetric } from "../game/logic";
+import { activeSeasonalEvent, ACTS, CLASSES, DAILIES, ONLINE_BONUS, QUESTS, WEEKLIES, ZONES } from "../game/data";
+import { actClaimable, featureLockLabel, featureUnlocked, getMetric, todayStr } from "../game/logic";
 import { HeroArt } from "./art";
 import { Icon } from "./bits";
 import type { MoreSegment } from "./MoreScreen";
+import type { GameState } from "../game/types";
 
 export type HubTarget = "campaign" | "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more" | "battlepass" | "tournament" | "pet" | "base";
 
@@ -55,8 +56,41 @@ function StageSide({ children, side }: { children: ReactNode; side: "left" | "ri
   return <div className={`hub-shortcuts hub-shortcuts-${side}`}>{children}</div>;
 }
 
+// Банер «за онлайн в игре»: копит время, пока клиент открыт, и раз в сутки
+// выдаёт набор целиком — кристаллы, капли, проходку в Бездну и попытку пати.
+function OnlineBonusBanner({ s, onClaim }: { s: GameState; onClaim: () => void }) {
+  const on = s.online;
+  const today = !!on && on.date === todayStr();
+  const claimed = !!on && today && on.claimed;
+  const sec = today ? Math.min(ONLINE_BONUS.sec, on!.sec) : 0;
+  const ready = !claimed && sec >= ONLINE_BONUS.sec;
+  const leftMin = Math.max(1, Math.ceil((ONLINE_BONUS.sec - sec) / 60));
+  return (
+    <section className="panel px-3 py-2.5 flex items-center gap-3" aria-label="Бонус за онлайн">
+      <span className="w-9 h-9 shrink-0 rounded-lg grid place-items-center border border-gold/40 bg-gold/10 text-gold">
+        <Icon n="gift" className="w-5 h-5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-display text-[12px] text-fog">БОНУС ЗА ОНЛАЙН</div>
+        <div className="text-[9px] text-dim">
+          {claimed
+            ? "Забран. Новый бонус — завтра"
+            : ready
+              ? `+${ONLINE_BONUS.gems} кристаллов · +${ONLINE_BONUS.blood} капли · проходка · попытка пати`
+              : `Онлайн ${Math.floor(sec / 60)} мин из ${ONLINE_BONUS.sec / 60}: через ${leftMin} мин`}
+        </div>
+      </div>
+      {!claimed && (ready ? (
+        <button type="button" className="btn btn-gold px-3 py-1.5 text-[11px]" onClick={onClaim}>ЗАБРАТЬ</button>
+      ) : (
+        <span className="text-[10px] text-dim tabular-nums shrink-0">{leftMin} мин</span>
+      ))}
+    </section>
+  );
+}
+
 export function HubScreen({ onNavigate }: { onNavigate: (target: HubTarget, segment?: MoreSegment) => void }) {
-  const { s } = useGame();
+  const { s, d } = useGame();
   const zone = ZONES[s.battle.zone] ?? ZONES[0];
   const activeEvent = activeSeasonalEvent();
   const eventReady = !!activeEvent && activeEvent.tiers.some((tier, index) =>
@@ -125,6 +159,8 @@ export function HubScreen({ onNavigate }: { onNavigate: (target: HubTarget, segm
         </div>
       </section>
 
+      <OnlineBonusBanner s={s} onClaim={() => d({ type: "ONLINE_CLAIM" })} />
+
       <section className="panel hub-section" aria-labelledby="hub-sections-title">
         <div className="hub-section-heading">
           <h2 id="hub-sections-title">ГЕРОЙ И ЗАНЯТИЯ</h2>
@@ -137,7 +173,6 @@ export function HubScreen({ onNavigate }: { onNavigate: (target: HubTarget, segm
           <QuickAction icon="scroll" label="Награды" badge={questReady} onClick={open("more", "quests")} />
           <QuickAction icon="trophy" label="Свершения" locked={lock("ach")} hint={hint("ach")} onClick={open("more", "ach")} />
           <QuickAction icon="gear" label="Крафт" locked={lock("craft")} hint={hint("craft")} onClick={open("more", "craft")} />
-          <QuickAction icon="spark" label="Руны" locked={lock("runes")} hint={hint("runes")} onClick={open("more", "runes")} />
           <QuickAction icon="map" label="Атлас" locked={lock("atlas")} hint={hint("atlas")} onClick={open("more", "atlas")} />
           <QuickAction icon="users" label="Пати" locked={lock("party")} hint={hint("party")} badge={!!s.party} onClick={open("party")} />
           <QuickAction icon="users" label="Гильдия" locked={lock("guild")} hint={hint("guild")} onClick={open("more", "guild")} />

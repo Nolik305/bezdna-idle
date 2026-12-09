@@ -48,7 +48,7 @@ export function ConsentScreen({ onAccept }: { onAccept: () => void }) {
 
         <div className="text-[11.5px] text-dim leading-snug">
           Игра сохраняет твой прогресс и даёт общаться с другими игроками: общий чат,
-          чат гильдии, дуэли и таблица лидеров. Для этого нужны твои данные.
+          чат гильдии, личная почта, дуэли и таблица лидеров. Для этого нужны твои данные.
         </div>
 
         <div className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col gap-1.5">
@@ -63,7 +63,7 @@ export function ConsentScreen({ onAccept }: { onAccept: () => void }) {
 
         <div className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col gap-1.5">
           <div className="font-display text-[11px] tracking-wide text-ember mb-0.5">НЕПРИЕМЛЕМЫЙ КОНТЕНТ</div>
-          <div className="text-[11.5px] leading-snug">В чате и названиях гильдий запрещены:</div>
+          <div className="text-[11.5px] leading-snug">В чате, личной почте и названиях гильдий запрещены:</div>
           <Row>мат, оскорбления и травля других игроков;</Row>
           <Row>ссылки на сторонние сайты и реклама;</Row>
           <Row>чужие персональные данные;</Row>

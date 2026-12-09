@@ -23,7 +23,6 @@ export interface Item {
   lootDepth?: number;
   uniqueId?: UniqueId;
   set?: string; // id сета (атлас)
-  sockets?: number; // гнёзда под руны (роллятся при генерации, сверлятся сверлом)
   isTool?: boolean; // инструмент, защищенный от автопродажи
   plus?: number; // точка предмета (0..ITEM_PLUS_MAX), множит собственные статы
 }
@@ -72,7 +71,7 @@ export interface SkillFx {
 export interface Fx {
   id: number;
   text: string;
-  kind: "dmg" | "crit" | "hurt" | "heal" | "gold" | "xp" | "combo";
+  kind: "dmg" | "crit" | "skill" | "hurt" | "heal" | "gold" | "xp" | "combo";
   x: number; // 0..100
   y: number; // 0..100
   life: number;
@@ -121,6 +120,8 @@ export interface BattleS {
   /** «Абсолютный ноль»: секунд, в которые цель не замахивается (см. SkillDef.freeze). */
   frozenT: number;
   skillT: number; // таймер авто-каста скила
+  /** Секунды глобальной перезарядки навыка: пока > 0, не бьёт ни скил, ни автоатака (см. SKILL_GCD). */
+  gcdT?: number;
   cds: Record<string, number>;
   fx: Fx[];
   skillFx: SkillFx[];
@@ -248,6 +249,8 @@ export interface DuelS {
   vulnT: number;
   /** Секунды, в которые соперник не атакует («Абсолютный ноль»). */
   frozenT: number;
+  /** Секунды глобальной перезарядки навыка (см. SKILL_GCD): блокирует и автоатаку. */
+  gcdT?: number;
   cds: Record<string, number>;
   fx: Fx[];
   skillFx: SkillFx[];
@@ -311,7 +314,11 @@ export interface RunS {
   vulnT: number;
   /** Секунды, в которые враг в забеге не атакует («Абсолютный ноль»). */
   frozenT: number;
+  /** Секунды глобальной перезарядки навыка (см. SKILL_GCD): блокирует и автоатаку. */
+  gcdT?: number;
   skillFx: SkillFx[];
+  /** Числа урона по той же схеме, что на ферме: без канала непонятно, что снимает хп твари. */
+  fx: Fx[];
   /** Пауза на смене волны (RUN_SPAWN_GAP): труп доигрывает, новая тварь входит. */
   spawnT: number;
   hp: number;
@@ -414,7 +421,7 @@ export interface GuildBossS {
   playerAttackT: number; // таймер атак героя (сек)
   isFighting: boolean; // идёт ли бой (босс активен и HP > 0)
   bossLocked: boolean; // босс отбит — нужен ручной ревив
-  rewardRuneId: string | null; // руна-награда за рейд
+  rewardRuneId: string | null; // ключ этапа из награды рейда
   fx: Fx[];
   log: string[];
 }
@@ -454,20 +461,11 @@ export interface TournamentS {
   claimed: number[]; // индексы ступеней из TOURNAMENT_TIERS
 }
 
-export interface RuneSlot {
-  runeId: string | null;
-  rank: number;
-}
-
-export interface GearWithRunes {
-  uid: number;
-  runes: RuneSlot[]; // 3 гнезда на предмет
-  sockets: number; // количество активных гнёзд
-}
-
 export interface RunesS {
-  gear: Record<number, GearWithRunes>; // привязка рун к UID предмета
-  inventory: { runeId: string; count: number; tier?: number }[]; // tier = уровень руны (1..8), определяет силу и тир Экспедиции
+  // Только ключи этапов Экспедиции: в шмотку руны не вставляются с 09.12 —
+  // ролл статов на предмете был чистым рандомом в билде. `gear` из старых сейвов
+  // снимает миграция.
+  inventory: { runeId: string; count: number; tier?: number }[]; // tier = уровень ключа (1..8)
 }
 
 export interface BaseBuilding {
@@ -561,6 +559,8 @@ export interface GameState {
   // Зеркало рекламного бюджета: день выдачи и счётчик по слотам. Нужна только
   // кнопке, чтобы не дразнить роликом там, где сервер уже ответил 429.
   adClaims?: { day: string; kinds: Record<string, number> };
+  // «Бонус за онлайн»: секунды, пока клиент был открыт, выдача раз в сутки.
+  online?: { date: string; sec: number; claimed: boolean; at: number };
   bestWave: number;
   // «Стена»: сколько смертей подряд случилось без заметного продвижения вперёд
   // (bestSeen — самая дальняя волна гибели). Нужен, чтобы намекнуть игроку,
@@ -605,7 +605,7 @@ export interface GameState {
   titles?: { owned: string[]; active: string | null };
   pet: PetS; // питомцы
   tournament: TournamentS; // PvP турниры
-  runes: RunesS; // руны/самоцветы
+  runes: RunesS; // ключи этапов Экспедиции
   base: BaseS; // idle-ферма/база
   social: SocialS; // социальные функции
   campaign: CampaignS; // поход: какие акты уже сданы
@@ -700,9 +700,10 @@ export type Action =
   | { type: "ATLAS_UP"; id: string }
   | { type: "PARTY_START"; tier: number; bots?: PartyBotProfile[] }
   | { type: "PARTY_CLOSE" }
-  | { type: "CLAIM_AD"; kind: string; gold?: number; xp?: number; potions?: number; shards?: number; bpXp?: number; mats?: Record<string, number>; sparks?: number }
+  | { type: "CLAIM_AD"; kind: string; gold?: number; xp?: number; potions?: number; blood?: number; ticket?: number; bpXp?: number; mats?: Record<string, number>; sparks?: number }
   | { type: "TITLE_SET"; id: string | null }
   | { type: "CLAIM_ACTIVITY" }
+  | { type: "ONLINE_CLAIM" }
   | { type: "CLAIM_SEASON_TIER"; idx: number }
   | { type: "CRAFT"; id: string }
   | { type: "CRAFT_SLOT"; id: string; slot: Slot }
@@ -726,9 +727,6 @@ export type Action =
   | { type: "PET_FEED"; petId: string; itemId: number }
   | { type: "PET_STAR_UP"; petId: string }
   | { type: "TOURNAMENT_CLAIM_TIER"; index: number }
-  | { type: "RUNE_INSERT"; gearUid: number; slotIndex: number; runeId: string; tier?: number }
-  | { type: "RUNE_REMOVE"; gearUid: number; slotIndex: number }
-  | { type: "SOCKET_DRILL"; itemUid: number }
   | { type: "BASE_COLLECT" }
   | { type: "BASE_UPGRADE_BUILDING"; buildingId: string }
   | { type: "BASE_ASSIGN_HERO"; buildingId: string; classId: ClassId | null }

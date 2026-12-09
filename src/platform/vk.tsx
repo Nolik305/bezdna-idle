@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import bridge from "@vkontakte/vk-bridge";
 import type { ClassId, GameState, Item, PartyBotProfile } from "../game/types";
+import type { SimFighter, SimResult } from "../game/duelSim";
 import { AD_UNLOCK_MS } from "../game/data";
 import { readSkillAttempt, skillAttemptKey, SkillMutationBarrier, type PendingSkillAttempt } from "./skill-transaction";
+import { guildMineDev, tournamentFightDev, tournamentRegisterDev, tournamentStartDev, tournamentStateDev } from "./devGuildWorld";
 
 export interface SkillEnhancementResult {
   state?: GameState | null;
@@ -47,7 +49,8 @@ export interface RewardGrant {
   gold?: number;
   xp?: number;
   potions?: number;
-  shards?: number;
+  blood?: number;
+  ticket?: number;
   bpXp?: number;
   mats?: Record<string, number>;
   remaining?: number;
@@ -151,8 +154,8 @@ interface VkContextValue {
   fetchChatMessages: () => Promise<ChatMessage[] | null>;
   sendChatMessage: (text: string) => Promise<ChatSendResult>;
   deleteChatMessage: (id: number) => Promise<boolean>;
-  /** Жалоба на сообщение игрока: kind — глобальный чат или чат гильдии. */
-  reportMessage: (kind: "chat" | "guild", messageId: number, reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Жалоба на сообщение игрока: общий чат, чат гильдии или личная почта. */
+  reportMessage: (kind: "chat" | "guild" | "dm", messageId: number, reason?: string) => Promise<{ ok: boolean; error?: string }>;
   // Гильдии
   guildMine: () => Promise<{ ok: boolean; guild: GuildInfo | null }>;
   guildSearch: (q: string) => Promise<GuildSummary[]>;
@@ -161,30 +164,54 @@ interface VkContextValue {
   guildLeave: () => Promise<{ ok: boolean; disbanded?: boolean }>;
   guildProgress: (kills: number, gold: number) => Promise<boolean>;
   guildGoalSet: (goalKey: "kills" | "gold", target: number) => Promise<boolean>;
-  guildGoalClaim: () => Promise<{ ok: boolean; gold?: number; gems?: number; error?: string }>;
+  guildGoalClaim: () => Promise<{ ok: boolean; gold?: number; gems?: number; renewed?: { key: "kills" | "gold"; target: number } | null; error?: string }>;
   fetchGuildChat: () => Promise<ChatMessage[] | null>;
   sendGuildChat: (text: string) => Promise<ChatSendResult>;
   deleteGuildChatMessage: (id: number) => Promise<boolean>;
   guildKick: (vkUserId: number) => Promise<{ ok: boolean; error?: string }>;
+  // Гильдейский турнир
+  tournamentState: () => Promise<TournState | null>;
+  tournamentRegister: () => Promise<{ ok: boolean; error?: string }>;
+  tournamentStart: () => Promise<{ ok: boolean; error?: string }>;
+  tournamentFight: (duelId: number) => Promise<TournFightResult>;
   // Дуэли: сезон и награды
   duelSeasonCheck: () => Promise<{ seasonChanged: boolean; reward?: { rank: string; gold: number; gems: number } | null; mmr: number; season: string; best: number } | null>;
   duelRankReward: () => Promise<{ ok: boolean; rank?: string; gold?: number; gems?: number; error?: string } | null>;
+  /** Модератор: жалобы, удаление сообщений и баны чата. Права всё равно проверяет сервер. */
+  isModerator: boolean;
+  /** Владелец или модератор: можно удалять чужие сообщения и разбирать жалобы. */
+  canModerate: boolean;
+  // Личная почта: диалоги 1:1 между игроками
+  dmThreads: () => Promise<DmThread[] | null>;
+  dmMessages: (peer: number) => Promise<DmMessage[] | null>;
+  dmSend: (to: number, text: string) => Promise<DmSendResult>;
+  dmDelete: (id: number) => Promise<boolean>;
+  // Модерация: удаление сообщений из любого чата и из личной почты
+  adminDeleteChatMessage: (id: number) => Promise<boolean>;
+  adminDeleteGuildChatMessage: (id: number) => Promise<boolean>;
+  adminDeleteDmMessage: (id: number) => Promise<boolean>;
   // Админ: баны в чате
-  adminListBans: () => Promise<ChatBan[]>;
+  adminListBans: (all?: boolean) => Promise<ChatBan[]>;
   adminBanUser: (vk_user_id: number, days: number, reason?: string) => Promise<boolean>;
   adminUnbanUser: (vk_user_id: number) => Promise<boolean>;
   adminReports: () => Promise<ContentReport[] | null>;
   adminResolveReport: (id: number) => Promise<boolean>;
+  // Админ: модераторы (только владелец)
+  adminModerators: () => Promise<Moderator[]>;
+  adminAddModerator: (vkUserId: number) => Promise<{ ok: boolean; error?: string }>;
+  adminRemoveModerator: (vkUserId: number) => Promise<boolean>;
 }
 
-/** Обращение игрока на неприемлемый контент (жалоба в чате). */
+/** Обращение игрока на неприемлемый контент (жалоба в чате или в личной почте). */
 export interface ContentReport {
   id: number;
-  kind: "chat" | "guild";
+  kind: "chat" | "guild" | "dm";
   messageId: number;
   reporterId: number;
   authorId: number;
   authorName: string;
+  /** Автор — модератор: такую жалобу видит только владелец. */
+  authorIsModerator: boolean;
   content: string;
   reason: string;
   createdAt: number;
@@ -204,8 +231,11 @@ export interface ChatBan {
   until: number | null;
   reason: string;
   created_at: number;
+  admin_id: number;
   name: string;
   avatar_url: string | null;
+  /** Бан ещё действует: вечный или срок не вышел. */
+  active: boolean;
 }
 
 export interface ChatMessage {
@@ -218,6 +248,41 @@ export interface ChatMessage {
   ts: number;
   me: boolean;
   admin: boolean;
+  /** Автор — модератор (значок рядом с именем). */
+  mod?: boolean;
+}
+
+export interface Moderator {
+  vk_user_id: number;
+  name: string;
+  avatar_url: string | null;
+  created_at: number;
+}
+
+export interface DmThread {
+  peerId: number;
+  name: string;
+  avatar: string | null;
+  lastText: string;
+  lastTs: number;
+  lastFromMe: boolean;
+  unread: number;
+}
+
+export interface DmMessage {
+  id: number;
+  fromId: number;
+  toId: number;
+  text: string;
+  ts: number;
+  me: boolean;
+}
+
+export interface DmSendResult {
+  ok: boolean;
+  msg?: DmMessage;
+  error?: string;
+  bannedUntil?: number | null;
 }
 
 export interface ChatSendResult {
@@ -258,6 +323,72 @@ export interface GuildSummary {
   members: number;
   goalKey: "kills" | "gold";
 }
+
+/** Гильдия в сетке турнира: состав, снятый на регистрации. */
+export interface TournGuild {
+  id: number;
+  name: string;
+  tag: string;
+  members: number;
+  power: number;
+}
+
+export interface TournMatch {
+  id: number;
+  round: number;
+  slot: number;
+  guildA: number | null;
+  guildB: number | null;
+  scoreA: number;
+  scoreB: number;
+  winnerGuild: number | null;
+  bye: boolean;
+  resolved: boolean;
+}
+
+/** Мой бой в паре. snapshot — билды обоих бойцов на момент регистрации. */
+export interface TournDuel {
+  id: number;
+  idx: number;
+  round: number;
+  matchId: number;
+  seed: number;
+  /** 0 — я боец A, 1 — боец B. */
+  mySide: 0 | 1;
+  me: SimFighter | null;
+  foe: { vk: number | null; name: string; power: number; snapshot: SimFighter | null };
+  resolved: boolean;
+  winnerVk: number | null;
+  /** Победил ли этот бой я — считает сервер, своего vk id вне профиля VK клиент не знает. */
+  won: boolean;
+  tech: boolean;
+}
+
+export interface TournState {
+  tournament: {
+    id: number;
+    status: "registration" | "bracket" | "finished" | "cancelled";
+    round: number;
+    simVersion: number;
+    championGuildId: number | null;
+    registrationEndsAt: string;
+    roundEndsAt: string | null;
+    myGuildId: number | null;
+    rosterCap: number;
+  } | null;
+  guilds: TournGuild[];
+  matches: TournMatch[];
+  myDuels: TournDuel[];
+}
+
+export type TournFightResult = {
+  ok: boolean;
+  error?: string;
+  duel?: { winnerVk: number; tech: boolean; resolved: boolean; mySide: 0 | 1; won: boolean } | null;
+  result?: SimResult | null;
+  /** Снимки обоих боёв в порядке сторон сима: [A, B]. */
+  fighters?: [SimFighter, SimFighter] | null;
+};
 
 const VkContext = createContext<VkContextValue | null>(null);
 // Единая точка конфигурации API-URL (и для серверных вызовов, и для отображения в UI).
@@ -460,6 +591,8 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
   const isAdmin = Boolean(user && user.id === DEV_VK_ID);
+  const [isModerator, setIsModerator] = useState(false);
+  const canModerate = isAdmin || isModerator;
 
   useEffect(() => {
     let cancelled = false;
@@ -700,6 +833,20 @@ export function VkProvider({ children }: { children: ReactNode }) {
     }, 60_000);
     return () => window.clearInterval(t);
   }, [inVk, bootAt]);
+
+  // Модератора назначает владелец из панели, поэтому роль спрашиваем у сервера:
+  // клиент сам о ней не знает. Права всё равно проверяются на каждом запросе.
+  useEffect(() => {
+    if (!launchParams) return undefined;
+    let cancelled = false;
+    void withTimeout(apiFetch(`${API_URL}/api/role`, {
+      headers: { "x-vk-launch-params": launchParams },
+    }), 8000)
+      .then(r => (r?.ok ? r.json() as Promise<{ role?: string } | null> : null))
+      .then(p => { if (!cancelled) setIsModerator(p?.role === "moderator"); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [launchParams]);
 
   // Пауза слота живёт минуту, а React сам не перерисовывается: без этого таймера
   // кнопка рекламы оставалась спрятанной и после того, как срок вышел.
@@ -1235,7 +1382,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
-  const reportMessage = async (kind: "chat" | "guild", messageId: number, reason?: string) => {
+  const reportMessage = async (kind: "chat" | "guild" | "dm", messageId: number, reason?: string) => {
     if (!launchParams) return { ok: false, error: "offline" };
     const response = await withTimeout(apiFetch(`${API_URL}/api/chat/report`, {
       method: "POST",
@@ -1249,7 +1396,42 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true };
   };
 
+  // ---- Личная почта ----
+  // null — запрос не прошёл: список диалогов не должен притворяться пустым.
+  const dmThreads = async (): Promise<DmThread[] | null> => {
+    const response = await guildReq("/api/dm/threads");
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { threads?: DmThread[] } | null;
+    return payload?.threads ?? [];
+  };
+
+  const dmMessages = async (peer: number): Promise<DmMessage[] | null> => {
+    const response = await guildReq(`/api/dm/messages?with=${peer}`);
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { messages?: DmMessage[] } | null;
+    return payload?.messages ?? [];
+  };
+
+  const dmSend = async (to: number, text: string): Promise<DmSendResult> => {
+    const response = await guildReq("/api/dm/send", { method: "POST", body: JSON.stringify({ to, text }) });
+    if (!response?.ok) {
+      const payload = await response?.json().catch(() => null) as { error?: string; until?: number | null } | null;
+      return { ok: false, error: payload?.error ?? "error", bannedUntil: payload?.until ?? null };
+    }
+    const payload = await response.json().catch(() => null) as DmMessage | null;
+    return payload?.id ? { ok: true, msg: payload } : { ok: false, error: "error" };
+  };
+
+  const dmDelete = async (id: number): Promise<boolean> => {
+    const response = await guildReq(`/api/dm/message?id=${id}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
   // ---- Гильдии ----
+  // Вне VK гильдии недоступны: запросы требуют подписанные launch params. В
+  // dev-сборке их заменяет тестовый мир (src/platform/devGuildWorld.ts), иначе
+  // гильдейский турнир нельзя было бы проверить нигде, кроме прода.
+  const devGuild = !inVk && import.meta.env.DEV;
   const guildReq = async (path: string, init?: RequestInit): Promise<Response | null> => {
     if (!inVk || !launchParams) return null;
     return withTimeout(apiFetch(`${API_URL}${path}`, {
@@ -1262,6 +1444,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
   // два случая путались, и при сетевой ошибке вкладка предлагала создать вторую
   // гильдию вместо того чтобы просто повторить запрос.
   const guildMine = async (): Promise<{ ok: boolean; guild: GuildInfo | null }> => {
+    if (devGuild) return guildMineDev();
     const response = await guildReq("/api/guild/mine");
     if (!response?.ok) return { ok: false, guild: null };
     const payload = await response.json().catch(() => null) as { guild?: GuildInfo | null } | null;
@@ -1313,11 +1496,11 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
-  const guildGoalClaim = async (): Promise<{ ok: boolean; gold?: number; gems?: number; error?: string }> => {
+  const guildGoalClaim = async (): Promise<{ ok: boolean; gold?: number; gems?: number; renewed?: { key: "kills" | "gold"; target: number } | null; error?: string }> => {
     const response = await guildReq("/api/guild/goal/claim", { method: "POST", body: JSON.stringify({}) });
     if (!response?.ok) { const p = await response?.json().catch(() => null) as { error?: string } | null; return { ok: false, error: p?.error }; }
-    const payload = await response.json().catch(() => null) as { gold?: number; gems?: number } | null;
-    return { ok: true, gold: payload?.gold, gems: payload?.gems };
+    const payload = await response.json().catch(() => null) as { gold?: number; gems?: number; renewed?: { key: "kills" | "gold"; target: number } | null } | null;
+    return { ok: true, gold: payload?.gold, gems: payload?.gems, renewed: payload?.renewed ?? null };
   };
 
   const fetchGuildChat = async (): Promise<ChatMessage[] | null> => {
@@ -1342,6 +1525,36 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  // ---- Гильдейский турнир ----
+  const tournamentState = async (): Promise<TournState | null> => {
+    if (devGuild) return tournamentStateDev();
+    const response = await guildReq("/api/tournament/state");
+    if (!response?.ok) return null;
+    return await response.json().catch(() => null) as TournState | null;
+  };
+
+  const tournamentRegister = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (devGuild) return tournamentRegisterDev();
+    const response = await guildReq("/api/tournament/register", { method: "POST", body: JSON.stringify({}) });
+    if (!response?.ok) { const p = await response?.json().catch(() => null) as { error?: string } | null; return { ok: false, error: p?.error }; }
+    return { ok: true };
+  };
+
+  const tournamentStart = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (devGuild) return tournamentStartDev();
+    const response = await guildReq("/api/tournament/start", { method: "POST", body: JSON.stringify({}) });
+    if (!response?.ok) { const p = await response?.json().catch(() => null) as { error?: string } | null; return { ok: false, error: p?.error }; }
+    return { ok: true };
+  };
+
+  const tournamentFight = async (duelId: number): Promise<TournFightResult> => {
+    if (devGuild) return tournamentFightDev(duelId);
+    const response = await guildReq("/api/tournament/fight", { method: "POST", body: JSON.stringify({ duelId }) });
+    if (!response?.ok) { const p = await response?.json().catch(() => null) as { error?: string } | null; return { ok: false, error: p?.error }; }
+    const payload = await response.json().catch(() => null) as { duel?: TournFightResult["duel"]; result?: SimResult | null; fighters?: [SimFighter, SimFighter] | null } | null;
+    return { ok: true, duel: payload?.duel ?? null, result: payload?.result ?? null, fighters: payload?.fighters ?? null };
+  };
+
   // ---- Дуэли: сезон и награды ----
   const duelSeasonCheck = async () => {
     const response = await guildReq("/api/duel/season-check", { method: "POST", body: JSON.stringify({}) });
@@ -1356,9 +1569,9 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, rank: payload?.rank, gold: payload?.gold, gems: payload?.gems };
   };
 
-  // ---- Админ: баны в чате ----
-  const adminListBans = async (): Promise<ChatBan[]> => {
-    const response = await guildReq("/api/admin/bans");
+  // ---- Админ: модерация чата и личной почты ----
+  const adminListBans = async (all = false): Promise<ChatBan[]> => {
+    const response = await guildReq(all ? "/api/admin/bans?all=1" : "/api/admin/bans");
     if (!response?.ok) return [];
     const payload = await response.json().catch(() => null) as { items?: ChatBan[] } | null;
     return payload?.items ?? [];
@@ -1390,6 +1603,45 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  // Модератор может не состоять в гильдии и не быть участником диалога, поэтому
+  // удаление нарушения идёт через админ-роуты, а не через игровые.
+  const adminDeleteChatMessage = async (id: number): Promise<boolean> => {
+    const response = await guildReq(`/api/admin/chat?id=${id}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
+  const adminDeleteGuildChatMessage = async (id: number): Promise<boolean> => {
+    const response = await guildReq(`/api/admin/guild-chat?id=${id}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
+  const adminDeleteDmMessage = async (id: number): Promise<boolean> => {
+    const response = await guildReq(`/api/admin/dm?id=${id}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
+  // ---- Админ: модераторы (только владелец) ----
+  const adminModerators = async (): Promise<Moderator[]> => {
+    const response = await guildReq("/api/admin/moderators");
+    if (!response?.ok) return [];
+    const payload = await response.json().catch(() => null) as { items?: Moderator[] } | null;
+    return payload?.items ?? [];
+  };
+
+  const adminAddModerator = async (vkUserId: number): Promise<{ ok: boolean; error?: string }> => {
+    const response = await guildReq("/api/admin/moderators", { method: "POST", body: JSON.stringify({ vk_user_id: vkUserId }) });
+    if (!response?.ok) {
+      const payload = await response?.json().catch(() => null) as { error?: string } | null;
+      return { ok: false, error: payload?.error ?? "error" };
+    }
+    return { ok: true };
+  };
+
+  const adminRemoveModerator = async (vkUserId: number): Promise<boolean> => {
+    const response = await guildReq(`/api/admin/moderators?vk_user_id=${vkUserId}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
   /**
    * VK отдаёт друзей только через нативный диалог выбора по явному тапу игрока,
    * поэтому не зовём их при старте: молчаливый запрос без жеста в клиенте висит.
@@ -1413,7 +1665,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, copyText, loadFriends, claimInvite, isAdmin, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, copyText, loadFriends, claimInvite, isAdmin, isModerator, canModerate, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, dmThreads, dmMessages, dmSend, dmDelete, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, tournamentState, tournamentRegister, tournamentStart, tournamentFight, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport, adminDeleteChatMessage, adminDeleteGuildChatMessage, adminDeleteDmMessage, adminModerators, adminAddModerator, adminRemoveModerator }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

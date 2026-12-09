@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useVk, type GuildInfo, type GuildMember, type ChatMessage } from "../platform/vk";
 import { fmt } from "../game/logic";
 import { Avatar, Bar, Icon, MsgRow, SectionTitle } from "./bits";
+import { GuildTournamentView } from "./GuildTournamentScreen";
 
 const POLL_CHAT_MS = 5000;
 const STICK_PX = 40;
@@ -10,7 +11,7 @@ const ROLE_NAMES: Record<string, string> = { owner: "👑 Владелец", off
 
 function GuildChat({ guildId }: { guildId: number }) {
   const vk = useVk();
-  const { isAdmin } = vk;
+  const { canModerate } = vk;
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -110,7 +111,7 @@ function GuildChat({ guildId }: { guildId: number }) {
           </div>
         )}
         {msgs.map(m => (
-          <MsgRow key={m.id} m={m} isAdmin={isAdmin} reported={reported.has(m.id)} maxW="max-w-[88%]"
+          <MsgRow key={m.id} m={m} isAdmin={canModerate} reported={reported.has(m.id)} maxW="max-w-[88%]"
             onRemove={() => remove(m.id)} onReport={() => report(m.id)} />
         ))}
       </div>
@@ -156,6 +157,7 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showTourn, setShowTourn] = useState(false);
 
   // Окно для XP-бара: уровень L стоит 40·(L-1)² опыта, до следующего нужно
   // 40·L². Раньше в bar клали весь накопленный опыт при ширине окна одного
@@ -180,7 +182,11 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
     setBusy(true);
     const res = await apiRef.current.guildGoalClaim();
     setBusy(false);
-    if (res.ok) { setMsg({ text: `Награда: ${fmt(res.gold ?? 0)} зол. и ${res.gems ?? 0} крист. — в почте` }); reload(); }
+    if (res.ok) {
+      if (res.renewed) setMsg({ text: `Награда: ${fmt(res.gold ?? 0)} зол. и ${res.gems ?? 0} крист. — в почте. Все забрали — цель обновлена автоматически.` });
+      else setMsg({ text: `Награда: ${fmt(res.gold ?? 0)} зол. и ${res.gems ?? 0} крист. — в почте` });
+      reload();
+    }
     else setMsg({ text: res.error === "already_claimed" ? "Ты уже забрал награду" : res.error === "goal_not_met" ? "Цель ещё не достигнута" : "Награда не получена", bad: true });
   };
 
@@ -203,6 +209,10 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
 
   const pct = guild.goalTarget > 0 ? Math.min(100, Math.round((guild.goalValue / guild.goalTarget) * 100)) : 0;
 
+  if (showTourn) {
+    return <GuildTournamentView myRole={guild.myRole} onBack={() => setShowTourn(false)} />;
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {/* шапка: имя, уровень, опыт, статус цели */}
@@ -220,6 +230,10 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
             <span className="text-[10px] text-dim">не задана</span>
           )}
         </div>
+        <button onClick={() => setShowTourn(true)} className="btn btn-dark w-full py-2 text-[10px] mt-2.5 flex items-center justify-center gap-1.5">
+          <Icon n="trophy" className="w-3.5 h-3.5 text-gold" />
+          ТУРНИР ГИЛЬДИЙ
+        </button>
       </div>
 
       {/* вкладки */}
@@ -254,7 +268,7 @@ function GuildView({ guild, reload }: { guild: GuildInfo; reload: () => void }) 
               <Bar v={guild.goalValue} max={guild.goalTarget} color={goalMet ? "#f0b429" : "#3fd0b6"} h="h-2.5" className="w-full" />
               {goalMet ? (
                 guild.goalClaimed
-                  ? <div className="text-[10px] text-dim text-center">Награда цели получена. Жди новую цель!</div>
+                  ? <div className="text-[10px] text-dim text-center">Награда получена. Когда все заберут — цель обновится сама.</div>
                   : <button onClick={claim} disabled={busy} className="btn btn-gold w-full py-2.5 text-[11px]">ЗАБРАТЬ НАГРАДУ ГИЛЬДИИ</button>
               ) : (
                 <div className="text-[10px] text-dim text-center">Фарми — вклад в общую копилку идёт автоматически.</div>

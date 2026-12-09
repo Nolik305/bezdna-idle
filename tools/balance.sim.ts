@@ -108,15 +108,12 @@ function report(s: GameState, day: number, hours: number) {
     // считается до брони, поэтому без этих двух колонок не понять, платит игрок
     // за глубину или просто не замечает её.
     mit: Math.round(st.mit * 100) / 100, potUse: s.totals.potions,
-    // Заточка и руны в гнёздах: эти метрики Летописи росли только когда политика
-    // реально заходит в Мастерскую, иначе «летопись 22» выглядит как тупик игры.
+    // Заточка: эта метрика Летописи растёт только когда политика реально заходит
+    // в Мастерскую, иначе «летопись 22» выглядит как тупик игры.
     slots: Object.values(s.slotLevel || {}).reduce((a: number, n) => a + (n || 0), 0),
     eq: SLOTS.filter((sl) => s.equip[sl]).length,
     stones: SHARPEN_STONES.reduce((n, d) => n + (s.resources[d.key] || 0), 0),
     runeInv: s.runes?.inventory?.reduce((n, r) => n + (r.count || 0), 0) ?? 0,
-    sockets: SLOTS.reduce((n, sl) => n + (s.equip[sl]?.sockets ?? 0), 0),
-    gearRunes: Object.values(s.runes?.gear || {}).reduce(
-      (n: number, g) => n + ((g?.runes || []).filter((r) => !!r.runeId).length), 0),
     // Вещи Сета Бездны (красные) и заполненность рюкзака: Портал дарил случайный
     // слот на каждом боссе, и без этой колонки не увидеть, что инвентарь
     // превращается в склад одинаковых «Когтей Пожирателя».
@@ -203,21 +200,6 @@ function applyPolicy(s: GameState, t: number): GameState {
       if ((s.resources[SHARPEN_STONES[i].key] || 0) > 0) { stone = i; break; }
     }
     if (stone >= 0) s = act(s, { type: "UPGRADE_SLOT", slot: SLOTS[Math.floor(rnd() * SLOTS.length)] as any, stone });
-  }
-  // Руны в гнёздах: тот же крафт, что и ключ этапа, но вшитый в шмот. Политика их
-  // не вставляла → «Вставь 6 рун» не закрывалась ни разу за месяц.
-  if (every(30)) {
-    for (const slot of SLOTS) {
-      const it = s.equip[slot];
-      if (!it || !(it.sockets ?? 0)) continue;
-      for (let i = 0; i < (it.sockets ?? 0); i++) {
-        const cheapest = s.runes.inventory
-          .filter((r) => (r.count ?? 0) > 0)
-          .sort((a, b) => (a.tier ?? 1) - (b.tier ?? 1))[0];
-        if (!cheapest) break;
-        s = act(s, { type: "RUNE_INSERT", gearUid: it.uid, slotIndex: i, runeId: cheapest.runeId, tier: cheapest.tier ?? 1 });
-      }
-    }
   }
   // Пати-подземелья: билеты копятся сами, а политика их не тратила, и «Победи 3
   // пати-подземелья» оставалась недостижимой записью Летописи.

@@ -15,15 +15,24 @@ import { ASCENDANCIES } from "../game/data";
  */
 
 /** Стили всплывающих чисел — одинаковые везде, иначе «фишка» выглядит по-разному на каждом экране. */
+/**
+ * Цвет числа = источник урона, а не случайность: белый — замах руки, красный —
+ * крит, синий — навык, оранжевый — то, что прилетело тебе. Без этой рамки на
+ * экране каша: четыре одинаковых числа, и непонятно, что вообще сняло полосу.
+ */
 export const fxStyle: Record<string, string> = {
-  dmg: "text-fog text-base font-bold",
-  crit: "text-gold2 font-display text-2xl",
-  hurt: "text-blood text-sm font-bold",
+  dmg: "text-white text-base font-bold",
+  crit: "text-blood font-display text-2xl",
+  skill: "text-mana font-display text-xl",
+  hurt: "text-ember text-sm font-bold",
   heal: "text-arc font-display text-xl",
   gold: "text-gold text-sm font-bold",
   xp: "text-arc text-xs font-bold",
   combo: "text-r3 font-display text-3xl font-bold drop-shadow-lg",
 };
+
+/** Числа, которые герой снял с цели: по ним арена дёргает тварь ипускает снаряд. */
+const isHeroHitKind = (kind: string) => kind === "dmg" || kind === "crit" || kind === "skill";
 
 export interface StageSide {
   node: ReactNode;
@@ -288,7 +297,7 @@ export function BattleStage({
       // до выстрела.
       if (shoots("foe")) fire("foe");
       schedule(heroHit, shoots("foe") ? FLIGHT_MS : 0);
-    } else if (f.kind === "dmg" || f.kind === "crit") {
+    } else if (isHeroHitKind(f.kind)) {
       // Стреляет фамильяр: корпус героя остаётся в стойке, удар — это выпад
       // шара вперёд и комета от него к цели.
       if (shoots("hero")) fire("hero");
@@ -497,7 +506,7 @@ export function BattleStage({
             {fx.map(f => {
               // Цифра урона появляется в тот же миг, что и реакция цели: долёт
               // снаряда той стороны, которая ударила.
-              const by = f.kind === "hurt" ? "foe" : f.kind === "dmg" || f.kind === "crit" ? "hero" : null;
+              const by = f.kind === "hurt" ? "foe" : isHeroHitKind(f.kind) ? "hero" : null;
               return (
               <span key={f.id} className={`fx-float absolute text-outline ${fxStyle[f.kind] ?? fxStyle.dmg}`}
                 style={{

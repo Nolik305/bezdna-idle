@@ -232,13 +232,13 @@ describe("normalization and migration", () => {
   it("legacy abyss of unknown depth defaults to depth one, not its former ilvl", () => {
     vi.spyOn(Math, "random").mockImplementation(() => { throw new Error("migration rerolled"); });
     const old = gear({ gearVersion: undefined, rarity: 5, lootDepth: undefined, abyss: true,
-      ilvl: 400, stats: { dmg: 1500, crit: 60, dmgPct: 130 }, sockets: 3, set: "old-set", isTool: true });
+      ilvl: 400, stats: { dmg: 1500, crit: 60, dmgPct: 130 }, set: "old-set", isTool: true });
     const migrated = migrateEquipment(old);
     expect(migrated.lootDepth).toBe(1);
     expect(migrated.ilvl).toBe(100);
     expect(migrated.rarity).toBe(5);
     expect(migrated.stats.dmg).toBe(92);
-    for (const key of ["uid", "sockets", "set", "name", "isTool"] as const) expect(migrated[key]).toBe(old[key]);
+    for (const key of ["uid", "set", "name", "isTool"] as const) expect(migrated[key]).toBe(old[key]);
     expect(migrateEquipment(migrated)).toBe(migrated);
     expect(migrateEquipment(old)).toEqual(migrated);
     expect(migrateEquipment(gear({ gearVersion: undefined, rarity: 5, lootDepth: undefined })).lootDepth).toBe(1);
@@ -370,26 +370,23 @@ describe("data integration", () => {
     expect(getStats(s)).toEqual(before);
   });
 
-  it("bulk selling preserves uniques, tools and items with inserted runes", () => {
+  it("bulk selling preserves uniques and tools", () => {
     const s = newGame();
     const unique = gear({ uid: 1, base: "ring", uniqueId: "venom_oath" });
     const tool = gear({ uid: 2, isTool: true });
-    const socketed = gear({ uid: 3, sockets: 1 });
-    const junk = gear({ uid: 4 });
-    s.inv = [unique, tool, socketed, junk];
+    const junk = gear({ uid: 3 });
+    s.inv = [unique, tool, junk];
     s.autoSellRarities = { "4": true };
-    s.runes.gear[socketed.uid] = { uid: socketed.uid, sockets: 1, runes: [{ runeId: "rune_fire", rank: 1 }] };
     const out = reducer(s, { type: "SELL_JUNK" });
-    expect(out.inv.map(item => item.uid)).toEqual([1, 2, 3]);
+    expect(out.inv.map(item => item.uid)).toEqual([1, 2]);
     expect(out.hero.gold).toBe(s.hero.gold + junk.sell);
-    expect(s.inv).toHaveLength(4);
+    expect(s.inv).toHaveLength(3);
   });
 
-  it("retains finite socket/sell boundaries and stable references after migration", () => {
+  it("retains finite sell boundaries, strips stale sockets and keeps references stable", () => {
     for (const bad of [NaN, Infinity, -Infinity, -3, 1e12]) {
-      const item = clampItemAffixes(gear({ sockets: bad, sell: bad }));
-      expect(item.sockets).toBeGreaterThanOrEqual(0);
-      expect(item.sockets).toBeLessThanOrEqual(3);
+      const item = clampItemAffixes({ ...gear({ sell: bad }), sockets: bad } as Item);
+      expect(item).not.toHaveProperty("sockets");
       expect(Number.isFinite(item.sell)).toBe(true);
       expect(item.sell).toBeGreaterThanOrEqual(0);
       expect(item.sell).toBeLessThanOrEqual(sellCeiling(item.rarity, item.ilvl));

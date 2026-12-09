@@ -26,7 +26,7 @@ function vkUserIdFrom(params?: string): number | undefined {
 const KEY_SYNC_ACTIONS = new Set<string>([
   "CHOOSE_CLASS", "BUY_SHOP", "BUY_OFFER", "SHOP_REFRESH", "UPGRADE_ITEM", "LEVEL_SKILL", "LEVEL_PASSIVE",
   "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
-  "CLAIM_SEASON_TIER", "CLAIM_AD",
+  "CLAIM_SEASON_TIER", "CLAIM_AD", "ONLINE_CLAIM",
   "UPGRADE_SLOT", "BUY_VIP", "BUY_META", "BUY_GODSTONE", "UP_GODSTONE",
   "DUEL_RANK_CLAIM", "CRAFT", "CRAFT_SLOT", "RESET",
   "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN",
@@ -37,7 +37,7 @@ const KEY_SYNC_ACTIONS = new Set<string>([
   "BATTLE_PASS_BUY_PREMIUM", "BATTLE_PASS_CLAIM_FREE", "BATTLE_PASS_CLAIM_PREMIUM",
   "TOURNAMENT_CLAIM_TIER", "GUILD_BOSS_CLAIM",
   "SOCIAL_INVITE_FRIEND", "ATLAS_UP", "CHOOSE_PATH",
-  "PET_UNLOCK", "PET_LEVEL_UP", "SOCKET_DRILL", "BESTIARY_CLAIM",
+  "PET_UNLOCK", "PET_LEVEL_UP", "BESTIARY_CLAIM",
   // Награда за зачистку похода и выбор рейдового уровня: без пуша пережиток
   // дожидался 15-секундного сейва, и закрытая вкладка стоила игроку награды.
   "CLAIM_ACT", "SET_RAID",

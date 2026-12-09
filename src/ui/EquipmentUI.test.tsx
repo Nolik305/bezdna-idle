@@ -86,9 +86,10 @@ describe("карточка экипировки", () => {
 
   it("не показывает диапазоны и источник экипировки для инструмента", () => {
     const html = renderToStaticMarkup(<ItemDetails it={fixture({ isTool: true, stats: {} })} />);
-    expect(html).toContain("Инструмент для добавления гнезда");
+    expect(html).toContain("Инструмент крафта");
     expect(html).not.toContain("мин.–макс.");
     expect(html).not.toContain("Бездна · тир");
+    expect(html).not.toContain("Гнёзд");
   });
 });
 

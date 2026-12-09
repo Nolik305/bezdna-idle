@@ -69,6 +69,7 @@ const P: Record<string, ReactNode> = {
   feather: (<><path d="M20 4c-6 0-12 5-13 13 6 0 12-4 13-13Z" /><path d="M7 17 4 20M9 15l6-6M11 17l6-6" /></>),
   thorn: (<><path d="M12 2 9 8l-7 1 5 5-1.5 8L12 18l6.5 4L17 14l5-5-7-1Z" /></>),
   shard: (<><path d="M12 2 7 8l2 13h6l2-13Z" /><path d="M12 2 12 21" /></>),
+  gift: (<><rect x="3" y="8" width="18" height="5" rx="1" /><path d="M5 13v8h14v-8M12 8v13" /><path d="M12 8c-1-3-3-5-5-4s0 4 5 4Zm0 0c1-3 3-5 5-4s0 4-5 4Z" /></>),
   route: (<><circle cx="6" cy="5" r="2.2" /><circle cx="18" cy="19" r="2.2" /><path d="M6 7.5V12a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v-1.5" strokeDasharray="3 2.5" /></>),
   chat: (<><path d="M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M8 10h8M8 14h5" /></>),
   trash: (<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" /></>),
@@ -131,18 +132,24 @@ export function relTime(ts: number): string {
  * Строка сообщения чата. Общая для глобального и гильдейского чатов:
  * «✕» — своё или админское, «⚑» — жалоба на чужое (правила VK 2.5.2).
  */
-export function MsgRow({ m, isAdmin, reported, maxW = "max-w-[85%]", onRemove, onReport }: {
+export function MsgRow({ m, isAdmin, reported, maxW = "max-w-[85%]", onRemove, onReport, onUser }: {
   m: ChatMessage; isAdmin: boolean; reported: boolean; maxW?: string;
   onRemove: () => void; onReport: () => void;
+  /** Нажатие на имя игрока — открыть с ним личный диалог. */
+  onUser?: (userId: number, userName: string) => void;
 }) {
+  const name = (m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName) + (!m.me && m.mod ? " 🛡" : "");
   return (
     <div className={`flex flex-col ${m.me ? "items-end" : "items-start"}`}>
       <div className={`${maxW} rounded-xl px-2.5 py-1.5 border ${m.me ? "bg-arc/12 border-arc/40" : "bg-abyss/60 border-line/60"}`}>
         <div className="flex items-center gap-1.5 mb-0.5">
           <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
-          <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>
-            {m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName}
-          </span>
+          {onUser && !m.me ? (
+            <button onClick={() => onUser(m.userId, m.userName)} title="Написать лично"
+              className="text-[10px] font-bold text-gold hover:underline">{name}</button>
+          ) : (
+            <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>{name}</span>
+          )}
           <span className="text-[9px] text-dim/70">{relTime(m.ts)}</span>
           {(m.me || isAdmin) && (
             <button onClick={onRemove} className="text-[10px] text-dim/60 hover:text-ember leading-none" title="Удалить">✕</button>
@@ -197,10 +204,12 @@ export function SkillButton({ sk, lvl, cd, locked, ready, onClick, h = "h-[64px]
 
 /* Плитка автоатаки: тот же слот, что у скиллов, но только чтение. КД удара —
    это 1/скорость, а прогресс берётся из того же накопителя heroT, которым тик
-   считает удары, поэтому цифра на плитке и реальная атака не разъезжаются. */
-export function AutoAttackTile({ icon, heroT, as, title, h = "h-[64px]", iconClass = "w-5 h-5", iconStyle, nameClass = "text-[8px]", cdClass = "text-[10px]" }: {
+   считает удары, поэтому цифра на плитке и реальная атака не разъезжаются.
+   Во время глобальной перезарядки навыка рука стоит: это видно синей плашкой,
+   иначе задержка удара после каста выглядит как зависший таймер. */
+export function AutoAttackTile({ icon, heroT, as, title, h = "h-[64px]", iconClass = "w-5 h-5", iconStyle, nameClass = "text-[8px]", cdClass = "text-[10px]", gcd = 0 }: {
   icon: string; heroT: number; as: number; title: string;
-  h?: string; iconClass?: string; iconStyle?: CSSProperties; nameClass?: string; cdClass?: string;
+  h?: string; iconClass?: string; iconStyle?: CSSProperties; nameClass?: string; cdClass?: string; gcd?: number;
 }) {
   const swing = 1 / Math.max(0.01, as);
   const progress = Math.max(0, Math.min(1, heroT));
@@ -211,7 +220,11 @@ export function AutoAttackTile({ icon, heroT, as, title, h = "h-[64px]", iconCla
       <Icon n={icon} className={iconClass} style={iconStyle} />
       <span className={`leading-tight text-fog font-body font-semibold px-0.5 ${nameClass}`}>Атака</span>
       <span className="text-[9px] text-dim font-body tabular-nums">{swing.toFixed(2)} с</span>
-      {remain > 0.05 && (
+      {gcd > 0 ? (
+        <span className="absolute inset-0 bg-mana/12 border-t border-mana/70 flex items-start justify-center pointer-events-none">
+          <span className={`font-display text-mana pt-0.5 ${cdClass}`}>{gcd.toFixed(2)}</span>
+        </span>
+      ) : remain > 0.05 && (
         <span className="absolute inset-x-0 bottom-0 bg-abyss/85 border-t border-line flex items-end justify-center pointer-events-none"
           style={{ height: (1 - progress) * 100 + "%" }}>
           <span className={`font-display text-fog pb-0.5 ${cdClass}`}>{remain.toFixed(2)}</span>
@@ -283,8 +296,7 @@ export function ItemDetails({ it }: { it: Item }) {
           <p className="text-[11px] text-fog leading-relaxed mt-1">{unique.description}</p>
         </div>
       )}
-      {(it.sockets ?? 0) > 0 && <p className="text-[10px] text-cyan-300/90">Гнёзд: {it.sockets} · вставка рун на экране «Руны».</p>}
-      {it.isTool && <p className="text-[11px] text-dim">Инструмент для добавления гнезда. Выбери предмет в рюкзаке.</p>}
+      {it.isTool && <p className="text-[11px] text-dim">Инструмент крафта, в билде не участвует.</p>}
     </div>
   );
 }
@@ -310,9 +322,6 @@ export function ItemRow({ it, delta, onInspect, children }: { it: Item; delta?: 
         <div className="text-[11px] text-dim leading-tight mt-0.5">
           <span style={{ color: c }}>{uniqueDefinition(it) ? "Уникальный" : rarity.name}</span> · мощь {it.ilvl} · {Object.entries(it.stats || {}).map(([k, v]) => `${STAT_LABEL[k as keyof typeof STAT_LABEL] ?? k} ${v >= 0 ? "+" : ""}${statNumber(v)}`).join(", ")}
         </div>
-        {(it.sockets ?? 0) > 0 && (
-          <div className="text-[10px] text-cyan-300/90 leading-tight mt-0.5">◈ гнёзд: {it.sockets} — руны вставляются на экране «Руны»</div>
-        )}
       </div>
       {cmp && (
         <div className="flex flex-col items-center gap-0.5 shrink-0 px-1"

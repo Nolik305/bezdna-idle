@@ -14,6 +14,7 @@ import { DuelScreen } from "./ui/DuelScreen";
 import { PartyScreen } from "./ui/PartyScreen";
 import { Modals } from "./ui/Modals";
 import { ChatPanel } from "./ui/ChatPanel";
+import { MailPanel, type MailPeer } from "./ui/MailPanel";
 import { ConsentScreen, readConsent } from "./ui/ConsentScreen";
 import { useVk, VkProvider } from "./platform/vk";
 import { initAudioLifecycle, playToastSound } from "./audio/engine";
@@ -27,7 +28,6 @@ const GuildBossScreen = lazy(() => import("./ui/GuildBossScreen").then(m => ({ d
 const BattlePassScreen = lazy(() => import("./ui/BattlePassScreen").then(m => ({ default: m.BattlePassScreen })));
 const PetScreen = lazy(() => import("./ui/PetScreen").then(m => ({ default: m.PetScreen })));
 const TournamentScreen = lazy(() => import("./ui/TournamentScreen").then(m => ({ default: m.TournamentScreen })));
-const RunesScreen = lazy(() => import("./ui/RunesScreen").then(m => ({ default: m.RunesScreen })));
 const BaseScreen = lazy(() => import("./ui/BaseScreen").then(m => ({ default: m.BaseScreen })));
 const SocialScreen = lazy(() => import("./ui/SocialScreen").then(m => ({ default: m.SocialScreen })));
 const CampaignScreen = lazy(() => import("./ui/CampaignScreen").then(m => ({ default: m.CampaignScreen })));
@@ -41,7 +41,7 @@ function ScreenFallback() {
 }
 
 type Tab = "hub" | "campaign" | "battle" | "run" | "duel" | "party" | "hero" | "inv" | "skills" | "more";
-type ActiveScreen = Tab | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social";
+type ActiveScreen = Tab | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "base" | "social";
 
 function CloudBadge({ onOpen }: { onOpen: () => void }) {
   const { inVk, cloudStatus, cloudDetail } = useVk();
@@ -73,7 +73,6 @@ function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
   const { user } = useVk();
   const cls = CLASSES[s.hero.classId];
   const hpPct = (s.hero.hp / stats.maxHp) * 100;
-  const vuln = [s.battle, s.run, s.duel].find(b => b.vulnT > 0);
   return (
     <div className="panel px-3 py-2 safe-t">
       <div className="flex items-center gap-2.5">
@@ -114,10 +113,6 @@ function HUD({ onCloudOpen }: { onCloudOpen: () => void }) {
             <span className="absolute inset-0 grid place-items-center text-[8px] font-bold text-white/90 tabular-nums leading-none">
               {fmt(Math.max(0, s.hero.hp))} / {fmt(stats.maxHp)}
             </span>
-          </div>
-          <div className="mt-0.5 h-[13px] leading-[13px] text-[9px] text-[#ff6b8d] tabular-nums transition-opacity duration-200"
-            style={{ opacity: vuln ? 1 : 0 }}>
-            УЯЗВ +{Math.round(vuln?.vulnPct || 0)}% · {Math.ceil(vuln?.vulnT || 0)}с
           </div>
         </div>
         <div className="shrink-0 text-right space-y-0.5">
@@ -285,6 +280,7 @@ function Shell() {
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active ? "run" : "hub");
   const [moreSeg, setMoreSeg] = useState<MoreSegment>("opt");
   const [conflictOpen, setConflictOpen] = useState(false);
+  const [mail, setMail] = useState<{ open: boolean; peer: MailPeer | null }>({ open: false, peer: null });
   // Новый конфликт ("" → причина) снова открывает подсказку; закрытая подсказка
   // при том же конфликте не всплывает назойливым повтором.
   useEffect(() => { if (cloudConflict) setConflictOpen(true); }, [cloudConflict]);
@@ -321,7 +317,6 @@ function Shell() {
             {activeScreen === "battlepass" && <BattlePassScreen />}
             {activeScreen === "pet" && <PetScreen />}
             {activeScreen === "tournament" && <TournamentScreen />}
-            {activeScreen === "runes" && <RunesScreen />}
             {activeScreen === "base" && <BaseScreen />}
             {activeScreen === "social" && <SocialScreen />}
             </Suspense>
@@ -336,7 +331,14 @@ function Shell() {
       <Toasts />
       <Modals />
       <CloudConflictSheet open={conflictOpen} onClose={() => setConflictOpen(false)} />
-      <ChatPanel />
+      <ChatPanel onUser={(id, name) => setMail({ open: true, peer: { id, name } })} />
+      <MailPanel
+        open={mail.open}
+        peer={mail.peer}
+        onToggle={() => setMail(m => ({ open: !m.open, peer: m.open ? m.peer : null }))}
+        onPeer={peer => setMail(m => ({ ...m, peer }))}
+        onClose={() => setMail(m => ({ ...m, open: false }))}
+      />
     </div>
   );
 }

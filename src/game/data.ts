@@ -330,35 +330,6 @@ export const RARITY: { name: string; color: string; mult: number }[] = [
   { name: "Бездна", color: "#ff4d6d", mult: 4.4 },
 ];
 
-/* ================= ГНЁЗДА ДЛЯ РУН ================= */
-// Без гнёзд: обычка/необычка (0-1 ранг). Шанс растёт с редкостью:
-// синь 15% ×1, эпик 30% (35% шанс на 2), легенда 50% (35% шанс на 2), бездна 70% (до 3).
-// + сверло «Гнездовщик» из мастерской досверливает недостающие (макс 3).
-export const SOCKET_DROP_CHANCE: Record<number, number> = { 2: 0.15, 3: 0.3, 4: 0.5, 5: 0.7 };
-export const SOCKET_MAX_BY_RARITY: Record<number, number> = { 0: 0, 1: 0, 2: 1, 3: 2, 4: 2, 5: 3 };
-// Кол-во гнёзд на предмете (жёстко 3, как в типах GearWithRunes).
-export const GEAR_SOCKET_SLOTS = 3;
-/** Ролл гнёзд при генерации предмета: у серо-зелёных нет, у синих+ шанс по SOCKET_DROP_CHANCE. */
-export function rollSockets(rarity: number, random = Math.random): number {
-  const chance = SOCKET_DROP_CHANCE[rarity] ?? 0;
-  if (chance <= 0 || random() >= chance) return 0;
-  const max = SOCKET_MAX_BY_RARITY[rarity] ?? 1;
-  if (max <= 1) return 1;
-  if (rarity >= 5) {
-    if (random() < 0.25) return 3;
-    if (random() < 0.45) return 2;
-    return 1;
-  }
-  return random() < 0.35 ? 2 : 1;
-}
-// Сверло: +1 гнездо на любой предмет (макс GEAR_SOCKET_SLOTS).
-export const SOCKET_DRILL_RECIPE: CraftRecipe = {
-  id: "c_drill", name: "Гнездовщик", icon: "🪛",
-  desc: "Сверло: +1 гнездо под руну на предмет (макс 3). Ролл решает судьбу.",
-  mats: [{ type: "ore", amount: 20 }, { type: "crystal", amount: 15 }, { type: "essence", amount: 5 }],
-  result: { kind: "drill", value: 1 },
-};
-
 export const PORTAL_BASES: BaseSlot[] = ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring"];
 export const PORTAL_SET_DROP_CHANCE = 0.05;
 /**
@@ -613,15 +584,16 @@ export function clampItemAffixes(it: Item): Item {
     delete gear.uniqueId;
     delete gear.lootDepth;
   }
-  const sockets = Number.isFinite(gear.sockets)
-    ? Math.max(0, Math.min(GEAR_SOCKET_SLOTS, Math.floor(gear.sockets!))) : 0;
+  // Гнёзда были полем руной-системы; предмет их больше не несёт, поэтому чужое
+  // поле просто снимаем — иначе оно кочевало бы из сейва в сейв.
+  const stale = (gear as Item & { sockets?: number }).sockets !== undefined;
   const sell = Number.isFinite(gear.sell)
     ? Math.min(Math.max(0, Math.floor(gear.sell)), sellCeiling(gear.rarity, gear.ilvl)) : 0;
   const plus = Math.max(0, Math.min(ITEM_PLUS_MAX, Math.floor(Number(gear.plus) || 0)));
   const plusOk = gear.plus === undefined ? plus === 0 : gear.plus === plus;
-  if (sell === gear.sell && (gear.sockets === undefined || sockets === gear.sockets) && plusOk) return gear;
+  if (!stale && sell === gear.sell && plusOk) return gear;
   const next: Item = { ...gear, sell };
-  if (gear.sockets !== undefined) next.sockets = sockets;
+  delete (next as Item & { sockets?: number }).sockets;
   if (plus > 0) next.plus = plus; else delete next.plus;
   return next;
 }
@@ -641,11 +613,9 @@ export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck:
   let name = `${agreePrefix(PREFIX[rarity][Math.floor(Math.random() * 3)], noun)} ${noun}`;
   if (rarity >= 2 && Math.random() < 0.55) name += ` ${SUFFIX[Math.floor(Math.random() * SUFFIX.length)]}`;
   const sell = Math.round(Math.pow(rarity + 1, 2.1) * 9 + ilvl * 1.4);
-  const sockets = rollSockets(rarity);
   return clampItemAffixes({
     uid, base, name, rarity, ilvl, stats, sell, gearVersion: GEAR_VERSION,
     ...(depth !== undefined ? { lootDepth: depth, abyss: true } : {}),
-    ...(sockets > 0 ? { sockets } : {}),
   });
 }
 
@@ -892,6 +862,8 @@ export const DUNGEONS: DungeonDef[] = [
   { tier: 5, name: "Сердце Бездны", desc: "Финальная точка маршрута. Пока что", bossKey: "voidmaw", minLevel: 40, needWins: 14 },
 ];
 export const PARTY_TICKETS_DAILY = 3;
+// Рекламная попытка позволяет превысить дневную выдачу: 3 бесплатно + 2 ролика по +1.
+export const PARTY_TICKETS_MAX = PARTY_TICKETS_DAILY + 2;
 export const PARTY_TIME = 60; // сек на убийство босса
 // Щедрость экспедиции на день. Экспедиция I бесплатна и не имеет ключа, поэтому
 // без лимита она превращалась в кнопку: замер 24ч дал 992 забега и 12.8к осколков
@@ -1006,8 +978,8 @@ export const JOURNAL: JournalDef[] = [
     mods: { hpPct: 15 }, flavor: "Чем глубже, тем меньше света и больше наград." },
   { id: "j32", book: 3, title: "Первый победный поход", desc: "Закончи 5 экспедиций", metric: "runWins", target: 5,
     mods: { dmgPct: 15, luck: 10 }, flavor: "Вынести все двадцать волн и не потерять зелья — искусство." },
-  { id: "j33", book: 3, title: "Каменная работа", desc: "Вставь 6 рун", metric: "runes", target: 6,
-    mods: { crit: 6 }, flavor: "Гнёзда свёрлены, руны подогнаны, пальцы в мозолях." },
+  { id: "j33", book: 3, title: "Каменная работа", desc: "Набери 6 уровней заточки слотов", metric: "slotLevels", target: 6,
+    mods: { crit: 6 }, flavor: "Точильный камень не делает сильнее. Он делает ровнее." },
   { id: "j34", book: 3, title: "Ветка в крови", desc: "30 рангов узлов Атласа", metric: "atlas", target: 30,
     mods: { crit: 8, critDmg: 20 }, flavor: "Атлас не карта. Это обещание." },
   { id: "j35", book: 3, title: "Триумвират", desc: "Победи 3 пати-подземелья", metric: "partyWins", target: 3,
@@ -1154,7 +1126,7 @@ export const ACTS: ActDef[] = [
     // Кровь в награде: у Портала вход — капля, и открываться он должен вместе с
     // первой каплей, а не «когда-нибудь потом, если повезёт со стражей».
     reward: { gold: 60_000, gems: 60, shards: 800, blood: 2 },
-    unlock: ["portal", "runes"],
+    unlock: ["portal"],
   },
   {
     id: 5, name: "Сад Костей и Город Цепей", icon: "skeleton",
@@ -1227,7 +1199,7 @@ export const UNLOCK: Record<string, number> = (() => {
 export const FEATURE_NAMES: Record<string, string> = {
   bestiary: "Бестиарий", craft: "Крафт", pet: "Питомец", journal: "Летопись",
   atlas: "Атлас", party: "Пати", run: "Рогалик", portal: "Портал",
-  runes: "Руны", prestige: "Престиж", base: "База",
+  prestige: "Престиж", base: "База",
   quests: "Квесты", shop: "Лавка", ach: "Свершения", event: "Ивенты",
   duel: "Дуэли", guild: "Гильдия", guildboss: "Босс ГВ", battlepass: "Боевой пропуск",
   tournament: "Турнир", social: "Соцсети", afk: "Офлайн", chat: "Чат", opt: "Настройки",
@@ -1343,6 +1315,17 @@ export const CDR_MIN_CD = 10;
  * по-прежнему зарабатывает больше — у него демпфера нет.
  */
 export const AUTO_CAST_MULT = 0.6;
+/**
+ * Глобальная перезарядка навыка, сек. Каст любой вещи (ручной или авто-каст)
+ * на это время запирает и автоатаку, и остальные навыки: раньше замах руки и
+ * скил прилетали в один тик, и на экране была каша из чисел, по которым нельзя
+ * понять, что именно убило. 0.25 — потолок «бесплатной» серии: на ферме тир 20
+ * за 60 с по несмертельной груше авто-урон mage/archer с локом и без него
+ * расходятся в пределах шума (−5%..0%), а при 0.4 падает уже на 14–19% и ломается
+ * кривая забегов в тестах. Число держим в одном месте — его правка это правка
+ * экономики, а не анимации.
+ */
+export const SKILL_GCD = 0.25;
 /** Матожидание одного урона от шанса и силы крита (крит +50% × сила 50% → 1.25). */
 export function critExpect(crit: number, critDmg: number): number {
   return 1 + Math.max(0, crit) / 100 * Math.max(0, critDmg / 100 - 1);
@@ -1380,20 +1363,132 @@ export function journalModLabel(k: string, v: number): string {
 }
 
 /* ================= ACHIEVEMENTS ================= */
-export const ACHS: QuestDef[] = [
-  { id: "a1", title: "Зачистка", desc: "100 побед", metric: "kills", target: 100, reward: { gems: 5 }, flavor: "" },
-  { id: "a2", title: "Конвейер смерти", desc: "1000 побед", metric: "kills", target: 1000, reward: { gems: 20 }, flavor: "" },
-  { id: "a3", title: "Гроза боссов", desc: "5 боссов", metric: "bosses", target: 5, reward: { gems: 15 }, flavor: "" },
-  { id: "a4", title: "Меткий глаз", desc: "100 критов", metric: "crits", target: 100, reward: { gems: 5 }, flavor: "" },
-  { id: "a5", title: "Скряга", desc: "10 000 золота за всё время", metric: "goldEarned", target: 10000, reward: { gems: 10 }, flavor: "" },
-  { id: "a6", title: "Десятка", desc: "10 уровень", metric: "level", target: 10, reward: { gems: 10 }, flavor: "" },
-  { id: "a7", title: "Ветеран Бездны", desc: "25 уровень", metric: "level", target: 25, reward: { gems: 30 }, flavor: "" },
-  { id: "a8", title: "Охотник за легендами", desc: "1 легендарный предмет", metric: "legendaries", target: 1, reward: { gems: 10 }, flavor: "" },
-  { id: "a9", title: "Модник", desc: "Заполни все 8 слотов", metric: "equippedCount", target: 8, reward: { gems: 15 }, flavor: "" },
-  { id: "a10", title: "Глубоководье", desc: "Волна 50 (Бездна, волна 10)", metric: "maxWave", target: 50, reward: { gems: 15 }, flavor: "" },
-  { id: "a11", title: "Аптечка", desc: "Выпей 10 зелий", metric: "potionsUsed", target: 10, reward: { gems: 5 }, flavor: "" },
-  { id: "a12", title: "Бывалый", desc: "Умри хотя бы раз", metric: "deaths", target: 1, reward: { gems: 5 }, flavor: "" },
-];
+/**
+ * Лестница достижений (120 штук): от «первая сотня мобов» до «миллион побед».
+ * Награды только в кристаллах — экран «Ещё» показывает именно их, и CLAIM_ACH
+ * в logic.ts начисляет только gems. Порядок в массиве ≈ порядок сложности.
+ */
+type AchRow = [id: string, title: string, desc: string, metric: string, target: number, gems: number];
+let achSeq = 0;
+const A = (title: string, desc: string, metric: string, target: number, gems: number): AchRow =>
+  [`a${++achSeq}`, title, desc, metric, target, gems];
+/** Ступень метрики: одинаковые описания и награды по возрастанию порога. */
+const ladder = (
+  metric: string,
+  tiers: Array<[title: string, target: number]>,
+  gems: number[],
+  desc: (target: number) => string,
+): AchRow[] => tiers.map(([title, target], i) => A(title, desc(target), metric, target, gems[i]));
+const num = (n: number) => n.toLocaleString("ru");
+
+export const ACHS: QuestDef[] = ([
+  // Убийства — от разминки до легенды.
+  ...ladder("kills", [
+    ["Зачистка", 100], ["Отряд расправился", 500], ["Конвейер смерти", 2_000], ["Мясорубка", 10_000],
+    ["Стальной шквал", 50_000], ["Легенда бойни", 250_000], ["Палач Бездны", 1_000_000],
+  ], [5, 10, 20, 40, 75, 150, 300], v => `${num(v)} побед`),
+  // Боссы.
+  ...ladder("bosses", [
+    ["Гроза боссов", 5], ["Охотник на чудовищ", 25], ["Укротитель тьмы", 100], ["Ломатель хребтов", 500],
+    ["Кара боссов", 2_500], ["Пожиратель легенд", 10_000],
+  ], [15, 30, 60, 120, 250, 500], v => `${num(v)} боссов`),
+  // Криты.
+  ...ladder("crits", [
+    ["Меткий глаз", 100], ["Хищник", 1_000], ["Снайпер", 10_000], ["Точный как штык", 100_000],
+    ["Мастер критов", 1_000_000],
+  ], [5, 15, 40, 100, 250], v => `${num(v)} критов`),
+  // Золото за всё время.
+  ...ladder("goldEarned", [
+    ["Скряга", 10_000], ["Сотня тысяч", 100_000], ["Мешок золота", 1_000_000], ["Золотой поток", 10_000_000],
+    ["Банкир", 100_000_000], ["Золотой бог", 1_000_000_000],
+  ], [10, 25, 60, 120, 250, 500], v => `${num(v)} золота за всё время`),
+  // Уровень героя.
+  ...ladder("level", [
+    ["Десятка", 10], ["Ветеран Бездны", 25], ["Старожил", 50], ["Маэстро", 75], ["Легенда", 100],
+  ], [10, 30, 60, 100, 200], v => `${v} уровень`),
+  // Волна (Бездна).
+  ...ladder("maxWave", [
+    ["Глубоководье", 50], ["Глубже", 100], ["Безднабрь", 250], ["Дно океана", 500],
+    ["Небо упало", 1_000], ["За границей", 2_000], ["Абсолют", 5_000],
+  ], [15, 30, 60, 100, 150, 250, 400], v => `Волна ${num(v)}`),
+  // Зелья и смерти.
+  ...ladder("potionsUsed", [
+    ["Аптечка", 10], ["Походная аптека", 100], ["Склад зелий", 1_000],
+  ], [5, 20, 60], v => `Выпей ${num(v)} зелий`),
+  ...ladder("deaths", [
+    ["Бывалый", 1], ["Живучка", 10], ["Бессмертный (пока)", 100],
+  ], [5, 15, 40], v => `Умри ${num(v)} раз`),
+  // Пати, сеты, забеги.
+  ...ladder("partyWins", [
+    ["Мастер пати", 10], ["Ветеран пати", 100], ["Золотой состав", 1_000],
+  ], [20, 60, 200], v => `${num(v)} побед в пати`),
+  ...ladder("setPieces", [
+    ["Первый сет", 3], ["Коллекционер сетов", 20], ["Полный гардероб сетов", 100],
+  ], [15, 50, 150], v => `${num(v)} предметов сетов`),
+  ...ladder("runWins", [
+    ["Первый забег", 1], ["Забегчик", 50], ["Марафонец", 500],
+  ], [10, 40, 120], v => `${num(v)} победных забегов`),
+  // Кровь и осколки.
+  ...ladder("blood", [
+    ["Первая кровь", 1], ["Кровавый барон", 100], ["Алый владыка", 1_000],
+  ], [5, 40, 100], v => `${num(v)} капель крови`),
+  ...ladder("shards", [
+    ["Осколочный сбор", 50], ["Хранитель осколков", 500], ["Сокровищница", 5_000],
+  ], [10, 50, 150], v => `${num(v)} осколков`),
+  // Легендарки и слоты.
+  A("Охотник за легендами", "1 легендарный предмет", "legendaries", 1, 10),
+  A("Коллекционер легенд", "10 легендарных предметов", "legendaries", 10, 50),
+  A("Легендарный арсенал", "25 легендарных предметов", "legendaries", 25, 150),
+  A("Модник", "Заполни все 8 слотов", "equippedCount", 8, 15),
+  // Экспедиция, Портал, Атлас, Алтарь — глубина и вложения.
+  ...ladder("tier", [
+    ["Первый tier", 1], ["Опытный экспедиционер", 2], ["Мастер глубин", 3],
+    ["Легенда экспедиции", 5], ["Повелитель глубин", 7], ["Абсолют глубин", 10],
+  ], [10, 20, 40, 75, 120, 200], v => `Экспедиция: tier ${v + 1}`),
+  ...ladder("portal", [
+    ["Первый портал", 1], ["Открыватель", 2], ["Штурмующий", 3],
+    ["Проходчик", 5], ["Ломатель глубин", 7], ["Повелитель Портала", 10],
+  ], [10, 20, 40, 75, 120, 200], v => `Портал: пройдено ${v}`),
+  ...ladder("atlas", [
+    ["Первые вложения", 10], ["Атлас растёт", 50], ["Сила атласа", 100], ["Мастер атласа", 500],
+    ["Атлас легенд", 1_000], ["Божественный атлас", 5_000], ["Абсолют атласа", 10_000],
+  ], [10, 20, 40, 75, 120, 200, 300], v => `${num(v)} очков атласа`),
+  ...ladder("altar", [
+    ["Первое улучшение", 1], ["Рост силы", 3], ["Ступени алтаря", 5],
+    ["Хранитель алтаря", 8], ["Алтарь легенд", 12],
+  ], [10, 20, 40, 75, 120], v => `${v} улучшений алтаря`),
+  // Престиж, эссенция, камень богов, дуэли, заточка, бестиарий.
+  ...ladder("prestige", [
+    ["Перерождение", 1], ["Второе дыхание", 3], ["Цикл воздаяния", 5],
+    ["Вечное возвращение", 10], ["Легенда перерождений", 20],
+  ], [20, 40, 80, 150, 300], v => `${v} перерождений`),
+  ...ladder("essence", [
+    ["Первая эссенция", 100], ["Сбор эссенции", 500], ["Мастер эссенции", 1_000],
+    ["Океан эссенции", 5_000], ["Абсолют эссенции", 10_000],
+  ], [15, 30, 60, 120, 250], v => `${num(v)} эссенции`),
+  A("Пробуждение", "Разбуди камень бога", "godstone", 1, 50),
+  ...ladder("duelWins", [
+    ["Первая дуэль", 1], ["Дуэлист", 5], ["Мастер дуэлей", 10],
+    ["Чемпион арены", 25], ["Легенда арены", 50], ["Абсолют дуэлей", 100],
+  ], [10, 20, 40, 75, 120, 200], v => `${num(v)} побед в дуэлях`),
+  ...ladder("slotLevels", [
+    ["Заточка", 5], ["Точильщик", 10], ["Мастер заточки", 20], ["Абсолют заточки", 40],
+  ], [10, 25, 50, 100], v => `${v} уровней заточки слотов`),
+  ...ladder("bestiary", [
+    ["Первые находки", 10], ["Следопыт", 25], ["Знаток твари", 50], ["Летописец Бездны", 100],
+  ], [10, 25, 50, 100], v => `${num(v)} существ в бестиарии`),
+  // Дни и недели.
+  A("Дневник охоты", "1 000 убийств за день", "dkills", 1_000, 15),
+  A("Охотничий день", "5 000 убийств за день", "dkills", 5_000, 40),
+  A("Бой без остановки", "50 боссов за день", "dbosses", 50, 20),
+  A("Золотой день", "100 000 золота за день", "dgold", 100_000, 20),
+  A("Неделя охоты", "5 000 убийств за неделю", "wkills", 5_000, 25),
+  A("Неделя бойни", "20 000 убийств за неделю", "wkills", 20_000, 60),
+  A("Неделя боссов", "100 боссов за неделю", "wbosses", 100, 30),
+  A("Неделя золота", "1 млн золота за неделю", "wgold", 1_000_000, 30),
+  A("Неделя магии", "5 000 кастов за неделю", "wcasts", 5_000, 25),
+  A("Неделя крафта", "10 000 ресурсов за неделю", "wres", 10_000, 25),
+] as AchRow[]).map(([id, title, desc, metric, target, gems]) => ({ id, title, desc, metric, target, reward: { gems }, flavor: "" }));
 
 /* ================= SHOP ================= */
 export interface ShopDef {
@@ -1428,7 +1523,7 @@ const OFFER_WEIGHTS: [ShopOfferKind, number][] = [
 ];
 const OFFER_STONES = ["stone_common", "stone_uncommon", "stone_rare"];
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6D2B79F5) >>> 0;
@@ -1580,7 +1675,7 @@ export const ZONE_RESOURCES: Record<number, string[]> = {
 export interface CraftRecipe {
   id: string; name: string; icon: string; desc: string;
   mats: { type: string; amount: number }[];
-  result: { kind: "potion" | "gold" | "gem" | "item" | "stone" | "rune" | "drill"; value?: number; minRarity?: number; ilvlBonus?: number };
+  result: { kind: "potion" | "gold" | "gem" | "item" | "stone" | "rune"; value?: number; minRarity?: number; ilvlBonus?: number };
 }
 export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: "c_potion", name: "Настой бодрости", icon: "🧪", desc: "Сварить 1 зелье (45% HP)", mats: [{ type: "herb", amount: 5 }], result: { kind: "potion", value: 1 } },
@@ -1592,7 +1687,6 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: "c_gem", name: "Кристальная крошка", icon: "💎", desc: "Выжать 5 кристаллов из самоцветов", mats: [{ type: "gem", amount: 10 }, { type: "crystal", amount: 10 }], result: { kind: "gem", value: 5 } },
   { id: "c_item", name: "Кузня предков", icon: "⚒️", desc: "Выковать предмет (редкий+) под выбранный слот", mats: [{ type: "ore", amount: 25 }, { type: "crystal", amount: 15 }, { type: "essence", amount: 10 }], result: { kind: "item", minRarity: 2, ilvlBonus: 5 } },
   { id: "c_legend", name: "Легендарная кузня", icon: "⚔️", desc: "Гарантированно выковать легендарный предмет под выбранный слот", mats: [{ type: "gem", amount: 20 }, { type: "darkmatter", amount: 15 }, { type: "essence", amount: 20 }], result: { kind: "item", minRarity: 4, ilvlBonus: 8 } },
-  SOCKET_DRILL_RECIPE,
 ];
 
 /* ================= ЭКСПЕДИЦИЯ (эндгейм под руны) ================= */
@@ -1632,8 +1726,6 @@ export const expeditionXpMult = (tier: number) => 1 + 0.25 * Math.max(0, tier - 
 export const expeditionShardMult = (tier: number) => 1 + 0.35 * Math.max(0, tier - 1);
 export const expeditionBloodChance = (tier: number) => 0.05 + 0.015 * Math.max(0, tier - 1);
 
-// Руна высокого тира сильнее и в билде (статы руны в шмоте).
-export const RUNE_TIER_STAT_MULT = (tier: number) => 1 + 0.25 * Math.max(0, tier - 1);
 // XP питомцу за босса этапа: связка «эндгейм → питомцы».
 export const expeditionPetXp = (tier: number) => 25 * Math.max(1, tier);
 
@@ -1642,7 +1734,7 @@ export const EXPEDITION_RUNE_RECIPES: CraftRecipe[] = EXPEDITION_TIERS.map(t => 
   id: `c_rune_t${t.tier}`,
   name: `Руна экспедиции ${t.roman}`,
   icon: "ᚱ",
-  desc: `Ключ к этапу ${t.roman}. В шмоте даёт +${25 * (t.tier - 1)}% к статам руны`,
+  desc: `Ключ к этапу ${t.roman}`,
   mats: t.runeCost,
   result: { kind: "rune" as const, value: t.tier },
 }));
@@ -2142,32 +2234,25 @@ export const petPowerMult = (level: number, stars: number) =>
 /** Звёзды: кормление дубликатом расходки питомца (эссенция/кровь/осколки) — цена растёт со звёздами. */
 export const petStarCost = (stars: number) => ({ essence: 20 * (stars + 1), blood: 2 * (stars + 1) });
 
-/* ================= РУНЫ ================= */
+/* ================= РУНЫ (ключи этапов Экспедиции) ================= */
+// Руна — только пропуск на этап: статов у неё нет, в шмотку они не вставляются.
+// Имена и иконки оставлены как вкус наград, привязка к тиру — в `tier`.
 export interface RuneDef {
   id: string;
   name: string;
   icon: string;
   color: string;
-  stats: Partial<Record<StatKey, number>>;
-  setBonus?: string;
-  description: string;
 }
 
 export const RUNES: RuneDef[] = [
-  { id: "rune_fire", name: "Руна Огня", icon: "flame", color: "#ff6b3d", stats: { dmgPct: 4 }, description: "+4% к урону (тир ×1.25)" },
-  { id: "rune_ice", name: "Руна Льда", icon: "snow", color: "#4cc3ff", stats: { armor: 8, regen: 0.6 }, description: "+8 брони, +0.6 регенерации (тир ×1.25)" },
-  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8", stats: { crit: 4, critDmg: 20 }, description: "крит +4% от базы, +20% крит. урона (тир ×1.25)" },
-  { id: "rune_life", name: "Руна Жизни", icon: "heart", color: "#4ade80", stats: { hpPct: 5, regen: 0.8 }, description: "+5% HP, +0.8 регенерации (тир ×1.25)" },
-  { id: "rune_gold", name: "Руна Богатства", icon: "coin", color: "#f0b429", stats: { goldPct: 6 }, description: "+6% к золоту (тир ×1.25)" },
-  { id: "rune_xp", name: "Руна Знаний", icon: "book", color: "#38bdf8", stats: { xpPct: 6 }, description: "+6% к опыту (тир ×1.25)" },
-  { id: "rune_luck", name: "Руна Удачи", icon: "clover", color: "#8ee06e", stats: { luck: 8 }, description: "+8 к удаче (тир ×1.25)" },
-  { id: "rune_as", name: "Руна Скорости", icon: "bolt", color: "#fbbf24", stats: { as: 6 }, description: "+6% к скорости атаки (тир ×1.25)" },
-];
-
-export const RUNE_SETS = [
-  { name: "Огненный шторм", runes: ["rune_fire", "rune_fire", "rune_shadow"], bonus: { dmgPct: 8, critDmg: 25 } },
-  { name: "Ледяная крепость", runes: ["rune_ice", "rune_ice", "rune_life"], bonus: { armor: 30, regen: 1.2 } },
-  { name: "Золотая лихорадка", runes: ["rune_gold", "rune_luck", "rune_xp"], bonus: { goldPct: 10, xpPct: 8 } },
+  { id: "rune_fire", name: "Руна Огня", icon: "flame", color: "#ff6b3d" },
+  { id: "rune_ice", name: "Руна Льда", icon: "snow", color: "#4cc3ff" },
+  { id: "rune_shadow", name: "Руна Тени", icon: "skull", color: "#9b7bd8" },
+  { id: "rune_life", name: "Руна Жизни", icon: "heart", color: "#4ade80" },
+  { id: "rune_gold", name: "Руна Богатства", icon: "coin", color: "#f0b429" },
+  { id: "rune_xp", name: "Руна Знаний", icon: "book", color: "#38bdf8" },
+  { id: "rune_luck", name: "Руна Удачи", icon: "clover", color: "#8ee06e" },
+  { id: "rune_as", name: "Руна Скорости", icon: "bolt", color: "#fbbf24" },
 ];
 
 /* ================= BASE BUILDINGS ================= */
@@ -2270,14 +2355,16 @@ export const BESTIARY_ENTRIES = [
  * иначе слот вернёт 429, а кнопка уже пообещала награду.
  */
 export type AdSlotDef = {
-  label: string; daily: number; potions?: number; shards?: number; bpXp?: number; sparks?: number;
+  label: string; daily: number; potions?: number; blood?: number; ticket?: number; bpXp?: number; sparks?: number;
   mats?: Partial<Record<string, number>>;
   chest?: { minRarity: Rarity; cap: Rarity; ilvlBonus: number };
 };
 export const AD_SLOTS: Record<string, AdSlotDef> = {
   offline_bonus: { label: "×2 ко всему", daily: 1 },
   potions: { label: "+3 зелья", daily: 2, potions: 3 },
-  shards: { label: "+10 осколков", daily: 3, shards: 10 },
+  // Осколочный слот убран с Алтаря: награда за просмотр — кровь, а не валюта Алтаря.
+  blood: { label: "+3 капли", daily: 2, blood: 3 },
+  party_ticket: { label: "+1 попытка пати", daily: 2, ticket: 1 },
   /* Новые слоты стоят только там, где игрок сам хочет продолжить: пропуск
      качается долго, материалы крафта кончаются, а смерть в кольце фермы
      включает таймер отлёжки. Награда разовая, с потолком и без вечных статов —
@@ -2293,3 +2380,9 @@ export const AD_SLOTS: Record<string, AdSlotDef> = {
 export const AD_DAILY_TOTAL = 16;
 /** До этого момента после запуска игры реклама не показывается нигде. */
 export const AD_UNLOCK_MS = 60_000;
+
+/* ================= БОНУС ЗА ОНЛАЙН =================
+ * Банер в главном меню: 10 минут в открытом клиенте — и раз в сутки можно забрать
+ * набор. Проходка и попытка пати — то, чего всегда не хватает «на один заход ещё»,
+ * поэтому приз завязан на ежедневный возврат, а не на фарм второй валютой. */
+export const ONLINE_BONUS = { sec: 600, gems: 5, blood: 3, passes: 1, tickets: 1 };

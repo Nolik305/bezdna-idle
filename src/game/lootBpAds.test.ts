@@ -166,8 +166,8 @@ describe("Рекламные слоты", () => {
 
   it("суточный бюджет закрывает все слоты сразу", () => {
     const s = base();
-    s.adClaims = { day: todayStr(), kinds: { shards: AD_DAILY_TOTAL } };
-    expect(reducer(s, { type: "CLAIM_AD", kind: "shards", shards: 10 })).toBe(s);
+    s.adClaims = { day: todayStr(), kinds: { blood: AD_DAILY_TOTAL } };
+    expect(reducer(s, { type: "CLAIM_AD", kind: "blood", blood: 3 })).toBe(s);
     expect(reducer(s, { type: "CLAIM_AD", kind: "chest" })).toBe(s);
     const sum = Object.values(AD_SLOTS).reduce((n, slot) => n + slot.daily, 0);
     expect(sum).toBeGreaterThanOrEqual(AD_DAILY_TOTAL);

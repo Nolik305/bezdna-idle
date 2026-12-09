@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AD_DAILY_TOTAL, AD_SLOTS, OFFLINE_CAP_SEC, POTION_CAP } from "./data";
+import { AD_DAILY_TOTAL, AD_SLOTS, OFFLINE_CAP_SEC, ONLINE_BONUS, PARTY_TICKETS_DAILY, PARTY_TICKETS_MAX, POTION_CAP } from "./data";
 import { newGame, reducer, todayStr } from "./logic";
 import type { GameState } from "./types";
 
@@ -10,7 +10,7 @@ const rested = (over: Partial<GameState> = {}): GameState => ({
   ...over,
 });
 
-const claim = (s: GameState, a: { kind: string; gold?: number; xp?: number; potions?: number; shards?: number }) =>
+const claim = (s: GameState, a: { kind: string; gold?: number; xp?: number; potions?: number; blood?: number; ticket?: number }) =>
   reducer(s, { type: "CLAIM_AD", ...a });
 
 describe("rewarded ads", () => {
@@ -54,12 +54,20 @@ describe("rewarded ads", () => {
     expect(next.hero.gold).toBe(s.hero.gold + 5000);
   });
 
-  it("grants potions and shards only up to the slot definition", () => {
+  it("grants potions and blood only up to the slot definition", () => {
     const s = { ...newGame(), modal: null };
     const potions = claim(s, { kind: "potions", potions: 99 });
     expect(potions.hero.potions).toBe(Math.min(POTION_CAP, s.hero.potions + (AD_SLOTS.potions.potions || 0)));
-    const shards = claim(s, { kind: "shards", shards: 99 });
-    expect(shards.shards).toBe(s.shards + (AD_SLOTS.shards.shards || 0));
+    const blood = claim(s, { kind: "blood", blood: 99 });
+    expect(blood.blood).toBe(s.blood + (AD_SLOTS.blood.blood || 0));
+    expect(blood.shards).toBe(s.shards);
+  });
+
+  it("party ticket from an ad stacks above the daily free three but stops at the cap", () => {
+    let s: GameState = { ...newGame(), modal: null };
+    for (let i = 0; i < AD_SLOTS.party_ticket.daily; i++) s = claim(s, { kind: "party_ticket", ticket: 99 });
+    expect(s.daily.tickets).toBe(Math.min(PARTY_TICKETS_MAX, PARTY_TICKETS_DAILY + AD_SLOTS.party_ticket.daily));
+    expect(claim(s, { kind: "party_ticket", ticket: 99 }).daily.tickets).toBe(s.daily.tickets);
   });
 
   it("caps a slot at its own daily limit", () => {
@@ -72,21 +80,45 @@ describe("rewarded ads", () => {
 
   it("holds the global daily budget across slots", () => {
     const s: GameState = { ...newGame(), modal: null, adClaims: { day: todayStr(), kinds: { probe: AD_DAILY_TOTAL } } };
-    expect(claim(s, { kind: "shards", shards: 10 }).shards).toBe(s.shards);
+    expect(claim(s, { kind: "blood", blood: 3 }).blood).toBe(s.blood);
   });
 
   it("resets the budget on a new day", () => {
-    const s: GameState = { ...newGame(), modal: null, adClaims: { day: "2000-01-01", kinds: { shards: 9 } } };
-    const next = claim(s, { kind: "shards", shards: 10 });
-    expect(next.shards).toBe(s.shards + 10);
-    expect(next.adClaims).toEqual({ day: todayStr(), kinds: { shards: 1 } });
+    const s: GameState = { ...newGame(), modal: null, adClaims: { day: "2000-01-01", kinds: { blood: 9 } } };
+    const next = claim(s, { kind: "blood", blood: 3 });
+    expect(next.blood).toBe(s.blood + 3);
+    expect(next.adClaims).toEqual({ day: todayStr(), kinds: { blood: 1 } });
   });
 
   it("rejects a kind that is not on the list", () => {
     const s = { ...newGame(), modal: null };
-    const next = claim(s, { kind: "gold_factory", gold: 1e9, xp: 1e9, potions: 99, shards: 99 });
+    const next = claim(s, { kind: "gold_factory", gold: 1e9, xp: 1e9, potions: 99 });
     expect(next.hero.gold).toBe(s.hero.gold);
-    expect(next.shards).toBe(s.shards);
+    expect(next.blood).toBe(s.blood);
     expect(next.adClaims).toBeUndefined();
+  });
+
+  describe("бонус за онлайн", () => {
+    it("не платит раньше времени и не платит дважды за сутки", () => {
+      const s: GameState = { ...newGame(), modal: null, online: { date: todayStr(), sec: 0, claimed: false, at: Date.now() } };
+      expect(reducer(s, { type: "ONLINE_CLAIM" })).toBe(s);
+      const ready = { ...s, online: { ...s.online!, sec: ONLINE_BONUS.sec } };
+      const got = reducer(ready, { type: "ONLINE_CLAIM" });
+      expect(got.hero.gems).toBe(ready.hero.gems + ONLINE_BONUS.gems);
+      expect(got.blood).toBe(ready.blood + ONLINE_BONUS.blood);
+      expect(got.totals.blood).toBe(ready.totals.blood + ONLINE_BONUS.blood);
+      expect(got.campaign.passes).toBe((ready.campaign.passes ?? 0) + ONLINE_BONUS.passes);
+      expect(got.daily.tickets).toBe(Math.min(PARTY_TICKETS_MAX, ready.daily.tickets + ONLINE_BONUS.tickets));
+      expect(got.online!.claimed).toBe(true);
+      expect(reducer(got, { type: "ONLINE_CLAIM" })).toBe(got);
+    });
+
+    it("вчерашний прогресс сгорает, а тики заводят счётчик заново", () => {
+      const stale: GameState = { ...newGame(), modal: null, online: { date: "2000-01-01", sec: 1e9, claimed: false, at: 0 } };
+      expect(reducer(stale, { type: "ONLINE_CLAIM" })).toBe(stale);
+      const after = reducer(stale, { type: "TICK", dt: 0.1 });
+      expect(after.online?.date).toBe(todayStr());
+      expect(after.online!.sec).toBeLessThan(ONLINE_BONUS.sec);
+    });
   });
 });

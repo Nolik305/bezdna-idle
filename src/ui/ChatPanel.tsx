@@ -12,9 +12,9 @@ const PENDING_TTL_MS = 60_000;
 /** Насколько близко к низу надо стоять, чтобы считать список прижатый. */
 const STICK_PX = 48;
 
-export function ChatPanel() {
+export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: string) => void }) {
   const vk = useVk();
-  const { inVk, launchParams, isAdmin, cloudStatus } = vk;
+  const { inVk, launchParams, canModerate, cloudStatus } = vk;
   const netDown = cloudStatus === "error" || cloudStatus === "offline";
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
@@ -186,8 +186,8 @@ export function ChatPanel() {
               </div>
             )}
             {msgs.map(m => (
-              <MsgRow key={m.id} m={m} isAdmin={isAdmin} reported={reported.has(m.id)}
-                onRemove={() => remove(m.id)} onReport={() => report(m.id)} />
+              <MsgRow key={m.id} m={m} isAdmin={canModerate} reported={reported.has(m.id)}
+                onRemove={() => remove(m.id)} onReport={() => report(m.id)} onUser={onUser} />
             ))}
           </div>
 

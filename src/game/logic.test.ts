@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
 import { GEAR_VERSION, itemStatRange } from "./equipment";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, rollSockets, GEAR_SOCKET_SLOTS, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
   FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
@@ -240,7 +240,10 @@ describe("подклассы: крит в авто-касте, дверь по �
   it("авто-каст не бьёт скил, до которого герой ещё не дошёл", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.99); // крит не катится, замер чистый
     const s = runArena(arena(23, "pyro", { fireball: 10, frost: 10, pyro_flame: 10 }), ["fireball", "frost", "pyro_flame"]);
-    const next = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    // Глобальная перезарядка отпускает ротацию по одному навыку за окно, поэтому
+    // ждём, пока «Огненный шар» отлокист, и только тогда смотрим на «Раскол».
+    let next = s;
+    for (let i = 0; i < 10 && !(next.run.cds.frost > 0); i++) next = reducer(next, { type: "TICK", dt: 0.1 } as any);
     expect(next.run.cds.frost).toBeGreaterThan(0);
     expect(next.run.cds.pyro_flame ?? 0).toBe(0);
   });
@@ -754,7 +757,7 @@ describe("resources & crafting", () => {
     const withKey = reducer(openAll({
       ...newGame(),
       expeditionDepth: 2,
-      runes: { gear: {}, inventory: [{ runeId: RUNES[0].id, count: 1, tier: 2 }] },
+      runes: { inventory: [{ runeId: RUNES[0].id, count: 1, tier: 2 }] },
     }), { type: "START_RUN", kind: "exp", depth: 2 });
     expect(withKey.run.active).toBe(true);
     expect(withKey.run.depth).toBe(2);
@@ -792,35 +795,12 @@ describe("resources & crafting", () => {
     expect(expeditionShardMult(8)).toBeCloseTo(1 + 0.35 * 7);
   });
 
-  it("equipped rune stats grow with tier", () => {
+  it("руна не даёт статов в шмоте: она только ключ этапа", () => {
     const base = { ...newGame(), hero: { ...newGame().hero, classId: "mage" as const } };
-    const runeId = "rune_fire"; // +3% урона
-    const item = { uid: 1, base: "armor" as const, name: "t", rarity: 2 as const, ilvl: 1, stats: {}, sell: 1, sockets: 1 };
-    const withT1 = { ...base, inv: [item], runes: { gear: { 1: { uid: 1, sockets: 1, runes: [{ runeId, rank: 1 }] } }, inventory: [] } };
-    const withT4 = { ...base, inv: [item], runes: { gear: { 1: { uid: 1, sockets: 1, runes: [{ runeId, rank: 4 }] } }, inventory: [] } };
-    expect(runStats(withT4).dmg).toBeGreaterThan(runStats(withT1).dmg);
+    const item = { uid: 1, base: "armor" as const, name: "t", rarity: 2 as const, ilvl: 1, stats: { armor: 10 }, sell: 1 };
+    const bare = { ...base, inv: [item], equip: { ...base.equip, armor: item }, runes: { inventory: [{ runeId: "rune_fire", count: 1, tier: 4 }] } };
+    expect(getStats(bare)).toEqual(getStats({ ...base, inv: [item], equip: { ...base.equip, armor: item } }));
     expect(expeditionHpMult(8)).toBeGreaterThan(expeditionHpMult(1));
-  });
-
-  it("item sockets: gray/green never, blue 15%@1, epic 30%@2, legend 50%@2, abyss 70%@3", () => {
-    expect(rollSockets(0)).toBe(0);
-    expect(rollSockets(1)).toBe(0);
-    expect(GEAR_SOCKET_SLOTS).toBe(3);
-    for (let i = 0; i < 200; i++) {
-      expect(rollSockets(2)).toBeLessThanOrEqual(1);
-      expect(rollSockets(3)).toBeLessThanOrEqual(2);
-      expect(rollSockets(4)).toBeLessThanOrEqual(2);
-      expect(rollSockets(5)).toBeLessThanOrEqual(3);
-    }
-    let seenBlue = false, seenEpic2 = false, seenAbyss3 = false;
-    for (let i = 0; i < 4000; i++) {
-      if (rollSockets(2) === 1) seenBlue = true;
-      if (rollSockets(3) === 2) seenEpic2 = true;
-      if (rollSockets(5) === 3) seenAbyss3 = true;
-    }
-    expect(seenBlue).toBe(true);
-    expect(seenEpic2).toBe(true);
-    expect(seenAbyss3).toBe(true);
   });
 
   it("редкость добавляет строки, но не умножает базовый урон оружия", () => {
@@ -911,17 +891,19 @@ describe("resources & crafting", () => {
     expect(getStats(out).dps).toBeLessThan(4000);
   });
 
-  it("загрузка старой вещи без sockets не перебрасывает гнёзда при каждом входе", () => {
+  it("загрузка старой вещи снимает гнёзда один раз и не плоит их обратно", () => {
     const s = newGame();
     const item = { uid: 4010, base: "weapon" as const, name: "Старое оружие", rarity: 5 as const,
-      ilvl: 190, abyss: true, sell: 1, stats: { dmg: 900 } };
-    s.inv = [item];
-    s.equip.weapon = { ...item, uid: 4011 };
+      ilvl: 190, abyss: true, sell: 1, sockets: 2, stats: { dmg: 900 } };
+    s.inv = [item as never];
+    s.equip.weapon = { ...item, uid: 4011 } as never;
     const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
     const first = migrateState(s);
     random.mockReturnValue(0.1);
     const repeated = migrateState(s);
     const reloaded = migrateState(JSON.parse(JSON.stringify(first)));
+    expect(first.inv[0]).not.toHaveProperty("sockets");
+    expect(first.equip.weapon).not.toHaveProperty("sockets");
     expect(repeated.inv).toEqual(first.inv);
     expect(repeated.equip).toEqual(first.equip);
     expect(reloaded.inv).toEqual(first.inv);
@@ -977,44 +959,18 @@ describe("resources & crafting", () => {
     expect(withRing).toBeLessThan(58);
   });
 
-  it("сетовые вещи имеют базу, четыре аффиксы и могут получить гнёзда", () => {
-    let seenSocket = false;
+  it("сетовые вещи имеют базу и четыре аффикса, без гнёзд", () => {
     for (let i = 0; i < 100; i++) {
       const it = genSetItem("blood", 40, "mage", 9000 + i);
       expect(Object.keys(it.stats).length).toBe(5);
       expect(it.rarity).toBe(4);
-      if ((it.sockets ?? 0) > 0) seenSocket = true;
+      expect(it).not.toHaveProperty("sockets");
     }
-    expect(seenSocket).toBe(true);
   });
 
-  it("drill adds a socket via SOCKET_DRILL and refuses at cap", () => {
-    let s = newGame();
-    s.resources = { ore: 999, crystal: 999, essence: 999 };
-    s = reducer(openAll(s), { type: "CRAFT", id: "c_drill" });
-    const drill = s.inv.find(i => i.name.startsWith("Сверло"));
-    expect(drill).toBeDefined();
-    const s2in = { ...s, inv: [...s.inv, { uid: 777, base: "armor" as const, name: "Тест", rarity: 2 as const, ilvl: 10, stats: {}, sell: 1 }] };
-    const s2 = reducer(openAll(s2in), { type: "SOCKET_DRILL", itemUid: 777 });
-    expect(s2.inv.find(i => i.uid === 777)?.sockets).toBe(1);
-    expect(s2.inv.some(i => i.name.startsWith("Сверло"))).toBe(false);
-    // Второй раз без сверла — отказ.
-    const s3 = reducer(openAll(s2), { type: "SOCKET_DRILL", itemUid: 777 });
-    expect(s3.inv.find(i => i.uid === 777)?.sockets).toBe(1);
-  });
-
-  it("RUNE_INSERT requires an existing socket, RUNE_REMOVE keeps tier", () => {
-    const base = newGame();
-    const noSockets = { ...base, inv: [{ uid: 555, base: "armor" as const, name: "Без гнёзд", rarity: 2 as const, ilvl: 5, stats: {}, sell: 1 }], runes: { gear: {}, inventory: [{ runeId: RUNES[0].id, count: 1, tier: 2 }] } };
-    const denied = reducer(openAll(noSockets), { type: "RUNE_INSERT", gearUid: 555, slotIndex: 0, runeId: RUNES[0].id, tier: 2 });
-    expect(denied.runes.gear[555]).toBeUndefined();
-    // Со сверлёным гнездом — вставка проходит.
-    const withSocket = { ...noSockets, inv: [{ uid: 555, base: "armor" as const, name: "С гнездом", rarity: 2 as const, ilvl: 5, stats: {}, sell: 1, sockets: 1 }] };
-    const ok = reducer(openAll(withSocket), { type: "RUNE_INSERT", gearUid: 555, slotIndex: 0, runeId: RUNES[0].id, tier: 2 });
-    expect(ok.runes.gear[555]?.runes[0]?.runeId).toBe(RUNES[0].id);
-    expect(ok.runes.gear[555]?.runes[0]?.rank).toBe(2);
-    const back = reducer(ok, { type: "RUNE_REMOVE", gearUid: 555, slotIndex: 0 });
-    expect(back.runes.inventory.find(i => i.runeId === RUNES[0].id && i.tier === 2)?.count).toBe(1);
+  it("предмет с гнёздами из старого сейва не даёт бонуса к мощи", () => {
+    const plain = { uid: 1, base: "weapon" as const, name: "Меч", rarity: 4 as const, ilvl: 100, stats: { dmg: 90 }, sell: 20, gearVersion: GEAR_VERSION };
+    expect(itemPower({ ...plain, sockets: 3 } as never)).toBe(itemPower(plain));
   });
 
   it("pets: dragon no longer outscales sets (power mult capped, pet % modest)", () => {
@@ -2200,7 +2156,6 @@ describe("Летопись: вечная линия прогрессии", () =>
     s.shards = 9;
     s.godstone = 9;
     s.bestiary = { ...s.bestiary, entries: { slime: { key: "slime", name: "Слизень", kills: 1, firstSeen: 0, claimed: false, discovered: true } } };
-    s.runes = { ...s.runes, gear: { 1: { uid: 1, sockets: 1, runes: [{ runeId: RUNES[0].id, rank: 1 }] } } };
     return s;
   };
 
@@ -3184,7 +3139,7 @@ describe("поход: акты, награды и гейты вкладок", ()
     let s = walkCampaign(hero(MAX_HERO_LEVEL));
     for (const act of ACTS) s = reducer(s, { type: "CLAIM_ACT", id: act.id });
     expect(clearedActs(s)).toEqual(ACTS.map(a => a.id));
-    for (const id of ["bestiary", "pet", "atlas", "run", "portal", "runes", "prestige", "base"]) {
+    for (const id of ["bestiary", "pet", "atlas", "run", "portal", "prestige", "base"]) {
       expect(featureUnlocked(s, id)).toBe(true);
     }
     expect(s.base.unlocked).toBe(true);
@@ -3461,7 +3416,6 @@ describe("редьюсер сам держит гейты систем", () => {
     { a: { type: "PARTY_START", tier: 1 }, name: "Пати" },
     { a: { type: "START_RUN", kind: "exp" }, name: "Рогалик" },
     { a: { type: "ATLAS_UP", id: "d1" }, name: "Атлас" },
-    { a: { type: "RUNE_INSERT", gearUid: 1, slotIndex: 0, runeId: Object.keys(RUNES)[0], tier: 1 }, name: "Руны" },
     { a: { type: "BASE_COLLECT" }, name: "База" },
     { a: { type: "PRESTIGE_DO" }, name: "Престиж" },
   ];

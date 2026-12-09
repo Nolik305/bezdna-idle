@@ -126,6 +126,21 @@ CREATE TABLE IF NOT EXISTS guild_members (
   PRIMARY KEY (guild_id, vk_user_id)
 );
 CREATE INDEX IF NOT EXISTS guild_members_user_idx ON guild_members (vk_user_id);
+-- Один игрок — одна гильдия. Проверка «уже в гильдии» в /api/guild/create и
+-- /api/guild/join стоит отдельным запросом, поэтому два параллельных запроса
+-- проходили её оба и игрок оказывался сразу в двух гильдиях: в турнире это
+-- ломало тех-поражения, а вклад в цель считался дважды. Индекс ловит гонку в БД.
+-- Перед индексом убираем уже накопленные дубликаты: у игрока остаётся самое
+-- раннее членство, при равном joined_at — меньший guild_id, чтобы выбор был
+-- однозначным. Игрок гильдию не теряет, но гильдия, чей owner_id указывал на
+-- удалённую строку, останется без владельца.
+DELETE FROM guild_members AS gm
+ WHERE EXISTS (
+   SELECT 1 FROM guild_members AS other
+    WHERE other.vk_user_id = gm.vk_user_id
+      AND (other.joined_at, other.guild_id) < (gm.joined_at, gm.guild_id)
+ );
+CREATE UNIQUE INDEX IF NOT EXISTS guild_members_one_guild_idx ON guild_members (vk_user_id);
 
 -- Гилдейский чат (сообщения только внутри гильдии).
 CREATE TABLE IF NOT EXISTS guild_chat_messages (
@@ -168,7 +183,7 @@ CREATE INDEX IF NOT EXISTS referrals_inviter_idx ON referrals (inviter_vk_id, cr
 -- Текст сохраняется снимком — сообщение живёт 3 дня, жалоба может прийти позже.
 CREATE TABLE IF NOT EXISTS content_reports (
   id BIGSERIAL PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('chat', 'guild')),
+  kind TEXT NOT NULL CHECK (kind IN ('chat', 'guild', 'dm')),
   message_id BIGINT NOT NULL,
   reporter_vk_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
   author_vk_id BIGINT NOT NULL,
@@ -180,3 +195,92 @@ CREATE TABLE IF NOT EXISTS content_reports (
   UNIQUE (kind, message_id, reporter_vk_id)
 );
 CREATE INDEX IF NOT EXISTS content_reports_open_idx ON content_reports (resolved_at, created_at DESC);
+-- База, созданная до личной почты, держит CHECK только на ('chat','guild'):
+-- жалоба на личное сообщение в неё не попадала бы. Пересоздаём ограничение.
+ALTER TABLE content_reports DROP CONSTRAINT IF EXISTS content_reports_kind_check;
+ALTER TABLE content_reports ADD CONSTRAINT content_reports_kind_check CHECK (kind IN ('chat', 'guild', 'dm'));
+
+-- Модераторы. Назначает владелец из админки по VK ID, без правки .env и рестарта.
+-- Права: жалобы (кроме жалоб на модераторов и владельца), удаление сообщений,
+-- баны чата. Баланс, реклама, подарки, поиск игроков и отзыв сессий — только владельцу.
+CREATE TABLE IF NOT EXISTS moderators (
+  vk_user_id BIGINT PRIMARY KEY REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  added_by BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Личная почта: диалоги 1:1 между игроками. На переписку действуют те же правила,
+-- что на чат (фильтр мата и ссылок, троттлинг, бан чата) и та же кнопка жалобы.
+CREATE TABLE IF NOT EXISTS private_messages (
+  id BIGSERIAL PRIMARY KEY,
+  from_vk_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  to_vk_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS private_messages_from_idx ON private_messages (from_vk_id, id DESC);
+CREATE INDEX IF NOT EXISTS private_messages_to_idx ON private_messages (to_vk_id, id DESC);
+
+-- Гильдейский турнир: сетка между гильдиями, внутри пары — личные «призрачные»
+-- бои. Исход считает сервер по замороженному снимку билда, поэтому шмот, снятый
+-- после регистрации, на уже розданную пару влияет только в следующем турнире.
+CREATE TABLE IF NOT EXISTS guild_tournaments (
+  id SERIAL PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'registration' CHECK (status IN ('registration', 'bracket', 'finished', 'cancelled')),
+  sim_version INTEGER NOT NULL DEFAULT 1,
+  round INTEGER NOT NULL DEFAULT 0,
+  champion_guild_id INTEGER REFERENCES guilds(id) ON DELETE SET NULL,
+  registration_ends_at TIMESTAMPTZ NOT NULL,
+  round_ends_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS guild_tournaments_status_idx ON guild_tournaments (status, id DESC);
+
+-- Состав гильдии на турнир: снимок статов и сила на момент регистрации.
+CREATE TABLE IF NOT EXISTS guild_tournament_entries (
+  tournament_id INTEGER NOT NULL REFERENCES guild_tournaments(id) ON DELETE CASCADE,
+  guild_id INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  vk_user_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '',
+  snapshot JSONB NOT NULL,
+  power INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tournament_id, vk_user_id)
+);
+CREATE INDEX IF NOT EXISTS guild_tournament_entries_guild_idx ON guild_tournament_entries (tournament_id, guild_id);
+
+-- Пара гильдий в раунде. Пустой guild_b — тех-переход (bye): сетка с нечётным
+-- числом гильдий, победитель проходит без боя.
+CREATE TABLE IF NOT EXISTS guild_tournament_matches (
+  id SERIAL PRIMARY KEY,
+  tournament_id INTEGER NOT NULL REFERENCES guild_tournaments(id) ON DELETE CASCADE,
+  round INTEGER NOT NULL,
+  slot INTEGER NOT NULL,
+  guild_a INTEGER REFERENCES guilds(id) ON DELETE SET NULL,
+  guild_b INTEGER REFERENCES guilds(id) ON DELETE SET NULL,
+  score_a INTEGER NOT NULL DEFAULT 0,
+  score_b INTEGER NOT NULL DEFAULT 0,
+  winner_guild INTEGER REFERENCES guilds(id) ON DELETE SET NULL,
+  bye BOOLEAN NOT NULL DEFAULT false,
+  resolved_at TIMESTAMPTZ,
+  UNIQUE (tournament_id, round, slot)
+);
+CREATE INDEX IF NOT EXISTS guild_tournament_matches_round_idx ON guild_tournament_matches (tournament_id, round);
+
+-- Личная дуэль внутри пары: одна строка на каждого бойца отряда. seed задаёт бой
+-- навсегда, поэтому пересчёт всегда даёт тот же исход и ту же хронологию.
+CREATE TABLE IF NOT EXISTS guild_tournament_duels (
+  id SERIAL PRIMARY KEY,
+  match_id INTEGER NOT NULL REFERENCES guild_tournament_matches(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  vk_user_id_a BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  vk_user_id_b BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  seed BIGINT NOT NULL,
+  winner_vk BIGINT REFERENCES players(vk_user_id) ON DELETE SET NULL,
+  tech BOOLEAN NOT NULL DEFAULT false,
+  resolved_at TIMESTAMPTZ,
+  UNIQUE (match_id, idx)
+);
+CREATE INDEX IF NOT EXISTS guild_tournament_duels_match_idx ON guild_tournament_duels (match_id);

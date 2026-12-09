@@ -166,8 +166,9 @@ export function DuelScreen() {
             fx={D.fx}
             skillFx={D.skillFx}
           >
+            {/* Заморозка висит над соперником: это его статус, а не мой. */}
             <div
-              className="absolute top-2 left-3 flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+              className="absolute top-2 right-3 z-20 flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
               style={{ opacity: (D.frozenT || 0) > 0 ? 1 : 0 }}>
               <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(D.frozenT || 0)}с
             </div>
@@ -197,13 +198,14 @@ export function DuelScreen() {
 
         {/* скилы игрока: авто-каст плюс ручной удар по готовности */}
         <div className="grid grid-cols-4 gap-2">
-          <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={D.heroT} as={stats.as}
+          <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={D.heroT} as={stats.as} gcd={D.gcdT || 0}
             title={`Автоатака: ${fmt(stats.dmg)} урона за удар · ${stats.crit.toFixed(0)}% крит · ${stats.as.toFixed(2)} атак/с`}
             h="h-[60px]" iconStyle={{ color: "#ff4d6d" }} />
           {skills.map(sk => {
             const cd = D.cds[sk.id] || 0;
             const locked = s.hero.level < sk.unlockLevel;
-            const ready = !locked && cd <= 0 && D.state === "fight" && !!D.foe;
+            const gcdLock = (D.gcdT || 0) > 0;
+            const ready = !locked && cd <= 0 && !gcdLock && D.state === "fight" && !!D.foe;
             return (
               <button key={sk.id} onClick={() => d({ type: "DUEL_CAST", id: sk.id })} disabled={!ready}
                 className="relative btn btn-dark py-2.5 px-1 h-[60px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"
@@ -218,6 +220,7 @@ export function DuelScreen() {
                 )}
                 {locked && <span className="absolute inset-0 bg-abyss/80 grid place-items-center text-dim"><Icon n="lock" className="w-4 h-4" /></span>}
                 {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
+                {gcdLock && !locked && cd <= 0 && <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 pointer-events-none" />}
               </button>
             );
           })}

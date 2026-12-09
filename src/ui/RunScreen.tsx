@@ -158,16 +158,21 @@ function ActiveRun() {
           hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, hpStep: Math.max(1, R.maxHp * 0.05), classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
           foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
           skillFx={R.skillFx}
+          fx={R.fx}
         >
-          <div
-            className="absolute top-2 left-3 flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
-            style={{ opacity: R.vulnT > 0 ? 1 : 0 }}>
-            <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(R.vulnPct || 0)}% · {Math.ceil(R.vulnT)}с
-          </div>
-          <div
-            className="absolute top-2 left-[104px] flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
-            style={{ opacity: (R.frozenT || 0) > 0 ? 1 : 0 }}>
-            <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(R.frozenT || 0)}с
+          {/* Статусы относятся к твари, поэтому висят над ней, а не надо мной. */}
+          <div className="absolute top-2 right-3 z-20 flex items-center justify-end gap-1">
+            <div
+              className="flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
+              title="Уязвимость: цель получает больше урона от твоих ударов. Своя полоса у неё не тикает — урон снимают только числа на экране."
+              style={{ opacity: R.vulnT > 0 ? 1 : 0 }}>
+              <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(R.vulnPct || 0)}% · {Math.ceil(R.vulnT)}с
+            </div>
+            <div
+              className="flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+              style={{ opacity: (R.frozenT || 0) > 0 ? 1 : 0 }}>
+              <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(R.frozenT || 0)}с
+            </div>
           </div>
           {/* Граница волны: пока новая тварь входит (RUN_SPAWN_GAP), показываем сам
               факт смены — иначе убийство и номер волны расходятся, и забег выглядит
@@ -208,13 +213,14 @@ function ActiveRun() {
 
       {/* скилы: кастуются сами, готовый можно выжать вручную */}
       <div className="grid grid-cols-4 min-[400px]:grid-cols-5 gap-2">
-        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={R.heroT} as={rs.as}
+        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={R.heroT} as={rs.as} gcd={R.gcdT || 0}
           title={`Автоатака: ${fmt(rs.dmg)} урона за удар · ${rs.crit.toFixed(0)}% крит · ${rs.as.toFixed(2)} атак/с`}
           iconStyle={{ color: accent }} />
         {skills.map(sk => {
           const cd = R.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
-          const ready = !locked && cd <= 0 && !!R.enemy && R.active && !s.modal;
+          const gcdLock = (R.gcdT || 0) > 0;
+          const ready = !locked && cd <= 0 && !gcdLock && !!R.enemy && R.active && !s.modal;
           return (
             <button key={sk.id} onClick={() => d({ type: "RUN_CAST", id: sk.id })} disabled={!ready}
               className="relative btn btn-dark py-2.5 px-1 h-[64px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"
@@ -229,6 +235,7 @@ function ActiveRun() {
               )}
               {locked && <span className="absolute inset-0 bg-abyss/80 grid place-items-center text-dim"><Icon n="lock" className="w-4 h-4" /></span>}
               {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
+              {gcdLock && !locked && cd <= 0 && <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 pointer-events-none" />}
             </button>
           );
         })}
@@ -464,8 +471,8 @@ export function RunScreen() {
       <div className="panel p-3">
         <SectionTitle icon="shard" right={<span className="text-[10px] text-mana flex items-center gap-1.5">
           <Icon n="shard" className="w-3.5 h-3.5" filled />{fmt(s.shards)}
-          {/* Осколки тратятся здесь же, рядом и слот: игрок видит и счёт, и цену ролика. */}
-          <AdButton kind="shards" hint="Досмотреть ролик: +10 осколков бездны" />
+          {/* Осколки тратятся здесь же; ролик у Алтаря теперь платит кровью, а не осколками. */}
+          <AdButton kind="blood" hint="Досмотреть ролик: +3 капли Крови Демона" />
         </span>}>
           АЛТАРЬ БЕЗДНЫ
         </SectionTitle>

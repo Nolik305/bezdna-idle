@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { DUNGEONS } from "../game/data";
+import { DUNGEONS, PARTY_TICKETS_DAILY, PARTY_TICKETS_MAX } from "../game/data";
 import { fmt } from "../game/logic";
 import { useGame } from "../game/useGame";
 import { useVk } from "../platform/vk";
+import { AdButton } from "./AdButton";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { HeroArt, MonsterArt } from "./art";
 import { BattleStage } from "./BattleStage";
@@ -149,7 +150,10 @@ export function PartyScreen() {
             <Icon n="users" className="w-6 h-6 text-arc" />
             <h2 className="font-display text-xl text-fog text-outline">ПАТИ-ПОДЗЕМЕЛЬЯ</h2>
           </div>
-          <span className="text-[10px] text-gold">билеты: {s.daily.tickets}/3</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-gold">билеты: {s.daily.tickets}/{s.daily.tickets > PARTY_TICKETS_DAILY ? PARTY_TICKETS_MAX : PARTY_TICKETS_DAILY}</span>
+            <AdButton kind="party_ticket" hint="Досмотреть ролик: +1 попытка пати" />
+          </div>
         </div>
         <p className="text-[11px] text-dim leading-relaxed">
           Вход рассчитан на 4 героев. Если живых участников не хватает, свободные места займут случайные боты из доступных персонажей.

@@ -120,19 +120,24 @@ export function BattleScreen() {
         fx={B.fx}
         skillFx={B.skillFx}
       >
-        {/* Индикатор уязвимости живёт всегда, просто пустой: пересоздание узла плюс скачок
-            ширины на смене цифры и есть то «дерганье», которое видно на ферме. */}
-        <div
-          className="absolute top-2 left-3 flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
-          style={{ opacity: B.vulnT > 0 ? 1 : 0 }}>
-          <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(B.vulnPct || 0)}% · {Math.ceil(B.vulnT)}с
-        </div>
-        {/* Заморозка — тот же всегда живой бейдж: враг без единого замаха выглядит
-            зависшим, и без счётчика это читается как баг анимации. */}
-        <div
-          className="absolute top-2 left-[104px] flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
-          style={{ opacity: (B.frozenT || 0) > 0 ? 1 : 0 }}>
-          <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(B.frozenT || 0)}с
+        {/* Оба статуса лежат на твари, поэтому и висят над ней, а не надо мной:
+            раньше плашка в левом углу читалась как «меня отравили». Живёт всегда,
+            просто пустая — пересоздание узла плюс скачок ширины на смене цифры и
+            есть то «дерганье», которое видно на ферме. */}
+        <div className="absolute top-2 right-3 z-20 flex items-center justify-end gap-1">
+          <div
+            className="flex items-center gap-1 min-w-[86px] justify-center text-[10px] font-bold text-r1 bg-black/40 px-2 py-0.5 rounded-full border border-r1/40 tabular-nums transition-opacity duration-200"
+            title="Уязвимость: цель получает больше урона от твоих ударов. Своя полоса у неё не тикает — урон снимают только числа на экране."
+            style={{ opacity: B.vulnT > 0 ? 1 : 0 }}>
+            <Icon n="venom" className="w-3 h-3" />УЯЗВ +{Math.round(B.vulnPct || 0)}% · {Math.ceil(B.vulnT)}с
+          </div>
+          {/* Заморозка — тот же бейдж: враг без единого замаха выглядит зависшим,
+              и без счётчика это читается как баг анимации. */}
+          <div
+            className="flex items-center gap-1 min-w-[58px] justify-center text-[10px] font-bold text-arc bg-black/40 px-2 py-0.5 rounded-full border border-arc/40 tabular-nums transition-opacity duration-200"
+            style={{ opacity: (B.frozenT || 0) > 0 ? 1 : 0 }}>
+            <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(B.frozenT || 0)}с
+          </div>
         </div>
         {/* Граница волны, как в забеге: новая тварь входит с паузой, и на неё плашка с номером. */}
         {B.spawnT > 0 && (
@@ -230,13 +235,17 @@ export function BattleScreen() {
 
       {/* скилы: кастуются сами, но готовый можно выжать вручную */}
       <div className="grid grid-cols-4 min-[400px]:grid-cols-5 gap-2">
-        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={B.heroT} as={stats.as}
+        <AutoAttackTile icon={s.hero.classId === "archer" ? "bow" : "staff"} heroT={B.heroT} as={stats.as} gcd={B.gcdT || 0}
           title={`Автоатака: ${fmt(stats.dmg)} урона за удар · ${stats.crit.toFixed(0)}% крит · ${stats.as.toFixed(2)} атак/с`}
           h="h-[74px]" iconClass="w-6 h-6" iconStyle={{ color: "#f0b429" }} nameClass="text-[9px]" cdClass="text-[11px]" />
         {skills.map(sk => {
           const cd = B.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
-          const ready = !locked && cd <= 0 && !!e && !B.paused;
+          // Глобальная перезарядка (SKILL_GCD): готовый навык всё равно не
+          // отвечает на тап, пока каст не отпустил руку — без подсветки это
+          // выглядело бы как проглоченный клик.
+          const gcdLock = (B.gcdT || 0) > 0;
+          const ready = !locked && cd <= 0 && !gcdLock && !!e && !B.paused;
           return (
             <button key={sk.id} onClick={() => d({ type: "CAST", id: sk.id })} disabled={!ready}
               className="relative btn btn-dark py-2.5 px-1 h-[74px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"
@@ -256,6 +265,7 @@ export function BattleScreen() {
                 </span>
               )}
               {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
+              {gcdLock && !locked && cd <= 0 && <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 pointer-events-none" />}
             </button>
           );
         })}

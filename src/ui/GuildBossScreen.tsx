@@ -424,7 +424,7 @@ function ActiveGuildBoss({ gb, d, stats }: { gb: GuildBossS; d: Dispatch<Action>
           💡 Босс атакует каждые {GUILD_BOSS_CONFIG_UPDATED.bossAttackInterval}с. Ваш урон: stats.dmg × (1+dmgPct/100) × {GUILD_BOSS_CONFIG_UPDATED.playerDamageMultiplier}
         </p>
         <p className="text-[9px] text-dim mt-1">
-          🔄 Руны и сетовые бонусы работают! БП набирает XP за убийства. ✨ Руны выпадают с боссом!
+          🔄 БП набирает XP за убийства. ✨ С боса падает руна — ключ к этапу Экспедиции!
         </p>
       </div>
     </div>

@@ -4,6 +4,7 @@ import { ConsentScreen, PRIVACY_URL, AGREEMENT_URL, readConsent, writeConsent } 
 import { HelpSeg } from "./HelpScreen";
 import { MsgRow } from "./bits";
 import { MoreScreen } from "./MoreScreen";
+import { ModerationPanel } from "./ModerationPanel";
 import type { ChatMessage } from "../platform/vk";
 
 // Мост трогаем только моком: в node нет window, а экран согласия зовёт
@@ -18,8 +19,9 @@ vi.mock("react-dom", () => ({
   flushSync: (fn: () => void) => fn(),
 }));
 (globalThis as unknown as { document: unknown }).document = { body: {} };
+const vkMock = vi.hoisted(() => ({ isAdmin: false, isModerator: false, copyText: vi.fn(async () => true) }));
 vi.mock("../platform/vk", () => ({
-  useVk: () => ({ isAdmin: false, copyText: vi.fn(async () => true) }),
+  useVk: () => vkMock,
   API_URL: "",
   DEV_VK_ID: 835693694,
 }));
@@ -144,6 +146,40 @@ describe("раздел доступен из «Ещё»", () => {
   });
 });
 
+describe("модератор в чате", () => {
+  const noop = () => {};
+
+  it("у модератора значок 🛡, а имя открывает личный диалог", () => {
+    const html = renderToStaticMarkup(<MsgRow m={msg({ mod: true })} isAdmin={false} reported={false} onRemove={noop} onReport={noop} onUser={noop} />);
+    expect(htmlText(html)).toContain("🛡");
+    expect(buttonWith(html, "Игрок")).toBeDefined();
+  });
+});
+
+describe("блок модерации", () => {
+  it("владельцу — ещё и модераторы, модератору — только жалобы и баны", () => {
+    const owner = htmlText(renderToStaticMarkup(<ModerationPanel showModerators />));
+    expect(owner).toContain("ЖАЛОБЫ ИГРОКОВ");
+    expect(owner).toContain("БАНЫ В ЧАТЕ");
+    expect(owner).toContain("МОДЕРАТОРЫ");
+    const mod = htmlText(renderToStaticMarkup(<ModerationPanel />));
+    expect(mod).toContain("ЖАЛОБЫ ИГРОКОВ");
+    expect(mod).toContain("история");
+    expect(mod).not.toContain("МОДЕРАТОРЫ");
+  });
+
+  it("в «Ещё» у модератора своя вкладка, у игрока её нет", () => {
+    vkMock.isModerator = true;
+    const mod = htmlText(renderToStaticMarkup(<MoreScreen initialSeg="mod" />));
+    expect(mod).toContain("Модер");
+    expect(mod).toContain("ЖАЛОБЫ ИГРОКОВ");
+    vkMock.isModerator = false;
+    expect(htmlText(renderToStaticMarkup(<MoreScreen initialSeg="help" />))).not.toContain("Модер");
+  });
+});
+
 afterEach(() => {
+  vkMock.isAdmin = false;
+  vkMock.isModerator = false;
   delete (globalThis as unknown as { localStorage?: unknown }).localStorage;
 });

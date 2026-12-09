@@ -8,6 +8,7 @@ import { useVk, API_URL } from "../platform/vk";
 import { SoundSeg } from "./SoundSeg";
 import { BUILD_VERSION, BUILD_DATE } from "../buildInfo";
 import { AdminPanel } from "./AdminPanel";
+import { ModerationPanel } from "./ModerationPanel";
 import { CraftSeg } from "./CraftScreen";
 import { HelpSeg } from "./HelpScreen";
 import { EventSeg } from "./EventScreen";
@@ -22,13 +23,12 @@ const GuildBossScreen = lazy(() => import("./GuildBossScreen").then(m => ({ defa
 const BattlePassScreen = lazy(() => import("./BattlePassScreen").then(m => ({ default: m.BattlePassScreen })));
 const PetScreen = lazy(() => import("./PetScreen").then(m => ({ default: m.PetScreen })));
 const TournamentScreen = lazy(() => import("./TournamentScreen").then(m => ({ default: m.TournamentScreen })));
-const RunesScreen = lazy(() => import("./RunesScreen").then(m => ({ default: m.RunesScreen })));
 const BaseScreen = lazy(() => import("./BaseScreen").then(m => ({ default: m.BaseScreen })));
 const SocialScreen = lazy(() => import("./SocialScreen").then(m => ({ default: m.SocialScreen })));
 const AtlasScreen = lazy(() => import("./AtlasScreen").then(m => ({ default: m.AtlasScreen })));
 const JournalScreen = lazy(() => import("./JournalScreen").then(m => ({ default: m.JournalScreen })));
 
-export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "help" | "admin" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "runes" | "base" | "social" | "atlas" | "journal";
+export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild" | "opt" | "help" | "admin" | "mod" | "prestige" | "afk" | "bestiary" | "guildboss" | "battlepass" | "pet" | "tournament" | "base" | "social" | "atlas" | "journal";
 
 /** Иконки витрины: часть — имена спрайтов, часть — готовые эмодзи ресурсов. */
 const isEmoji = (icon: string) => /\p{Extended_Pictographic}/u.test(icon);
@@ -239,16 +239,18 @@ function ShopSeg() {
 
 function AchSeg() {
   const { s, d } = useGame();
+  const [limit, setLimit] = useState(10);
   const claimed = s.achClaimed.length;
   const list = ACHS
     .filter(a => !s.achClaimed.includes(a.id)) // забранные — скрываем
     .sort((a, b) =>
       (getMetric(s, b.metric) >= b.target ? 1 : 0) - (getMetric(s, a.metric) >= a.target ? 1 : 0));
+  const shown = list.slice(0, limit);
   return (
     <div className="panel p-3">
       <SectionTitle icon="trophy" right={<span className="text-[10px] text-dim">{claimed}/{ACHS.length}</span>}>ДОСТИЖЕНИЯ</SectionTitle>
       <div className="flex flex-col gap-2">
-        {list.map(a => {
+        {shown.map(a => {
           const p = getMetric(s, a.metric);
           const ready = p >= a.target;
           return (
@@ -265,6 +267,11 @@ function AchSeg() {
             </div>
           );
         })}
+        {list.length > shown.length && (
+          <button onClick={() => setLimit(n => n + 10)} className="btn btn-dark w-full py-2 text-[10px]">
+            Показать ещё {Math.min(10, list.length - shown.length)} из {list.length}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -490,14 +497,16 @@ function OptSeg() {
 }
 
 export function MoreScreen({ initialSeg = "opt" }: { initialSeg?: MoreSegment }) {
-  const { isAdmin } = useVk();
+  const { isAdmin, isModerator } = useVk();
   const [seg, setSeg] = useState<MoreSegment>(initialSeg);
   const tabs: { id: MoreSegment; n: string; i: string }[] = [
     { id: "opt", n: "Опции", i: "sliders" },
     { id: "help", n: "Помощь", i: "question" },
   ];
   if (isAdmin) tabs.push({ id: "admin", n: "Админ", i: "gear" });
-  const showTabs = tabs.length > 1 && (seg === "opt" || seg === "help" || seg === "admin");
+  // Модератору — свой блок: жалобы и история банов. Владельцу хватает «Админ».
+  if (isModerator && !isAdmin) tabs.push({ id: "mod", n: "Модер", i: "shield" });
+  const showTabs = tabs.length > 1 && (seg === "opt" || seg === "help" || seg === "admin" || seg === "mod");
   return (
     <div className="flex flex-col gap-3">
       {showTabs && (
@@ -527,13 +536,13 @@ export function MoreScreen({ initialSeg = "opt" }: { initialSeg?: MoreSegment })
         {seg === "battlepass" && <BattlePassScreen />}
         {seg === "pet" && <PetScreen />}
         {seg === "tournament" && <TournamentScreen />}
-        {seg === "runes" && <RunesScreen />}
         {seg === "base" && <BaseScreen />}
         {seg === "social" && <SocialScreen />}
       </Suspense>
       {seg === "opt" && <OptSeg />}
       {seg === "help" && <HelpSeg onBack={() => setSeg("opt")} />}
       {seg === "admin" && <AdminPanel />}
+      {seg === "mod" && <ModerationPanel />}
     </div>
   );
 }

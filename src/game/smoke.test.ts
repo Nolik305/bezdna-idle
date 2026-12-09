@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame, reducer, getStats, runStats, respawnTime, atlasPoints, atlasPointsForHeroLevel, atlasPointsSpent } from "./logic";
-import { SKILLS, PASSIVES, ASCENDANCIES, SETS, SHOP, META, ATLAS_NODES, UNLOCK, ATLAS_SWITCH_COST } from "./data";
+import { SKILLS, PASSIVES, ASCENDANCIES, SETS, SHOP, RUN_MODS, ATLAS_NODES, UNLOCK, ATLAS_SWITCH_COST } from "./data";
 
 const tick = (s: any, dt = 0.1) => reducer(s, { type: "TICK", dt } as any);
 const hasNaN = (obj: any): boolean => {
@@ -158,7 +158,7 @@ describe("smoke: shop/meta/godstone/slot", () => {
     s.hero.gems = 10_000;
     s.shards = 10_000;
     for (const it of SHOP) s = reducer(s, { type: "BUY_SHOP", id: it.id });
-    for (const m of META) for (let r = 0; r < 3; r++) s = reducer(s, { type: "BUY_META", id: m.id });
+    for (const m of RUN_MODS) s = reducer(s, { type: "BUY_RUN_MOD", id: m.id });
     s = reducer(s, { type: "BUY_GODSTONE" });
     for (let i = 0; i < 20; i++) s = reducer(s, { type: "UP_GODSTONE" });
     s = reducer(s, { type: "BUY_VIP" });

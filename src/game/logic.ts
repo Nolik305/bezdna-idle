@@ -7,6 +7,7 @@ import {
   SHOP_AD_REFRESH_DAILY, shopOffers, shopPeriod, shopRefreshCost, shopSeed,
   SHARPEN_COST_GOLD, sharpenChance, sharpenGoldCost, sharpenStones, SHARPEN_STONES,
   META, RUN_WAVES, RUN_BOSS_EVERY, RUN_SPAWN_GAP, FARM_SPAWN_GAP, PARTY_BOSS_SWING, RUN_POTION_CHARGES, shardReward,
+  RUN_MODS, runModCost, RUN_MOD_STACK_MAX, RUN_MOD_LOADOUT_MAX, RUN_MOD_DROP_PER, RUN_MOD_LUCK_PER, metaRankRefund,
   PORTAL_BASES, PORTAL_SET_DROP_CHANCE,
   PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS,
   PORTAL_BLOOD_STEP, PORTAL_BLOOD_DROP_BASE, PORTAL_BLOOD_DROP_PER_DEPTH,
@@ -399,16 +400,8 @@ export function getStats(s: GameState): Stats {
       }
     }
   }
-  // мета-апгрейды Алтаря (постоянные)
-  for (const m of META) {
-    const r = s.meta?.[m.id] || 0;
-    if (!r) continue;
-    if (m.dmgPct) dmgPct += m.dmgPct * r;
-    if (m.hpPct) hpPct += m.hpPct * r;
-    if (m.luck) luck += m.luck * r;
-    if (m.goldPct) goldPct += m.goldPct * r;
-    if (m.xpPct) xpPct += m.xpPct * r;
-  }
+  // Прежние постоянные бонусы Алтаря сняты: осколки теперь уходят в модификаторы
+  // забега (RUN_MODS), они сгорают при входе и работают только там.
 
   // Бонусы престижа
   for (const [statId, rank] of Object.entries(s.prestige?.bonuses || {})) {
@@ -1223,7 +1216,7 @@ function partyTick(s: GameState, dt: number): GameState {
 // зоны и XP экипированному питомцу.
 export const newRun = (kind: "exp" | "portal" = "exp", depth = 1): RunS => ({
   active: false, kind, depth, wave: 1, enemy: null, heroT: 0, enemyT: 0, skillT: 4, vulnPct: 0, vulnT: 0, frozenT: 0, spawnT: 0, hp: 0, maxHp: 0,
-  cds: {}, fx: [], skillFx: [], bosses: 0, potUses: 0, goldEarned: 0,
+  cds: {}, fx: [], skillFx: [], bosses: 0, potUses: 0, goldEarned: 0, mods: {},
 });
 
 /** Нормализованная ступень Портала: то, что видит игрок, а не то, что пришло в экшене. */
@@ -1231,7 +1224,7 @@ function portalStep(depth: number): number {
   return Math.min(Math.max(1, Math.floor(depth) || 1), PORTAL_MAX_DEPTH);
 }
 
-export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", depth = 1): Enemy {
+export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", depth = 1, mods: Record<string, number> = {}): Enemy {
   const isPortal = kind === "portal";
   const step = isPortal ? normalizeLootDepth(depth) : Math.min(Math.max(1, depth), EXPEDITION_MAX_TIER);
   const zone = isPortal ? ZONES.length - 1 : Math.min(Math.floor((wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
@@ -1240,13 +1233,16 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
   const key = boss ? zoneBossKey(z) : z.mobs[Math.floor(Math.random() * z.mobs.length)];
   const base = PORTAL_ENCOUNTERS[step - 1];
   const ramp = 1 + (Math.min(RUN_WAVES, Math.max(1, wave)) - 1) * 0.012;
-  const hp = isPortal ? base.hp * ramp * (boss ? 3.5 : 1)
-    : 46 * Math.pow(1.14, wave) * (boss ? 3 : 1) * expeditionHpMult(step);
-  const dmg = isPortal ? base.dmg * ramp * (boss ? 1.4 : 1)
-    : 6 * Math.pow(1.06, wave) * (boss ? 1.35 : 1) * expeditionDmgMult(step);
-  const lvl = isPortal ? 35 + step * 2 : (ZONE_MOB_LEVEL[zone] ?? 1) + wave;
+  // Модификаторы Алтаря: забег становится злее, но платит больше. Один и тот же
+  // мод в связке считается стоками — Ярость ×2 это +60% урона, а не +30%.
+  const rage = mods.rage || 0, thick = mods.thick || 0, elite = mods.elite || 0, greed = mods.greed || 0;
+  const hp = (isPortal ? base.hp * ramp * (boss ? 3.5 : 1)
+    : 46 * Math.pow(1.14, wave) * (boss ? 3 : 1) * expeditionHpMult(step)) * (1 + 0.5 * thick) * (1 + 0.2 * elite);
+  const dmg = (isPortal ? base.dmg * ramp * (boss ? 1.4 : 1)
+    : 6 * Math.pow(1.06, wave) * (boss ? 1.35 : 1) * expeditionDmgMult(step)) * (1 + 0.3 * rage) * (1 + 0.12 * elite);
+  const lvl = (isPortal ? 35 + step * 2 : (ZONE_MOB_LEVEL[zone] ?? 1) + wave) + 5 * elite;
   const gold = Math.round((10 + wave * 3) * (boss ? 8 : 1) * (0.9 + Math.random() * 0.2)
-    * (isPortal ? 1.6 * step : expeditionGoldMult(step)));
+    * (isPortal ? 1.6 * step : expeditionGoldMult(step)) * (1 + 0.5 * greed) * (1 + 0.25 * elite));
   return { key, name: MOBS[key]?.n ?? key, hp, maxHp: hp, dmg, as: boss ? 0.55 : 0.9,
     boss, gold, xp: 0, lvl, pierce: isPortal ? Math.min(0.12, (step - 1) * 0.006) : 0,
     armor: isPortal ? base.armor : step * 12, resist: isPortal ? base.resist : step * 2,
@@ -1261,9 +1257,9 @@ export function spawnRunEnemy(wave: number, kind: "exp" | "portal" = "exp", dept
  * же действовала волновая «подушка» ×(1+ilvl/80), и перчатки на 20-й волне
  * выдавали as 121 — весь потолок скорости атаки героя в одной строке.
  */
-export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number, forceBase?: BaseSlot): Item {
+export function genAbyssItem(ilvl: number, uid: number, classId: ClassId, wave: number, forceBase?: BaseSlot, luck = 0): Item {
   const depth = normalizeLootDepth(Math.floor((ilvl - 100) / 5) + 1);
-  const item = genItem(portalItemLevel(depth), wave % RUN_BOSS_EVERY === 0 ? 3 : 2, classId, 0, uid, forceBase, depth);
+  const item = genItem(portalItemLevel(depth), wave % RUN_BOSS_EVERY === 0 ? 3 : 2, classId, luck, uid, forceBase, depth);
   return { ...item, abyss: true };
 }
 
@@ -1309,13 +1305,13 @@ export function portalFocusDepth(portalDepth: number, dayKey: string): number {
   return (((day % span) + span) % span) + 1;
 }
 
-function abyssPiece(st: GameState, ilvl: number, wave: number): Item {
+function abyssPiece(st: GameState, ilvl: number, wave: number, luck = 0): Item {
   const bases = PORTAL_BASES;
   const owned = abyssOwned(st);
   const missing = bases.filter(base => !owned.has(base));
   const pool = missing.length ? missing : bases;
   st.uidSeq += 1;
-  return genAbyssItem(ilvl, st.uidSeq, st.hero.classId, wave, pool[Math.floor(Math.random() * pool.length)]);
+  return genAbyssItem(ilvl, st.uidSeq, st.hero.classId, wave, pool[Math.floor(Math.random() * pool.length)], luck);
 }
 
 export function genUniqueItem(depth: number, classId: ClassId, uid: number): Item {
@@ -1807,6 +1803,12 @@ function runKill(st: GameState) {
   noteBestiaryKill(st, e.key, e.name);
 
   // --- добыча забега ---
+  // Модификаторы Алтаря: каждый мод связки поднимает шанс дропа, «Редкость»
+  // добавляет удачи к броску редкости. Кровь и искры не трогаем: это валюта
+  // входа и крафта, её рост превратил бы связку в печатный станок.
+  const modStacks = Object.values(st.run.mods || {}).reduce((a: number, n: number) => a + (n || 0), 0);
+  const dropMult = 1 + RUN_MOD_DROP_PER * modStacks;
+  const luckBonus = RUN_MOD_LUCK_PER * (st.run.mods?.rare || 0);
   const giveItem = (it: Item) => {
     st.totals.items += 1;
     if (it.rarity === 4) st.totals.legendaries += 1;
@@ -1820,11 +1822,11 @@ function runKill(st: GameState) {
       // босс даёт только шанс крови, зато выпавшая вещь значит что-то. Исключение
       // — первый главарь забега, пока в сете есть незакрытый слот: коллекция не
       // должна висеть на рандоме, но и не обязана сыпаться с каждого босса.
-      if ((st.run.bosses === 1 && abyssSlotsMissing(st)) || Math.random() < PORTAL_SET_DROP_CHANCE) {
-        const piece = abyssPiece(st, ilvl, st.run.wave);
+      if ((st.run.bosses === 1 && abyssSlotsMissing(st)) || Math.random() < PORTAL_SET_DROP_CHANCE * dropMult) {
+        const piece = abyssPiece(st, ilvl, st.run.wave, luckBonus);
         giveItem(piece);
       }
-      if (Math.random() < 0.03) {
+      if (Math.random() < 0.03 * dropMult) {
         st.uidSeq += 1;
         giveItem(genUniqueItem(st.run.depth, st.hero.classId, st.uidSeq));
       }
@@ -1835,9 +1837,9 @@ function runKill(st: GameState) {
         st.daily = { ...st.daily, portalSparks: (st.daily.portalSparks || 0) + 1 };
         toast(st, `Искра Пустоты! (${st.daily.portalSparks}/${PORTAL_SPARK_DAILY_CAP} за сутки)`, "gem");
       }
-    } else if (Math.random() < 0.04) {
+    } else if (Math.random() < 0.04 * dropMult) {
       st.uidSeq += 1;
-      giveItem(genItem(ilvl, 2, st.hero.classId, rs.luck, st.uidSeq, undefined, st.run.depth));
+      giveItem(genItem(ilvl, 2, st.hero.classId, rs.luck + luckBonus, st.uidSeq, undefined, st.run.depth));
     }
   } else {
     // Экспедиция: с боссов капают ресурсы зоны этапа (по её индексу), растёт
@@ -2547,7 +2549,7 @@ export function getMetric(s: GameState, key: string): number {
     case "clears": return Object.values(s.zoneClears || {}).reduce((a: number, n) => a + (n || 0), 0);
     case "tier": return Math.max(0, (s.expeditionDepth || 1) - 1);
     case "portal": return s.portalCleared ?? Math.max(0, (s.portalDepth || 1) - 1);
-    case "altar": return META.reduce((n, m) => n + (s.meta?.[m.id] || 0), 0);
+    case "altar": return Object.values(s.modUses || {}).reduce((n: number, v: number) => n + (v || 0), 0);
     case "atlas": return atlasPointsSpent(s.atlas || {});
     case "prestige": return s.prestige?.count ?? 0;
     case "essence": return Math.floor(s.prestige?.essence ?? 0);
@@ -2597,6 +2599,9 @@ export function newGame(): GameState {
     run: newRun(),
     shards: 0,
     meta: { unlockV: UNLOCK_SCHEMA },
+    runMods: {},
+    modUses: {},
+    metaRefunded: false,
     bestWave: 0,
     wall: { deaths: 0, bestSeen: 0 },
     blood: 0,
@@ -2617,19 +2622,41 @@ export function newGame(): GameState {
   };
 }
 
-/** Общее создание забега (экспедиция/портал): стартовые HP, фора Алтаря, первый враг. */
+/** Общее создание забега (экспедиция/портал): стартовые HP, сгоревшая связка модов, первый враг. */
 function startRunFrom(s: GameState, kind: "exp" | "portal", depth: number): GameState {
   const st: GameState = {
-    ...s, hero: { ...s.hero }, run: { ...newRun(kind, depth) },
+    ...s, hero: { ...s.hero }, run: { ...newRun(kind, depth), mods: { ...(s.runMods || {}) } },
     battle: { ...s.battle, paused: true, log: [...s.battle.log] },
+    // Связка тратится при входе: без обнуления она пережила бы забег и ушла в следующий.
+    runMods: {},
   };
   if (kind === "portal") st.blood -= portalEntryCost(depth);
   const rs = runStats(st);
   st.run.maxHp = rs.maxHp;
   st.run.hp = rs.maxHp;
   st.run.active = true;
-  st.run.enemy = spawnRunEnemy(1, kind, depth);
+  st.run.enemy = spawnRunEnemy(1, kind, depth, st.run.mods);
   return st;
+}
+
+/**
+ * Возврат осколков за прежние постоянные ранги Алтаря — ровно один раз на сейв.
+ * Алтарь стал связкой модов, которые сгорают при входе; вечных бонусов больше
+ * нет, поэтому оплаченные ранги нельзя просто сжечь: игроки потеряли бы то,
+ * что копили неделями. Ранги обнуляются после возврата.
+ */
+export function refundLegacyAltar(s: GameState): GameState {
+  if (s.metaRefunded) return s;
+  let sum = 0;
+  for (const m of META) sum += metaRankRefund(m.id, s.meta?.[m.id] || 0);
+  s.metaRefunded = true;
+  if (sum > 0) {
+    s.shards += sum;
+    s.meta = { ...s.meta };
+    for (const m of META) s.meta[m.id] = 0;
+    toast(s, `Алтарь отработал старую схему: возврат +${sum} осколков`, "gem");
+  }
+  return s;
 }
 
 /**
@@ -2690,7 +2717,7 @@ const ACTION_GATE: Record<string, string> = {
   CRAFT: "craft", CRAFT_SLOT: "craft",
   JOURNAL_CLAIM: "journal",
   PARTY_START: "party",
-  START_RUN: "run",
+  START_RUN: "run", BUY_RUN_MOD: "run",
   ATLAS_UP: "atlas",
   BASE_COLLECT: "base", BASE_UPGRADE_BUILDING: "base", BASE_ASSIGN_HERO: "base",
   PET_UNLOCK: "pet", PET_EQUIP: "pet", PET_LEVEL_UP: "pet", PET_FEED: "pet", PET_STAR_UP: "pet",
@@ -3388,17 +3415,19 @@ export function reducer(s: GameState, a: Action): GameState {
       return st;
     }
 
-    case "BUY_META": {
-      const def = META.find(m => m.id === a.id);
+    case "BUY_RUN_MOD": {
+      const def = RUN_MODS.find(m => m.id === a.id);
       if (!def) return s;
-      const rank = s.meta?.[a.id] || 0;
-      if (rank >= def.max) return s;
-      const cost = def.cost(rank);
-      const st: GameState = { ...s, meta: { ...s.meta } };
+      const chain = Object.values(s.runMods || {}).reduce((n: number, v: number) => n + (v || 0), 0);
+      const stacks = s.runMods?.[def.id] || 0;
+      if (stacks >= RUN_MOD_STACK_MAX || chain >= RUN_MOD_LOADOUT_MAX) return s;
+      const cost = runModCost(def, chain);
+      const st: GameState = { ...s, runMods: { ...s.runMods }, modUses: { ...s.modUses } };
       if (s.shards < cost) { toast(st, "Не хватает осколков бездны", "warn"); return st; }
       st.shards -= cost;
-      st.meta[a.id] = rank + 1;
-      toast(st, `Алтарь: «${def.name}» ур. ${rank + 1}`, "gem");
+      st.runMods[def.id] = stacks + 1;
+      st.modUses[def.id] = (st.modUses[def.id] || 0) + 1;
+      toast(st, `Алтарь: «${def.name}» в связке ×${stacks + 1} — сгорит при входе`, "gem");
       return st;
     }
 
@@ -4460,9 +4489,9 @@ function wallAdvice(st: GameState): string {
   if (st.hero.skillPoints > 0) return `есть ${st.hero.skillPoints} свободных очков навыков — вложи их в пассивках`;
   const atlasLeft = atlasPoints(st) - atlasPointsSpent(st.atlas || {});
   if (atlasLeft > 0) return `не вложено ${atlasLeft} очков атласа — загляни в раздел «Атлас»`;
-  const rankOf = (id: string) => st.meta[id] || 0;
-  if (META.some(m => rankOf(m.id) < m.max && m.cost(rankOf(m.id)) <= st.shards)) {
-    return `${st.shards} осколков бездны лежат без дела — Алтарь ждёт`;
+  const chain = Object.values(st.runMods || {}).reduce((a: number, n: number) => a + (n || 0), 0);
+  if (chain < RUN_MOD_LOADOUT_MAX && RUN_MODS.some(m => runModCost(m, chain) <= st.shards)) {
+    return `${st.shards} осколков бездны лежат без дела — Алтарь ждёт контрактов`;
   }
   return "нужен шмот сильнее: Экспедиция даёт осколки для Алтаря, Портал — кровь";
 }
@@ -4819,6 +4848,13 @@ export function migrateState(input: GameState): GameState {
     };
   }
   for (const k of Object.keys(s.meta)) s.meta[k] = Math.max(0, num(s.meta[k], 0));
+  // Связка модов и счётчик покупок: из сейва проходят только известные моды,
+  // чужие ключи от Severa не должны жить в инвентаре связки.
+  s.runMods = Object.fromEntries(RUN_MODS.map(m => [m.id, Math.min(RUN_MOD_STACK_MAX, Math.max(0, int(s.runMods?.[m.id], 0)))]));
+  s.modUses = Object.fromEntries(RUN_MODS.map(m => [m.id, Math.max(0, int(s.modUses?.[m.id], 0))]));
+  if (s.run) s.run.mods = Object.fromEntries(RUN_MODS.map(m => [m.id, Math.min(RUN_MOD_STACK_MAX, Math.max(0, int(s.run.mods?.[m.id], 0)))]));
+  // Прежние ранги Алтаря возвращаются осколками один раз — до клампов рангов.
+  refundLegacyAltar(s);
   for (const sl of SLOTS) s.slotLevel[sl] = Math.min(SLOT_UP_MAX, Math.max(0, int(s.slotLevel[sl], 0)));
   // Зона боя сервер читает как данность и по ней считает потолок честного дохода
   // (maxGains), поэтому «battle.zone: 9999» превращала кламп в печать: 7.3М золота
@@ -4987,7 +5023,7 @@ export function migrateState(input: GameState): GameState {
     if (s.run.active) {
       const ratio = s.run.enemy ? hpRatio(s.run.enemy.hp, s.run.enemy.maxHp) : 1;
       const heroRatio = hpRatio(s.run.hp, s.run.maxHp);
-      s.run.enemy = spawnRunEnemy(s.run.wave, s.run.kind, s.run.depth);
+      s.run.enemy = spawnRunEnemy(s.run.wave, s.run.kind, s.run.depth, s.run.mods);
       s.run.enemy.hp = s.run.enemy.maxHp * ratio;
       s.run.maxHp = runStats(s).maxHp;
       s.run.hp = s.run.maxHp * heroRatio;

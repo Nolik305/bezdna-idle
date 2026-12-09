@@ -968,7 +968,7 @@ export const JOURNAL: JournalDef[] = [
     mods: { as: 12 }, flavor: "Третий проход делается уже без карты." },
   { id: "j23", book: 2, title: "Жилет и сталь", desc: "Получи 5 уровней заточки слотов", metric: "slotLevels", target: 5,
     mods: { armor: 20 }, flavor: "Кузнец берёт дорого. Кузнец прав." },
-  { id: "j24", book: 2, title: "Алтарь голоден", desc: "10 рангов Алтаря", metric: "altar", target: 10,
+  { id: "j24", book: 2, title: "Алтарь голоден", desc: "10 купленных модификаторов Алтаря", metric: "altar", target: 10,
     mods: { dmgPct: 12, xpPct: 15 }, flavor: "Осколки уходят в камень. Камень молчит." },
   { id: "j25", book: 2, title: "Двенадцать голов", desc: "Победи 12 боссов", metric: "bosses", target: 12,
     mods: { critDmg: 25 }, flavor: "Боссы начинают собираться в профсоюз." },
@@ -1454,9 +1454,9 @@ export const ACHS: QuestDef[] = ([
     ["Атлас легенд", 1_000], ["Божественный атлас", 5_000], ["Абсолют атласа", 10_000],
   ], [10, 20, 40, 75, 120, 200, 300], v => `${num(v)} очков атласа`),
   ...ladder("altar", [
-    ["Первое улучшение", 1], ["Рост силы", 3], ["Ступени алтаря", 5],
-    ["Хранитель алтаря", 8], ["Алтарь легенд", 12],
-  ], [10, 20, 40, 75, 120], v => `${v} улучшений алтаря`),
+    ["Первый контракт", 1], ["Связка растёт", 3], ["Контрактник", 5],
+    ["Мастер контрактов", 8], ["Алтарь легенд", 12],
+  ], [10, 20, 40, 75, 120], v => `${v} купленных модификаторов`),
   // Престиж, эссенция, камень богов, дуэли, заточка, бестиарий.
   ...ladder("prestige", [
     ["Перерождение", 1], ["Второе дыхание", 3], ["Цикл воздаяния", 5],
@@ -1758,6 +1758,44 @@ export const META: MetaDef[] = [
   { id: "greed", name: "Алчность", icon: "coin", max: 14, cost: metaCost(20), goldPct: 3, desc: r => `+${r * 3}% к золоту` },
   { id: "savant", name: "Мудрец", icon: "book", max: 14, cost: metaCost(20), xpPct: 2, desc: r => `+${r * 2}% к опыту` },
 ];
+
+/**
+ * Стоимость постоянного Алтаря по рангам. Нужна только миграции возврата:
+ * игроки, выкупившие ранги до переделки, получают осколки обратно один раз.
+ */
+export const metaRankRefund = (id: string, rank: number): number => {
+  const def = META.find(m => m.id === id);
+  if (!def) return 0;
+  let sum = 0;
+  for (let r = 0; r < rank; r++) sum += def.cost(r);
+  return sum;
+};
+
+/* ================= РОГАЛИК: МОДИФИКАТОРЫ ЗАБЕГА (АЛТАРЬ) ================= */
+export interface RunModDef {
+  id: string; name: string; icon: string; base: number; desc: (stacks: number) => string;
+}
+// Алтарь стал контрактом: модификаторы покупаются на один забег и сгорают при
+// входе. Цена k-го мода в связке растёт в RUN_MOD_CHAIN_MULT раз — связка ради
+// дропа становится выбором, а не рутиной. Счётчик связки обнуляется после
+// забега: это сток осколков, а не вечная стена, как у прежних постоянных бонусов.
+export const RUN_MOD_CHAIN_MULT = 1.6;
+export const RUN_MOD_STACK_MAX = 5;
+export const RUN_MOD_LOADOUT_MAX = 8;
+// Шанс дропа за каждый мод в связке: риск обязан оплачиваться частотой дропа,
+// иначе связка из трёх модов — просто налог на азарт.
+export const RUN_MOD_DROP_PER = 0.12;
+export const RUN_MOD_LUCK_PER = 4;
+export const RUN_MODS: RunModDef[] = [
+  { id: "rage", name: "Ярость", icon: "flame", base: 30, desc: s => `Мобы наносят +${30 * s}% урона` },
+  { id: "thick", name: "Толща", icon: "shield", base: 30, desc: s => `У мобов +${50 * s}% HP` },
+  { id: "elite", name: "Элита", icon: "crown", base: 40, desc: s => `Ур. мобов +${5 * s}, урон +${12 * s}%, HP +${20 * s}%, золото +${25 * s}%` },
+  { id: "greed", name: "Жадность", icon: "coin", base: 25, desc: s => `Золота с мобов +${50 * s}%` },
+  { id: "rare", name: "Редкость", icon: "gem", base: 45, desc: s => `+${RUN_MOD_LUCK_PER * s} к удаче: редкость дропа выше` },
+];
+/** Цена следующего мода в связке: chain = сколько модов уже лежит в связке. */
+export const runModCost = (def: RunModDef, chain: number): number =>
+  Math.round(def.base * Math.pow(RUN_MOD_CHAIN_MULT, Math.max(0, Math.floor(chain))));
 
 export const RUN_WAVES = 20;
 export const RUN_BOSS_EVERY = 5;

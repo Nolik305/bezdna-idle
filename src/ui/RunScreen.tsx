@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { META, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, skillsFor, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP } from "../game/data";
+import { RUN_MODS, runModCost, RUN_MOD_STACK_MAX, RUN_MOD_LOADOUT_MAX, RUN_MOD_DROP_PER, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, skillsFor, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP } from "../game/data";
 import { fmt, runStats, featureUnlocked, orbRarity, portalEntryCost, portalFocusDepth, todayStr } from "../game/logic";
 import { lootTier } from "../game/equipment";
 import { Icon, Bar, SectionTitle, Overlay, AutoAttackTile } from "./bits";
@@ -467,7 +467,7 @@ export function RunScreen() {
       <RunOverModal />
       <StartScreen />
 
-      {/* Алтарь */}
+      {/* Алтарь: модификаторы на одну проходку */}
       <div className="panel p-3">
         <SectionTitle icon="shard" right={<span className="text-[10px] text-mana flex items-center gap-1.5">
           <Icon n="shard" className="w-3.5 h-3.5" filled />{fmt(s.shards)}
@@ -476,13 +476,17 @@ export function RunScreen() {
         </span>}>
           АЛТАРЬ БЕЗДНЫ
         </SectionTitle>
-        <p className="text-[10px] text-dim mb-2.5">Постоянные бонусы за осколки. Работают везде — и в фарме, и в забегах.</p>
+        <p className="text-[10px] text-dim mb-2.5">
+          Модификаторы на одну проходку, в любой тир: твари злее, дроп лучше. Сгорают при входе в забег.
+          Каждый мод связки даёт +{Math.round(RUN_MOD_DROP_PER * 100)}% шанс дропа, но следующий в связке дороже.
+        </p>
         <div className="flex flex-col gap-2">
-          {META.map(mdef => {
-            const rank = s.meta[mdef.id] || 0;
-            const maxed = rank >= mdef.max;
-            const cost = mdef.cost(rank);
+          {RUN_MODS.map(mdef => {
+            const stacks = s.runMods[mdef.id] || 0;
+            const chain = Object.values(s.runMods || {}).reduce((a: number, n: number) => a + (n || 0), 0);
+            const cost = runModCost(mdef, chain);
             const afford = s.shards >= cost;
+            const full = stacks >= RUN_MOD_STACK_MAX || chain >= RUN_MOD_LOADOUT_MAX;
             return (
               <div key={mdef.id} className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex items-center gap-2.5">
                 <div className="w-10 h-10 shrink-0 rounded-lg grid place-items-center border border-mana/40 bg-mana/8 text-mana">
@@ -491,19 +495,21 @@ export function RunScreen() {
                 <div className="flex-1 min-w-0">
                   <div className="font-display text-[12px] text-fog flex items-center gap-1.5">
                     {mdef.name}
-                    <span className="text-[9px] text-mana font-body">ур. {rank}/{mdef.max}</span>
+                    {stacks > 0 && <span className="text-[9px] text-mana font-body">в связке ×{stacks}</span>}
                   </div>
-                  <div className="text-[10px] text-dim">{maxed ? mdef.desc(rank) : mdef.desc(rank + 1)}</div>
-                  {!maxed && <Bar v={rank} max={mdef.max} color="#4cc3ff" h="h-1" className="mt-1.5" />}
+                  <div className="text-[10px] text-dim">{mdef.desc(stacks + 1)}</div>
                 </div>
-                <button disabled={maxed || !afford} onClick={() => d({ type: "BUY_META", id: mdef.id })}
+                <button disabled={full || !afford} onClick={() => d({ type: "BUY_RUN_MOD", id: mdef.id })}
                   className="btn btn-arc px-2.5 py-2 text-[10px] shrink-0 flex items-center gap-1">
-                  {maxed ? "МАКС" : <><Icon n="shard" className="w-3 h-3" filled />{fmt(cost)}</>}
+                  {full ? "КАП" : <><Icon n="shard" className="w-3 h-3" filled />{fmt(cost)}</>}
                 </button>
               </div>
             );
           })}
         </div>
+        {Object.values(s.runMods || {}).some(n => n > 0) && (
+          <p className="text-[10px] text-mana mt-2.5">Связка сгорит при входе в следующий забег — без возврата.</p>
+        )}
       </div>
     </div>
   );

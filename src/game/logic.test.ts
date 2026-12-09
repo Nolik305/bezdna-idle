@@ -1197,12 +1197,15 @@ describe("shop boosts", () => {
 });
 
 describe("meta altar & resource quests", () => {
-  it("savant meta upgrade raises xp% stats", () => {
-    let s = newGame();
-    s.hero.gems = 1000;
+  it("run mods replace the altar: purchase builds the chain and raises the price", () => {
+    let s = openAll(newGame()); // фича «run» гейтится актом — открываем
     s.shards = 1000;
-    s = reducer(s, { type: "BUY_META", id: "savant" });
-        expect(getStats(s).xpPct).toBe(2);
+    s = reducer(s, { type: "BUY_RUN_MOD", id: "rage" });
+    expect(s.runMods.rage).toBe(1);
+    const before = s.shards;
+    s = reducer(s, { type: "BUY_RUN_MOD", id: "thick" });
+    // второй мод связки стоит базу × 1.6 — ради дропа связка дорожает
+    expect(before - s.shards).toBe(48);
   });
 
   it("claims the daily resource quest when threshold met", () => {
@@ -2147,6 +2150,7 @@ describe("Летопись: вечная линия прогрессии", () =>
     s.zoneClears = { 0: 1 };
     s.slotLevel = { ...s.slotLevel, weapon: 1 };
     s.meta = { temper: 1 };
+    s.modUses = { greed: 9 }; // метрика «altar» теперь считает купленные моды, а не ранги
     s.expeditionDepth = 2;
     s.portalDepth = 2;
     s.portalCleared = 1;

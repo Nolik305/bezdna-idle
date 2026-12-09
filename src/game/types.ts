@@ -328,6 +328,8 @@ export interface RunS {
   /** Сколько зелий из пояса уже выпито в этом забеге (RUN_POTION_CHARGES). */
   potUses: number;
   goldEarned: number;
+  /** Модификаторы, сгоревшие при входе: живы ровно пока идёт этот забег. */
+  mods: Record<string, number>;
 }
 
 export type Modal =
@@ -555,7 +557,10 @@ export interface GameState {
   slotLevel: Record<Slot, number>; // заточка слотов (привязана к слоту, не к предмету)
   run: RunS; // рогалик-режим «Экспедиция» / «Портал Бездны»
   shards: number; // осколки бездны — мета-валюта
-  meta: Record<string, number>; // мета-апгрейды (Алтарь)
+  meta: Record<string, number>; // мета-апгрейды (Алтарь), ранги до переделки
+  runMods: Record<string, number>; // связка модов, ждущая входа в забег
+  modUses: Record<string, number>; // всего купленных модов — метрика достижений
+  metaRefunded?: boolean; // возврат осколков за старые ранги Алтаря: ровно один раз
   // Зеркало рекламного бюджета: день выдачи и счётчик по слотам. Нужна только
   // кнопке, чтобы не дразнить роликом там, где сервер уже ответил 429.
   adClaims?: { day: string; kinds: Record<string, number> };
@@ -685,7 +690,7 @@ export type Action =
   | { type: "RUN_CAST"; id: string }
   | { type: "RUN_USE_POTION" }
   | { type: "RUN_CLOSE" }
-  | { type: "BUY_META"; id: string }
+  | { type: "BUY_RUN_MOD"; id: string }
   | { type: "BUY_GODSTONE" }
   | { type: "UP_GODSTONE" }
   | { type: "DUEL_SEARCH" }

@@ -154,6 +154,11 @@ function ActiveRun() {
         <BattleStage
           tint={accent}
           height="h-48"
+          // Потолок удержания трупа: окно входа следующей волны (RUN_SPAWN_GAP,
+          // 600 мс) минус полёт снаряда (180 мс) минус ~200 мс, за которые тварь
+          // всё-таки будет показана. Без потолка лента смерти (у волка ~570 мс)
+          // перекрывала вход целиком, и волны пролистывались невидимыми мобами.
+          holdMaxMs={220}
           vs="text-dim/25"
           hero={{ node: <HeroArt classId={s.hero.classId} equip={s.equip} />, className: "w-28 h-36", as: rs.as, hp: R.hp, hpStep: Math.max(1, R.maxHp * 0.05), classId: s.hero.classId, level: s.hero.level, rarity: orbRarity(s) }}
           foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
@@ -220,7 +225,7 @@ function ActiveRun() {
           const cd = R.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
           const gcdLock = (R.gcdT || 0) > 0;
-          const ready = !locked && cd <= 0 && !gcdLock && !!R.enemy && R.active && !s.modal;
+          const ready = !locked && cd <= 0 && !gcdLock && !!R.enemy && R.active && !s.modal && (R.spawnT || 0) <= 0;
           return (
             <button key={sk.id} onClick={() => d({ type: "RUN_CAST", id: sk.id })} disabled={!ready}
               className="relative btn btn-dark py-2.5 px-1 h-[64px] flex flex-col items-center justify-center gap-0.5 overflow-hidden select-none text-center"

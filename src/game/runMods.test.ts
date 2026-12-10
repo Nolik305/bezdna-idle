@@ -55,6 +55,22 @@ describe("алтарь-модификаторы", () => {
     expect(total).toBe(RUN_MOD_LOADOUT_MAX);
   });
 
+  it("моды масштабируют каждую волну, а не только первую", () => {
+    let s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s = unlocked(s);
+    s = reducer(s, { type: "CLAIM_ACTIVITY" });
+    s.hero.level = 20;
+    s.shards = 10_000;
+    s = reducer(s, { type: "BUY_RUN_MOD", id: "thick" });
+    s = reducer(s, { type: "START_RUN", kind: "exp", depth: 1 });
+    expect(s.run.enemy!.maxHp).toBeCloseTo(spawnRunEnemy(1, "exp", 1, { thick: 1 }).maxHp, 3);
+    // Волна 1 умирает за тик, но спавн следующей задержан RUN_SPAWN_GAP — гоняем с запасом.
+    s.run.enemy!.hp = 1;
+    for (let i = 0; i < 300 && s.run.wave < 2; i++) s = reducer(s, { type: "TICK", dt: 0.1 } as any);
+    expect(s.run.wave).toBe(2);
+    expect(s.run.enemy!.maxHp).toBeCloseTo(spawnRunEnemy(2, "exp", 1, { thick: 1 }).maxHp, 3);
+  });
+
   it("спавн масштабирует моба сгоревшими модификаторами", () => {
     const plain = spawnRunEnemy(5, "portal", 3);
     const modded = spawnRunEnemy(5, "portal", 3, { rage: 1, thick: 1 });

@@ -127,6 +127,7 @@ export function BattleStage({
   fx,
   skillFx,
   vs,
+  holdMaxMs,
   children,
 }: {
   /** Цвет подсветки и тени под ногами (hex, как ZONES[].tint). */
@@ -141,6 +142,11 @@ export function BattleStage({
   skillFx?: SkillFx[];
   /** Плашка «VS» между сторонами. */
   vs?: string;
+  /** Потолок ленты смерти в мс. Там, где следующая волна входит через короткий
+      спавн-гейп (забег), труп не должен перекрывать её появление целиком: лента
+      обрезается до потолка, и тварь успевает быть показанной хотя бы куском.
+      Без значения лента играет полностью. */
+  holdMaxMs?: number;
   /** Что угодно поверх арены (индикатор яда, таймеры). */
   children?: ReactNode;
 }) {
@@ -388,7 +394,15 @@ export function BattleStage({
       // глаз выходит, что сильный удар забрал ещё и новую волну.
       clearFlight();
       dmg.current.foe = 0;
-      if (prev.ms > 0 && !heldRef.current) {
+      // Старое удержание снимаем всегда: если следующая волна умерла, пока труп
+      // предыдущей ещё играл, сцена иначе замирает на старом кадре, пока номера
+      // волн убегают вперёд, а новые твари не появляются вовсе.
+      for (const t of holdTimers.current) window.clearTimeout(t);
+      holdTimers.current.clear();
+      heldRef.current = null;
+      setHeld(null);
+      const ms = Math.min(prev.ms, holdMaxMs ?? Infinity);
+      if (ms > 0) {
         heldRef.current = prev.view;
         setHeld(prev.view);
         deadRef.current = true;
@@ -401,7 +415,7 @@ export function BattleStage({
             setHeld(null);
             deadRef.current = false;
             setAnim(a => ({ ...a, foe: { name: "walk", seq: a.foe.seq + 1 } }));
-          }, prev.ms);
+          }, ms);
           holdTimers.current.add(off);
         }, shoots("hero") ? FLIGHT_MS : 0);
         holdTimers.current.add(start);

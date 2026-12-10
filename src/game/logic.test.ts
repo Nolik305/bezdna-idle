@@ -1648,6 +1648,21 @@ describe("ручной каст: гладиаторские кнопки реа�
     expect(paused).toBe(withModal);
     expect(paused.run.cds.frost ?? 0).toBe(0);
   });
+
+  it("RUN_CAST не бьёт по твари, которая ещё входит в окно границы волны", () => {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 10;
+    s.run = { ...s.run, active: true, kind: "exp", depth: 1, wave: 2, maxHp: 1e6, hp: 1e6, heroT: 0, enemyT: 0, vulnPct: 0, vulnT: 0, cds: {}, spawnT: 0.4 };
+    s.run.enemy = { ...spawnRunEnemy(2, "exp", 1), hp: 1, maxHp: 1 };
+    const cast = reducer(s, { type: "RUN_CAST", id: "fireball" });
+    expect(cast).toBe(s);
+    expect(cast.run.wave).toBe(2);
+    // Когда окно входа закрылось — тот же каст бьёт и добивает тварь.
+    const ready = reducer({ ...s, run: { ...s.run, spawnT: 0 } }, { type: "RUN_CAST", id: "fireball" });
+    expect(ready.run.cds.fireball).toBeGreaterThan(0);
+    expect(ready.run.wave).toBe(3);
+  });
 });
 
 describe("инвайт: награду назначает сервер, клиент лишь ограничен потолком", () => {

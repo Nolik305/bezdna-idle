@@ -1879,7 +1879,7 @@ function runKill(st: GameState) {
 
   if (st.run.wave >= RUN_WAVES) { endRun(st, true); return; }
   st.run.wave += 1;
-  st.run.enemy = spawnRunEnemy(st.run.wave, st.run.kind, st.run.depth);
+  st.run.enemy = spawnRunEnemy(st.run.wave, st.run.kind, st.run.depth, st.run.mods);
   st.run.heroT = 0;
   st.run.enemyT = 0;
   // Следующая тварь пока только входит: урон по ней в этом же тике не считается
@@ -3369,6 +3369,9 @@ export function reducer(s: GameState, a: Action): GameState {
 
     case "RUN_CAST": {
       if (!s.run.active || !s.run.enemy || s.modal) return s;
+      // Граница волны общая для всех источников урона: ручной каст в окно входа
+      // ваншотил только что заспавнённую тварь до того, как игрок её увидел.
+      if ((s.run.spawnT || 0) > 0) return s;
       const def = SKILLS.find(k => k.id === a.id);
       if (!skillAllowed(def, s.hero.classId, s.path, s.hero.level)) return s;
       if (s.hero.level < def.unlockLevel) return s;

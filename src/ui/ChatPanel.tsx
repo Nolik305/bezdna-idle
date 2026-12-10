@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useVk, type ChatMessage } from "../platform/vk";
+import { useVk, type ChatMessage, type DmThread } from "../platform/vk";
 import { Icon, MsgRow } from "./bits";
+import { MailPanel, type MailPeer } from "./MailPanel";
 
 // Открытая панель опрашивается часто, закрытая — редко: раньше список тянулся
 // каждые 5 секунд всегда, и на экране с включённым автобоем это лишний запрос
@@ -12,11 +13,45 @@ const PENDING_TTL_MS = 60_000;
 /** Насколько близко к низу надо стоять, чтобы считать список прижатый. */
 const STICK_PX = 48;
 
-export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: string) => void }) {
+/** Строка общей ленты: либо сообщение чата, либо весточка из личного диалога. */
+export type FeedRow =
+  | { ts: number; kind: "chat"; m: ChatMessage }
+  | { ts: number; kind: "dm"; t: DmThread };
+
+/**
+ * Лента одна: весточку личного диалога вставляют в общий поток по времени, а не
+ * отдельным списком, — иначе игрок ищет её там, где привык смотреть чат. Открытый
+ * диалог перестаёт звать: строка живёт до первого входа в переписку (seen) и до
+ * следующего сообщения от того же игрока.
+ */
+export function feedRows(
+  msgs: ChatMessage[],
+  threads: DmThread[] | null,
+  seen: Map<number, number>,
+): FeedRow[] {
+  const whispers = (threads ?? []).filter(
+    t => !t.lastFromMe && t.unread > 0 && t.lastTs > (seen.get(t.peerId) ?? 0),
+  );
+  return [
+    ...msgs.map(m => ({ ts: m.ts, kind: "chat" as const, m })),
+    ...whispers.map(t => ({ ts: t.lastTs, kind: "dm" as const, t })),
+  ].sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * Общий чат — единственная дверь в личную переписку. Плавающая кнопка «✉️» со
+ * счётчиком была вторым окном поверх сцены и мешала бою, поэтому ЛС живут здесь
+ * вкладкой, а о новом личном сообщении говорит одна строка в общей ленте: она
+ * видна, пока диалог не открыт, и она же — точка входа в него.
+ */
+export function ChatPanel() {
   const vk = useVk();
   const { inVk, launchParams, canModerate, cloudStatus } = vk;
   const netDown = cloudStatus === "error" || cloudStatus === "offline";
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"chat" | "dm">("chat");
+  const [peer, setPeer] = useState<MailPeer | null>(null);
+  const [threads, setThreads] = useState<DmThread[] | null>(null);
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [unread, setUnread] = useState(0);
@@ -32,6 +67,9 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
   const stickRef = useRef(true);
   const msgsRef = useRef<ChatMessage[]>([]);
   const seenTs = useRef(0);
+  // Строка-весточка прячется, когда диалог открыт, и возвращается только с новым
+  // сообщением: сервер снимает прочтение сразу, но опрос списка живёт секундами.
+  const dmSeen = useRef(new Map<number, number>());
   const openRef = useRef(false);
   openRef.current = open;
   // Методы API пересоздаются на каждый рендер провайдера. Если положить их в
@@ -39,6 +77,8 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
   // не успеть сработать ни разу — поэтому свежая ссылка лежит в ref.
   const apiRef = useRef(vk);
   apiRef.current = vk;
+
+  const dmUnread = (threads ?? []).reduce((acc, t) => acc + t.unread, 0);
 
   const applyList = (next: ChatMessage[]) => {
     msgsRef.current = next;
@@ -71,10 +111,26 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
     return () => { alive = false; clearInterval(t); };
   }, [inVk, launchParams, open]);
 
+  // Список диалогов кормит и строку-весточку, и счётчик на кнопке чата, поэтому
+  // опрашивается здесь, а не в MailPanel: два запроса одних и тех же данных
+  // удваивают нагрузку на экран, который висит открытым по полчаса.
+  useEffect(() => {
+    if (!inVk && !launchParams) return undefined;
+    let alive = true;
+    const load = async () => {
+      const list = await apiRef.current.dmThreads();
+      if (alive && list) setThreads(list);
+    };
+    void load();
+    const fast = open && tab === "dm" && !peer;
+    const t = setInterval(() => void load(), fast ? POLL_OPEN_MS : POLL_IDLE_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [inVk, launchParams, open, tab, peer]);
+
   useEffect(() => {
     const el = listRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [msgs, open]);
+  }, [msgs, open, tab]);
 
   // Уведомление об ошибке само исчезает: раньше «Лимит исчерпан» висело до
   // закрытия панели, даже если следующее сообщение уже ушло.
@@ -85,11 +141,17 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
   }, [notice]);
 
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Esc сначала закрывает открытый диалог и только потом всю панель: иначе
+      // из переписки игрока выбрасывало сразу в бой одним нажатием.
+      if (tab === "dm" && peer) setPeer(null);
+      else setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, tab, peer]);
 
   if (!inVk && !launchParams) return null;
 
@@ -99,6 +161,14 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
     setNotice(null);
     stickRef.current = true;
     seenTs.current = msgsRef.current.reduce((acc, m) => Math.max(acc, m.ts), seenTs.current);
+  };
+
+  /** Открыть диалог: lastTs known ⇒ его весточка больше не нужна в ленте. */
+  const openPeer = (next: MailPeer | null, lastTs?: number) => {
+    if (next && lastTs) dmSeen.current.set(next.id, lastTs);
+    setNotice(null);
+    setPeer(next);
+    if (next) setTab("dm");
   };
 
   const send = async () => {
@@ -143,15 +213,17 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
     setNotice(res.ok ? "Жалоба отправлена — разберём в течение 48 часов." : "Не удалось отправить жалобу.");
   };
 
+  const rows = feedRows(msgs, threads, dmSeen.current);
+
   return (
     <>
       <button onClick={open ? () => setOpen(false) : openPanel}
         className="fixed z-40 bottom-24 right-4 w-12 h-12 rounded-full panel grid place-items-center text-xl shadow-xl"
-        style={{ color: "#3fd0b6" }} title={open ? "Закрыть чат (Esc)" : "Чат"}>
+        style={{ color: "#3fd0b6" }} title={open ? "Закрыть чат (Esc)" : "Чат и личная переписка"}>
         {open ? "✕" : "💬"}
-        {unread > 0 && (
+        {unread + dmUnread > 0 && (
           <span className="absolute -top-1 -right-1 bg-ember text-white text-[10px] w-5 h-5 rounded-full grid place-items-center font-bold shadow">
-            {unread > 9 ? "9+" : unread}
+            {unread + dmUnread > 9 ? "9+" : unread + dmUnread}
           </span>
         )}
       </button>
@@ -159,54 +231,81 @@ export function ChatPanel({ onUser }: { onUser?: (userId: number, userName: stri
       {open && (
         <div className="fixed z-50 bottom-44 right-3 w-[19rem] max-w-[92vw] h-[26rem] max-h-[70vh] panel flex flex-col overflow-hidden">
           <div className="flex items-center justify-between px-3 py-2 border-b border-line/60">
-            <span className="font-display text-[13px] text-arc flex items-center gap-1.5">
-              <Icon n="chat" className="w-4 h-4" />Чат Бездны
+            <span className="flex items-center gap-1 min-w-0">
+              {([["chat", "Общий"], ["dm", peer ? peer.name : "Личное"]] as const).map(([key, label]) => (
+                <button key={key} onClick={() => { setTab(key); setNotice(null); }}
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-display truncate max-w-[7rem] ${
+                    tab === key ? "bg-arc/15 text-arc" : "text-dim hover:text-fog"}`}>
+                  {label}
+                  {key === "dm" && dmUnread > 0 && <span className="ml-1 text-[9px] text-ember">{dmUnread}</span>}
+                </button>
+              ))}
             </span>
-            <span className="text-[9px] text-dim">{stale ? "нет обновлений" : "реальные игроки"}</span>
+            <span className="text-[9px] text-dim shrink-0">
+              {tab === "dm" ? "только вдвоём" : stale ? "нет обновлений" : "реальные игроки"}
+            </span>
             <button onClick={() => setOpen(false)} className="text-[13px] text-dim hover:text-ember leading-none px-1" title="Закрыть">✕</button>
           </div>
 
-          {netDown && (
-            <div className="px-3 py-1.5 text-[10px] text-ember bg-ember/10 border-b border-ember/20 text-center">
-              ⚠️ Нет соединения с сервером — сообщения могут не обновляться
-            </div>
-          )}
+          {tab === "dm" ? (
+            <MailPanel threads={threads} peer={peer} onPeer={openPeer} />
+          ) : (
+            <>
+              {netDown && (
+                <div className="px-3 py-1.5 text-[10px] text-ember bg-ember/10 border-b border-ember/20 text-center">
+                  ⚠️ Нет соединения с сервером — сообщения могут не обновляться
+                </div>
+              )}
 
-          <div
-            ref={listRef}
-            onScroll={e => {
-              const el = e.currentTarget;
-              stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
-            }}
-            className="flex-1 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-2"
-          >
-            {msgs.length === 0 && (
-              <div className="text-center text-[11px] text-dim/70 py-8">
-                {stale ? "Сообщения не загрузились." : "Пока тихо. Напиши первым!"}
+              <div
+                ref={listRef}
+                onScroll={e => {
+                  const el = e.currentTarget;
+                  stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+                }}
+                className="flex-1 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-2"
+              >
+                {rows.length === 0 && (
+                  <div className="text-center text-[11px] text-dim/70 py-8">
+                    {stale ? "Сообщения не загрузились." : "Пока тихо. Напиши первым!"}
+                  </div>
+                )}
+                {rows.map(row => row.kind === "dm" ? (
+                  <button key={`dm${row.t.peerId}`} onClick={() => openPeer({ id: row.t.peerId, name: row.t.name }, row.t.lastTs)}
+                    className="flex items-center gap-1.5 rounded-lg border border-dashed border-gold/40 bg-gold/5 px-2.5 py-1.5 text-left">
+                    <Icon n="chat" className="w-3.5 h-3.5 text-gold shrink-0" />
+                    <span className="text-[11px] font-bold text-gold shrink-0">{row.t.name}</span>
+                    <span className="flex-1 text-[10px] text-dim truncate">{row.t.lastText}</span>
+                    <span className="text-[9px] text-gold/70 shrink-0">открыть ▸</span>
+                  </button>
+                ) : (
+                  <MsgRow key={row.m.id} m={row.m} isAdmin={canModerate} reported={reported.has(row.m.id)}
+                    onRemove={() => remove(row.m.id)} onReport={() => report(row.m.id)}
+                    onUser={(id, name) => {
+                      const t = (threads ?? []).find(x => x.peerId === id);
+                      openPeer({ id, name }, t?.lastTs);
+                    }} />
+                ))}
               </div>
-            )}
-            {msgs.map(m => (
-              <MsgRow key={m.id} m={m} isAdmin={canModerate} reported={reported.has(m.id)}
-                onRemove={() => remove(m.id)} onReport={() => report(m.id)} onUser={onUser} />
-            ))}
-          </div>
 
-          <div className="border-t border-line/60 p-2 flex gap-1.5">
-            <input
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              // Enter подтверждает вариант в русской раскладке — без проверки на
-              // композицию полунабранное сообщение улетало бы в чат.
-              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) send(); }}
-              maxLength={200}
-              placeholder="Написать…"
-              className="flex-1 bg-black/30 border border-line/60 rounded-lg px-2.5 py-1.5 text-[12px] text-fog placeholder-dim focus:outline-none focus:border-arc/60"
-            />
-            <button onClick={send} disabled={!input.trim() || sending}
-              className="btn btn-arc px-3 py-1.5 text-[12px]">{sending ? "…" : "➤"}</button>
-          </div>
-          {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
-          <div className="px-3 pb-1.5 text-[8px] text-dim/50">мат заменяется, ссылки запрещены, лимит 1 сообщ./2 сек · ⚑ — жалоба, разбираем за 48 ч</div>
+              <div className="border-t border-line/60 p-2 flex gap-1.5">
+                <input
+                  value={input}
+                  onChange={e => setInput(e.target.value)}
+                  // Enter подтверждает вариант в русской раскладке — без проверки на
+                  // композицию полунабранное сообщение улетало бы в чат.
+                  onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) send(); }}
+                  maxLength={200}
+                  placeholder="Написать…"
+                  className="flex-1 bg-black/30 border border-line/60 rounded-lg px-2.5 py-1.5 text-[12px] text-fog placeholder-dim focus:outline-none focus:border-arc/60"
+                />
+                <button onClick={send} disabled={!input.trim() || sending}
+                  className="btn btn-arc px-3 py-1.5 text-[12px]">{sending ? "…" : "➤"}</button>
+              </div>
+              {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
+              <div className="px-3 pb-1.5 text-[8px] text-dim/50">мат заменяется, ссылки запрещены, лимит 1 сообщ./2 сек · ⚑ — жалоба, разбираем за 48 ч</div>
+            </>
+          )}
         </div>
       )}
     </>

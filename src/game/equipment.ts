@@ -1,15 +1,48 @@
 import type { BaseSlot, ClassId, Item, Rarity, StatKey, UniqueId } from "./types";
 
-export const GEAR_VERSION = 2;
+// gear v4: три архетипа защиты сведены к равной силе. В v3 уклонение давало
+// 41–55% снижения урона с сета, броня 29–48%, блок 10–17% (замер
+// tools/defprobe.ts) — то есть два архетипа из трёх были мусорным лутом, а любая
+// смена архетипа превращалась либо в бесплатную силу, либо в поломку вещи.
+// Теперь диапазон каждого архетипа решается из одного целевого снижения, а
+// различие остаётся в форме кривой: уклонение дешёвое и упирается в потолок
+// раньше, блок растёт дальше, броня масштабируется уровнем врага.
+export const GEAR_VERSION = 4;
 
 type Range = readonly [number, number];
-type Source = Pick<Item, "base" | "ilvl" | "lootDepth">;
-const FLAT = new Set<StatKey>(["dmg", "armor", "hp"]);
+type Source = Pick<Item, "base" | "ilvl" | "lootDepth"> & Partial<Pick<Item, "stats">>;
+const FLAT = new Set<StatKey>(["dmg", "armor", "hp", "dodge", "block", "defFlat"]);
+// Сигнатурный стат не-броневых слотов (как в PoE 2: вещь всегда «про что-то»).
 const BASE_STAT: Record<BaseSlot, StatKey> = {
   weapon: "dmg", helm: "hp", amulet: "critDmg", armor: "armor",
   gloves: "crit", boots: "armor", ring: "dmgPct",
 };
+// Броневые слоты: база — архетип защиты (броня|уклон|блок), как тяжёлая/
+// лёгкая/щитовая броня в PoE 2. «defFlat» и «defPct» умножают вклад своего
+// предмета; атакующих статов на броне нет — пробивание осталось на оружии и
+// украшениях, скорость атаки — на оружии/перчатках.
+const ARMOUR_BASES = new Set<BaseSlot>(["helm", "armor", "boots"]);
+type DefKey = "armor" | "dodge" | "block";
+export type { DefKey };
+const DEF_KEYS: DefKey[] = ["armor", "dodge", "block"];
+const ARCH_WEIGHTS: Record<"helm" | "armor" | "boots", Record<DefKey, number>> = {
+  armor: { armor: 5, dodge: 3, block: 2 },
+  helm: { armor: 4, dodge: 3, block: 3 },
+  boots: { armor: 2, dodge: 5, block: 3 },
+};
+// Пулы v4 — что может выкатиться на НОВОМ предмете.
 const POOLS: Record<BaseSlot, readonly StatKey[]> = {
+  weapon: ["dmg", "dmgPct", "crit", "critDmg", "as", "armorPen", "magicPen"],
+  helm: ["hp", "hpPct", "resist", "regen", "xpPct", "defFlat", "defPct"],
+  amulet: ["critDmg", "dmgPct", "crit", "hp", "resist", "regen", "armorPen", "magicPen"],
+  armor: ["hp", "hpPct", "resist", "regen", "defFlat", "defPct"],
+  gloves: ["crit", "as", "dmgPct", "hp", "hpPct", "resist", "regen"],
+  boots: ["hp", "hpPct", "resist", "regen", "goldPct", "defFlat", "defPct"],
+  ring: ["dmgPct", "critDmg", "crit", "hp", "luck", "goldPct", "resist", "armorPen", "magicPen"],
+};
+// Пулы gear v2: старые сейвы не урезаем — ключи v2 остаются валидными для
+// проверки диапазонов, просто новые предметы их больше не катают.
+const LEGACY_POOLS: Record<BaseSlot, readonly StatKey[]> = {
   weapon: ["dmg", "dmgPct", "crit", "critDmg", "as", "resist", "armorPen", "magicPen"],
   helm: ["hp", "armor", "hpPct", "resist", "regen", "xpPct", "armorPen", "magicPen"],
   amulet: ["critDmg", "dmgPct", "crit", "hp", "resist", "regen", "armorPen", "magicPen"],
@@ -18,9 +51,15 @@ const POOLS: Record<BaseSlot, readonly StatKey[]> = {
   boots: ["armor", "hp", "as", "hpPct", "goldPct", "resist", "armorPen", "magicPen"],
   ring: ["dmgPct", "critDmg", "crit", "hp", "luck", "goldPct", "resist", "armorPen", "magicPen"],
 };
+const RANGE_POOLS = Object.fromEntries((Object.keys(POOLS) as BaseSlot[]).map(b => [
+  b, [...new Set<StatKey>([
+    ...POOLS[b], ...LEGACY_POOLS[b], BASE_STAT[b],
+    ...(ARMOUR_BASES.has(b) ? DEF_KEYS : []),
+  ])],
+])) as unknown as Record<BaseSlot, readonly StatKey[]>;
 const PORTAL_RANGES: Record<StatKey, readonly [Range, Range, Range, Range]> = {
   dmg: [[80, 120], [120, 175], [175, 245], [245, 340]],
-  armor: [[50, 75], [75, 110], [110, 160], [160, 220]],
+  armor: [[45, 65], [66, 92], [89, 124], [116, 153]],
   hp: [[200, 300], [300, 450], [450, 650], [650, 900]],
   dmgPct: [[4, 8], [7, 11], [10, 14], [13, 18]],
   hpPct: [[3, 6], [5, 8], [7, 11], [9, 14]],
@@ -34,14 +73,35 @@ const PORTAL_RANGES: Record<StatKey, readonly [Range, Range, Range, Range]> = {
   resist: [[2, 6], [4, 9], [6, 12], [8, 15]],
   armorPen: [[1, 3], [2, 4], [3, 6], [4, 8]],
   magicPen: [[1, 3], [2, 4], [3, 6], [4, 8]],
+  // Числа уклонения и блока различаются на полпроцента: сила выровнена кривыми
+  // насыщения (см. SATURATION), а блок добавлен лишь там, где его кривая чуть
+  // отставала от цели (замер tools/defprobe.ts: 24–37% против 26–40% у брони).
+  dodge: [[4, 6], [5, 7], [6, 8], [7, 9]],
+  block: [[5, 7], [6, 8], [6, 9], [8, 10]],
+  defPct: [[18, 28], [26, 38], [34, 48], [42, 60]],
+  // defFlat вычисляется из диапазона базы архетипа, своя строка — только для типа.
+  defFlat: [[0, 0], [0, 0], [0, 0], [0, 0]],
 };
 const CAMPAIGN_RANGES: Record<StatKey, readonly [Range, Range]> = {
-  dmg: [[2, 5], [45, 75]], armor: [[1, 3], [30, 48]], hp: [[8, 15], [120, 190]],
+  dmg: [[2, 5], [45, 75]], armor: [[1, 3], [36, 58]], hp: [[8, 15], [120, 190]],
   dmgPct: [[1, 2], [3, 6]], hpPct: [[1, 2], [2, 5]], crit: [[1, 2], [3, 6]],
   critDmg: [[2, 4], [6, 12]], as: [[1, 2], [2, 4]],
   goldPct: [[1, 2], [2, 5]], xpPct: [[1, 2], [2, 5]], luck: [[0.5, 1], [1, 2]],
   regen: [[0.02, 0.04], [0.04, 0.08]], resist: [[1, 2], [2, 4]],
   armorPen: [[0.5, 1], [1, 2]], magicPen: [[0.5, 1], [1, 2]],
+  dodge: [[1, 2], [3, 6]], block: [[1, 3], [5, 7]],
+  defPct: [[6, 12], [25, 45]], defFlat: [[0, 0], [0, 0]],
+};
+// Таблицы gear v3 — только чтобы пересчитать старые вещи по проценту ролла.
+const V3_PORTAL: Partial<Record<StatKey, readonly [Range, Range, Range, Range]>> = {
+  armor: [[50, 75], [75, 110], [110, 160], [160, 220]],
+  dodge: [[4, 6], [6, 8], [8, 11], [10, 14]],
+  block: [[2, 3], [3, 4], [4, 6], [5, 7]],
+  defPct: [[18, 28], [26, 38], [34, 48], [42, 60]],
+};
+const V3_CAMPAIGN: Partial<Record<StatKey, readonly [Range, Range]>> = {
+  armor: [[1, 3], [30, 48]], dodge: [[2, 4], [8, 12]], block: [[1, 2], [4, 6]],
+  defPct: [[6, 12], [25, 45]],
 };
 const FLAT_BUDGET: Record<BaseSlot, { armor: number; hp: number }> = {
   weapon: { armor: 0, hp: 0 }, armor: { armor: 1, hp: 1 },
@@ -56,7 +116,29 @@ const campaignLevel = (ilvl: number) => clamp(Math.floor(finite(ilvl, 1)), 1, 80
 const rarityOf = (rarity: number): Rarity => clamp(Math.floor(finite(rarity, 0)), 0, 5) as Rarity;
 const affixCount = (rarity: number) => Math.min(4, rarityOf(rarity));
 const validBase = (base: BaseSlot) => Object.prototype.hasOwnProperty.call(POOLS, base);
-const precision = (key: StatKey) => FLAT.has(key) ? 1 : 100;
+// Шаг записи стата. Уклонение и блок — проценты, чей ряд на глубине 1.2–2 пункта:
+// целым шагом он сжимался в 2–3 ступени против 11–24 у брони (замер живого сейва —
+// все «уклонение 7»), лут не различался, а переливка архетипа роняла квантиль ролла
+// на 5.6 п.п. в среднем и до 44.9 п.п. на худшем. Десятая доля выравнивает ряды:
+// 13–21 ступень и потеря 2.3 / 8.3 п.п. (tools/grainprobe.ts).
+export const statPrecision = (key: StatKey) => key === "dodge" || key === "block" ? 10 : FLAT.has(key) ? 1 : 100;
+
+/** Ключ защиты броневому предмету (armor|dodge|block); для прочих слотов — null. */
+export function itemDefenseKey(item: Pick<Item, "base"> & { stats?: Partial<Record<StatKey, number>> }): StatKey | null {
+  if (!ARMOUR_BASES.has(item.base)) return null;
+  const raw = item.stats ?? {};
+  return DEF_KEYS.find(k => typeof raw[k] === "number" && raw[k]! > 0) ?? "armor";
+}
+
+function rollArchetype(slot: "helm" | "armor" | "boots"): StatKey {
+  const w = ARCH_WEIGHTS[slot];
+  let r = Math.random() * (w.armor + w.dodge + w.block);
+  for (const k of DEF_KEYS) {
+    r -= w[k];
+    if (r < 0) return k;
+  }
+  return "armor";
+}
 
 export function normalizeLootDepth(depth: number): number {
   return clamp(Math.floor(finite(depth, 1)), 1, 20);
@@ -72,7 +154,15 @@ export function portalItemLevel(depth: number): number {
 
 // Большой ilvl сам по себе не доказывает происхождение из Портала.
 export function itemStatRange(item: Source, key: StatKey): Range {
-  if (!validBase(item.base) || !POOLS[item.base].includes(key)) return [0, 0];
+  if (!validBase(item.base) || !RANGE_POOLS[item.base].includes(key)) return [0, 0];
+  if (key === "defFlat") {
+    // Плоская защита привязана к архетипу: у брон — 60% базы (числа крупные),
+    // у уклонения/блока — тот же ранг процентных пунктов, что и сама база.
+    const defKey = itemDefenseKey(item) ?? "armor";
+    const [lo, hi] = itemStatRange(item, defKey);
+    const m = defKey === "armor" ? 0.5 : 1;
+    return [lo * m, hi * m];
+  }
   let lo: number, hi: number;
   if (item.lootDepth !== undefined) {
     const depth = normalizeLootDepth(item.lootDepth);
@@ -91,20 +181,129 @@ export function itemStatRange(item: Source, key: StatKey): Range {
   return [lo * budget, hi * budget];
 }
 
+/** Тот же расчёт, но по таблицам gear v3 — нужен только для пересчёта старых вещей. */
+function v3Range(item: Source, key: StatKey): Range {
+  if (!validBase(item.base)) return [0, 0];
+  if (key === "defFlat") {
+    const defKey = itemDefenseKey(item) ?? "armor";
+    const [lo, hi] = v3Range(item, defKey);
+    const m = defKey === "armor" ? 0.5 : 1;
+    return [lo * m, hi * m];
+  }
+  const portal = item.lootDepth !== undefined ? V3_PORTAL[key] : undefined;
+  const camp = V3_CAMPAIGN[key];
+  if (!portal && !camp) return [0, 0];
+  let lo: number, hi: number;
+  if (portal) {
+    const depth = normalizeLootDepth(item.lootDepth!);
+    const [min, max] = portal[lootTier(depth) - 1];
+    const span = (depth - 1) % 5 + 1 <= 2 ? 0.6 : (depth - 1) % 5 + 1 <= 4 ? 0.85 : 1;
+    lo = min;
+    hi = min + (max - min) * span;
+  } else {
+    const [start, end] = camp!;
+    const t = (campaignLevel(item.ilvl) - 1) / 79;
+    lo = start[0] + (end[0] - start[0]) * t;
+    hi = start[1] + (end[1] - start[1]) * t;
+  }
+  const budget = key === "armor" ? FLAT_BUDGET[item.base].armor : 1;
+  return [lo * budget, hi * budget];
+}
+
+const DEF_SCALE_KEYS: StatKey[] = ["armor", "dodge", "block", "defFlat"];
+
+/**
+ * Вещи gear v3 переезжают в v4 по проценту ролла: предмет, где база была на
+ * вершине своего диапазона, остаётся на вершине нового. Без этого кламп
+ * normalizeEquipment молча срезал бы всю защиту в сейвах (уклонение −40%,
+ * броня на глубоких тирах −30%).
+ */
+function rescaleDefenceV3(item: Item): Item {
+  if (!ARMOUR_BASES.has(item.base) || !item.stats) return item;
+  const stats = { ...item.stats };
+  for (const key of DEF_SCALE_KEYS) {
+    const value = stats[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
+    const [oldLo, oldHi] = v3Range(item, key);
+    const [lo, hi] = itemStatRange(item, key);
+    if (oldHi <= oldLo || hi <= lo) continue;
+    const q = clamp((value - oldLo) / (oldHi - oldLo), 0, 1);
+    const p = statPrecision(key);
+    stats[key] = Math.round((lo + (hi - lo) * q) * p) / p;
+  }
+  return { ...item, stats };
+}
+
+/**
+ * Смена архетипа защиты: база и плоская защита пересчитываются по проценту
+ * своего ролла, остальные аффиксы, ilvl и точка не двигаются — вещь сохраняет
+ * своё место в диапазоне: вершина остаётся вершиной, середина — серединой.
+ * На уровне сета своп не ноль, и это правда, а не баг переливки: кривые у
+ * архетипов разные — броня режет только физику и слабеет к высокому уровню твари,
+ * уклон и блок работают против любого урона, но упираются в насыщение. Замер
+ * tools/swappreview.ts: одна вещь двигает снижение сетом в среднем на 3.5 п.п.,
+ * максимум на 11 п.п. (броня на глубине 20). Детерминирован: Math.random не
+ * вызывается.
+ */
+export function swapArchetype(item: Item, to: DefKey): Item {
+  const from = itemDefenseKey(item) as DefKey | null;
+  if (!from || from === to) return item;
+  // Ильвл портальной вещи выводится из глубины (см. normalizeEquipment), поэтому
+  // берега считаем по нормализованной копии: legacy-предмет с устаревшим ilvl
+  // иначе перелился бы в один диапазон, а нормализация его потом порезала бы по
+  // другому. Для свежего дропа копия — это тот же объект.
+  const cur = normalizeEquipment(item);
+  const src = { base: cur.base, ilvl: cur.ilvl, lootDepth: cur.lootDepth };
+  // Диапазоны читаются из архетипа предмета, поэтому для каждого берега свой
+  // источник: stats с целевым ключом иначе itemStatRange("defFlat") врёт.
+  const oldRange = (key: StatKey) => itemStatRange({ ...src, stats: { [from]: 1 } }, key);
+  const newRange = (key: StatKey) => itemStatRange({ ...src, stats: { [to]: 1 } }, key);
+  const stats: Partial<Record<StatKey, number>> = { ...cur.stats };
+  delete stats[from];
+  // Берега — это ДВА РАЗНЫХ ключа: значение переезжает из ряда `from` в ряд `to`.
+  // Один и тот же key здесь дал бы то же самое число, а normalizeEquipment
+  // молча прижал бы его к потолку/полу чужого ряда (замер: armor→dodge всегда
+  // максимум, dodge→armor всегда минимум — то есть раздача идеальных роллов).
+  const remap = (oldKey: StatKey, newKey: StatKey, value: number) => {
+    const [oldLo, oldHi] = oldRange(oldKey);
+    const [lo, hi] = newRange(newKey);
+    const p = statPrecision(newKey);
+    if (oldHi <= oldLo || hi <= lo) return Math.round(clamp(value, lo, hi) * p) / p;
+    const q = clamp((value - oldLo) / (oldHi - oldLo), 0, 1);
+    return Math.round((lo + (hi - lo) * q) * p) / p;
+  };
+  const raw = cur.stats?.[from];
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    stats[to] = remap(from, to, raw);
+  } else {
+    // Долеченная база без значения (старый сейв): середина нового ряда —
+    // идеальные роллы раздавать нельзя.
+    const [lo, hi] = newRange(to);
+    const p = statPrecision(to);
+    stats[to] = Math.round(((lo + hi) / 2) * p) / p;
+  }
+  // Ряд плоской защиты привязан к архетипу (у брони он вдвое короче), поэтому
+  // она едет туда же со своим процентом, а не переносится числом.
+  const flat = cur.stats?.defFlat;
+  if (typeof flat === "number" && Number.isFinite(flat) && flat > 0) stats.defFlat = remap("defFlat", "defFlat", flat);
+  return normalizeEquipment({ ...cur, stats, swaps: (item.swaps ?? 0) + 1 });
+}
+
 export function rollEquipmentStats(
   base: BaseSlot, rarity: Rarity, ilvl: number, _classId: ClassId, lootDepth?: number,
 ): Partial<Record<StatKey, number>> {
   const slot = validBase(base) ? base : "weapon";
-  const source: Source = { base: slot, ilvl, lootDepth };
+  const signature = ARMOUR_BASES.has(slot) ? rollArchetype(slot as "helm" | "armor" | "boots") : BASE_STAT[slot];
+  const source: Source = { base: slot, ilvl, lootDepth, stats: { [signature]: 1 } };
   const roll = (key: StatKey) => {
     const [lo, hi] = itemStatRange(source, key);
-    const p = precision(key);
+    const p = statPrecision(key);
     // Округление внутрь диапазона не должно превышать дробный потолок источника.
     const low = Math.ceil(lo * p - 1e-8), high = Math.floor(hi * p + 1e-8);
     return clamp((low + Math.floor(Math.random() * (high - low + 1))) / p, lo, hi);
   };
-  const stats: Partial<Record<StatKey, number>> = { [BASE_STAT[slot]]: roll(BASE_STAT[slot]) };
-  const pool = POOLS[slot].filter(key => key !== BASE_STAT[slot]);
+  const stats: Partial<Record<StatKey, number>> = { [signature]: roll(signature) };
+  const pool = POOLS[slot].filter(key => key !== signature);
   for (let i = 0; i < affixCount(rarity); i++) {
     const [key] = pool.splice(Math.floor(Math.random() * pool.length), 1);
     stats[key] = roll(key);
@@ -139,17 +338,21 @@ export function normalizeEquipment(item: Item): Item {
   const rarity = rarityOf(item.rarity);
   const lootDepth = item.lootDepth === undefined ? undefined : normalizeLootDepth(item.lootDepth);
   const ilvl = lootDepth === undefined ? campaignLevel(item.ilvl) : portalItemLevel(lootDepth);
-  const source: Source = { base, ilvl, lootDepth };
   const raw = item.stats && typeof item.stats === "object" ? item.stats : {};
   const stats: Partial<Record<StatKey, number>> = {};
-  const signature = BASE_STAT[base];
+  // Броневой слот берёт архетип из уже катящейся базы; у предмета без защиты
+  // база — броня (так же migrateEquipment долечивает шлемы из v2).
+  const signature = ARMOUR_BASES.has(base)
+    ? DEF_KEYS.find(k => typeof raw[k] === "number" && (raw[k] as number) > 0) ?? "armor"
+    : BASE_STAT[base];
+  const source: Source = { base, ilvl, lootDepth, stats: raw };
   const bounded = (key: StatKey, value: number) => {
     const [lo, hi] = itemStatRange(source, key);
-    return clamp(Math.round(clamp(value, lo, hi) * precision(key)) / precision(key), lo, hi);
+    return clamp(Math.round(clamp(value, lo, hi) * statPrecision(key)) / statPrecision(key), lo, hi);
   };
   stats[signature] = bounded(signature, finite(raw[signature], 0));
   let remaining = affixCount(rarity);
-  for (const key of POOLS[base]) {
+  for (const key of RANGE_POOLS[base]) {
     if (key === signature || remaining === 0) continue;
     const value = raw[key];
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
@@ -210,6 +413,7 @@ function legacyQuality(item: Item, key: StatKey, value: number): number {
 
 export function migrateEquipment(item: Item): Item {
   if (item.gearVersion === GEAR_VERSION) return normalizeEquipment(item);
+  if (item.gearVersion === 3) return normalizeEquipment(rescaleDefenceV3(item));
   // Старый ilvl смешивал зону, волну и уровень героя: глубину по нему не восстановить.
   const lootDepth = item.lootDepth !== undefined ? normalizeLootDepth(item.lootDepth)
     : item.abyss || item.rarity === 5 ? 1 : undefined;
@@ -220,7 +424,7 @@ export function migrateEquipment(item: Item): Item {
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
     const [lo, hi] = itemStatRange(source, key);
     if (hi <= 0) continue;
-    const p = precision(key);
+    const p = statPrecision(key);
     stats[key] = Math.round((lo + (hi - lo) * legacyQuality(item, key, value)) * p) / p;
   }
   return normalizeEquipment({ ...source, stats, gearVersion: GEAR_VERSION });

@@ -82,44 +82,93 @@ export function mobSprite(key: string, boss: boolean, zone: number): string | nu
   return n ? mobPath(n) : null;
 }
 
-/* ================= ШМОТКИ ================= */
+/* ================= ШМОТКИ =================
+   Иконки экипировки идут сэтом «слот × редкость»: форма предмета постоянна, а
+   богатство арта даёт редкость, поэтому её видно без рамки и без цвета подписи.
+   Файлы: public/sprites/equipment/t1/<slot>-<grade>.png
+   Старый пул item_NNN.png остаётся там, где сэта нет: перчатки и запасной
+   вариант для неизвестной базы. */
 
-/** Спрайты по слотам (все подходящие иконки; выбор детерминирован по uid). */
+/** Номера спрайтов по диапазону включительно: range(1, 4) → [1, 2, 3, 4]. */
+const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+/* Редкость → grade арта: цвет арта = цвет редкости. У Необычного grade пустой:
+   зелёной версии в новом сэте нет, её берём из старого пула (GREEN_ITEMS). */
+const GEAR_GRADES = ["common", "", "rare", "epic", "legendary", "mythic"];
+
+/** База → имя слота в сэте. Перчаток в сэте нет. */
+const GEAR_SLOTS: Partial<Record<BaseSlot, string>> = {
+  weapon: "weapon",
+  helm: "head",
+  armor: "chest",
+  amulet: "amulet",
+  boots: "boots",
+  ring: "ring",
+};
+
+const gearPath = (slot: string, grade: string) => `${SPRITE_BASE}sprites/equipment/t1/${slot}-${grade}.png`;
+
+/** Иконка из редкостного сэта; null, если слота или grade в сэте нет. */
+export function gearSprite(base: BaseSlot, rarity: number): string | null {
+  const slot = GEAR_SLOTS[base];
+  const grade = GEAR_GRADES[Math.max(0, Math.min(GEAR_GRADES.length - 1, rarity | 0))];
+  return slot && grade ? gearPath(slot, grade) : null;
+}
+
+/** Старый пул: все подходящие иконки слота; выбор детерминирован по uid. */
 const SLOT_ITEMS: Record<BaseSlot, number[]> = {
-  weapon: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
-  helm: [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 101, 102, 103, 104],
-  amulet: [83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 109, 110, 111, 112],
-  armor: [47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 67, 68, 69, 70, 75, 76, 77, 78, 105, 106, 107, 108],
+  weapon: range(1, 31),
+  helm: [...range(32, 46), 101, 102, 103, 104],
+  amulet: [...range(83, 96), 109, 110, 111, 112],
+  armor: [...range(47, 62), 67, 68, 69, 70, 75, 76, 77, 78, 105, 106, 107, 108],
   gloves: [63, 64, 65, 66],
   boots: [71, 72, 73, 74],
   ring: [79, 80, 81, 82],
 };
 
+/* Зелёные иконки старого пула, подобранные по слотам: у Необычного свой цвет
+   редкости, и арт обязан его показывать, а не притворяться обычным. */
+const GREEN_ITEMS: Record<BaseSlot, number[]> = {
+  weapon: [3, 9, 13, 17, 21, 26, 30],
+  helm: [34, 37, 41, 45, 103],
+  armor: [49, 53, 57, 61, 69, 77, 107],
+  gloves: [65],
+  boots: [73],
+  amulet: [84, 89, 110],
+  ring: [81],
+};
+
 /** Для оружия — иконка по типу из имени (Клинок→меч, Посох→посох, Лук→лук…). */
 const WEAPON_KIND: Record<string, number[]> = {
-  клинок: [1, 2, 3, 4],
-  меч: [1, 2, 3, 4],
-  посох: [19, 20, 21, 22],
-  жезл: [19, 20, 21, 22],
-  лук: [11, 12, 13, 14],
+  клинок: range(1, 4),
+  меч: range(1, 4),
+  посох: range(19, 22),
+  жезл: range(19, 22),
+  лук: range(11, 14),
   кинжал: [28],
-  молот: [7, 8, 9, 10],
+  молот: range(7, 10),
 };
 
 /** Возвращает путь к иконке предмета. */
 export function itemSprite(it: Item): string {
+  const gear = gearSprite(it.base, it.rarity);
+  if (gear) return gear;
+  const green = it.rarity === 1 ? GREEN_ITEMS[it.base] : undefined;
+  const pool = green ?? SLOT_ITEMS[it.base] ?? SLOT_ITEMS.weapon;
   const pick = (list: number[]) => list[(it.uid + it.rarity) % list.length];
-  if (it.base === "weapon") {
+  if (it.base === "weapon" && !green) {
     const lower = it.name.toLowerCase();
     for (const [kind, list] of Object.entries(WEAPON_KIND)) {
       if (lower.includes(kind)) return itemPath(pick(list));
     }
-    return itemPath(pick(SLOT_ITEMS.weapon));
   }
-  return itemPath(pick(SLOT_ITEMS[it.base] ?? SLOT_ITEMS.weapon));
+  return itemPath(pick(pool));
 }
 
 /** Путь к иконке слота (для пустых слотов экипировки). */
 export function slotItemSprite(slot: BaseSlot, uid: number): string {
-  return itemPath((SLOT_ITEMS[slot] ?? SLOT_ITEMS.weapon)[uid % (SLOT_ITEMS[slot] ?? SLOT_ITEMS.weapon).length]);
+  const gear = gearSprite(slot, 0);
+  if (gear) return gear;
+  const pool = SLOT_ITEMS[slot] ?? SLOT_ITEMS.weapon;
+  return itemPath(pool[uid % pool.length]);
 }

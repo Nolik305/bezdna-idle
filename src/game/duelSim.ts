@@ -1,6 +1,6 @@
-import { skillsFor, mulberry32, VULN_T, CDR_MIN_CD, SKILL_GCD } from "./data";
+import { skillsFor, procsFor, mulberry32, VULN_T, CDR_MIN_CD, SKILL_GCD, type SkillProcDef } from "./data";
 import { damageReduction, heroDamageType } from "./combatBalance";
-import type { ClassId } from "./types";
+import type { ClassId, ProcState } from "./types";
 
 /**
  * Детерминированный бой двух героев: тот же сид — тот же исход и тот же лог.
@@ -33,6 +33,8 @@ export interface SimFighter {
   critDmg: number;
   lifesteal: number;
   dodge: number;
+  /** Шанс блока, %: удавшийся блок вдвое режет урон замаха. */
+  block?: number;
   armor: number;
   resist: number;
   armorPen: number;
@@ -40,6 +42,10 @@ export interface SimFighter {
   regen: number;
   cooldownPct: number;
   extraSkillDamagePct: number;
+  /** Пассивки ветки на проки: шанс, сила и глубина игнора защиты осколками. */
+  procChancePct?: number;
+  procPowerPct?: number;
+  shardsPct?: number;
   vulnBonus: number;
   skills: SimSkill[];
 }
@@ -93,6 +99,31 @@ interface Side {
   vulnT: number;
   frozenT: number;
   gcdT: number;
+  /** Проки общих навыков: окно осколков и горение (см. SkillProcDef). */
+  procs: ProcState;
+}
+
+const emptyProcs = (): ProcState => ({ shardsT: 0, burnT: 0, burnPct: 0, burnAcc: 0 });
+
+/** Проки бойца: навык, пассивка, ранг и множитель усиления. */
+function sideProcs(s: Side): { id: string; proc: SkillProcDef; lvl: number; enh: number }[] {
+  const out: { id: string; proc: SkillProcDef; lvl: number; enh: number }[] = [];
+  for (const { skill, proc } of procsFor(s.f.classId, s.f.path)) {
+    if (s.f.level < skill.unlockLevel) continue;
+    out.push({ id: skill.id, proc, lvl: rankOf(s, skill.id), enh: enhOf(s, skill.id) });
+  }
+  return out;
+}
+
+/** Доля защиты и сопротивления, которую игнорирует этот удар руки (0..1). */
+function shardsIgnore(s: Side, rnd: () => number): number {
+  if (s.procs.shardsT <= 0) return 0;
+  const entry = sideProcs(s).find(p => p.proc.kind === "shards");
+  if (!entry?.proc.shardsChance || !entry.proc.shardsIgnore) return 0;
+  const chance = entry.proc.shardsChance(entry.lvl) * (1 + (s.f.procChancePct || 0) / 100);
+  // Кап в 70% живёт в самой таблице проков; узел «Скол» обязан уважать его же.
+  const depth = Math.min(70, entry.proc.shardsIgnore(entry.lvl) * (1 + (s.f.shardsPct || 0) / 100));
+  return rnd() * 100 < chance ? depth / 100 : 0;
 }
 
 const DT = 0.1;
@@ -119,10 +150,10 @@ function readySkills(s: Side) {
 }
 
 /** Урон руки: броня и резист цели считаются по типу атаки и её пробитию. */
-function hitReduction(atk: Side, def: Side): number {
+function hitReduction(atk: Side, def: Side, ignore = 0): number {
   const type = heroDamageType(atk.f.classId);
   const pen = type === "magic" ? atk.f.magicPen : atk.f.armorPen;
-  return damageReduction(def.f.armor, def.f.resist, atk.f.level, type, pen);
+  return damageReduction(def.f.armor * (1 - ignore), def.f.resist * (1 - ignore), atk.f.level, type, pen);
 }
 
 /**
@@ -135,8 +166,8 @@ export function resolveDuel(a: SimFighter, b: SimFighter, seed: number, opts: Si
   const maxSecs = Math.max(dt, opts.maxSecs ?? 60);
   const rnd = mulberry32(seed >>> 0);
   const sides: Side[] = [
-    { f: a, hp: Math.max(1, a.maxHp), t: 0, skillT: 3, cds: {}, vulnPct: 0, vulnT: 0, frozenT: 0, gcdT: 0 },
-    { f: b, hp: Math.max(1, b.maxHp), t: 0, skillT: 3, cds: {}, vulnPct: 0, vulnT: 0, frozenT: 0, gcdT: 0 },
+    { f: a, hp: Math.max(1, a.maxHp), t: 0, skillT: 3, cds: {}, vulnPct: 0, vulnT: 0, frozenT: 0, gcdT: 0, procs: emptyProcs() },
+    { f: b, hp: Math.max(1, b.maxHp), t: 0, skillT: 3, cds: {}, vulnPct: 0, vulnT: 0, frozenT: 0, gcdT: 0, procs: emptyProcs() },
   ];
   const events: SimEvent[] = [];
   const push = (who: number, kind: SimEventKind, value: number, label?: string, t = 0) => {
@@ -162,19 +193,54 @@ export function resolveDuel(a: SimFighter, b: SimFighter, seed: number, opts: Si
       if (s.vulnT > 0) { s.vulnT = Math.max(0, s.vulnT - dt); if (s.vulnT <= 0) s.vulnPct = 0; }
       if (s.f.regen > 0) s.hp = Math.min(s.f.maxHp, s.hp + s.f.maxHp * s.f.regen / 100 * dt);
       if (s.frozenT > 0) s.frozenT = Math.max(0, s.frozenT - dt);
+      // Проки: окно осколков тает, горение жжёт цель.
+      if (s.procs.shardsT > 0) s.procs.shardsT = Math.max(0, s.procs.shardsT - dt);
+      if (s.procs.burnT > 0 && o.hp > 0) {
+        s.procs.burnT = Math.max(0, s.procs.burnT - dt);
+        s.procs.burnAcc += s.f.dmg * s.procs.burnPct / 100 * dt * vulnMult(s) * (1 - hitReduction(s, o));
+        const whole = Math.floor(s.procs.burnAcc);
+        s.procs.burnAcc -= whole;
+        if (whole > 0) { o.hp -= whole; push(i, "skill", whole, "Горение", time); }
+        if (s.procs.burnT <= 0) s.procs.burnPct = 0;
+      }
 
-      // Рука: рука молчит, пока держится глобальная перезарядка навыка или заморозка.
+      // Рука: молчит, пока держится глобальная перезарядка навыка или заморозка.
       if (s.gcdT <= 0 && s.frozenT <= 0) s.t += s.f.as * dt;
       while (s.t >= 1 && o.hp > 0 && s.hp > 0) {
         s.t -= 1;
         if (o.f.dodge > 0 && rnd() * 100 < o.f.dodge) { push(i, "dodge", 0, undefined, time); continue; }
         const isCrit = rnd() * 100 < s.f.crit;
         let dmg = s.f.dmg * vulnMult(s) * (0.9 + rnd() * 0.2);
+        if ((o.f.block ?? 0) > 0 && rnd() * 100 < o.f.block!) dmg *= 0.5;
         if (isCrit) dmg *= s.f.critDmg / 100;
-        const d = Math.max(1, Math.round(dmg * (1 - hitReduction(s, o))));
+        const d = Math.max(1, Math.round(dmg * (1 - hitReduction(s, o, shardsIgnore(s, rnd)))));
         o.hp -= d;
         if (s.f.lifesteal > 0) s.hp = Math.min(s.f.maxHp, s.hp + d * s.f.lifesteal / 100);
         push(i, isCrit ? "crit" : "hit", d, undefined, time);
+        for (const { proc, lvl, enh } of sideProcs(s)) {
+          // Узлы ветки тянут прок за шанс и за силу; «Тление» и «Дикое пламя»
+          // конкурируют именно здесь, а не в общем уроне рукой.
+          const procPower = 1 + (s.f.procPowerPct || 0) / 100;
+          if (rnd() * 100 >= proc.chance(lvl) * (1 + (s.f.procChancePct || 0) / 100)) continue;
+          if (proc.kind === "burn") {
+            s.procs.burnT = proc.burnDur ?? 6;
+            s.procs.burnPct = Math.max(s.procs.burnPct, (proc.burnPct?.(lvl) ?? 0) * (1 + s.f.extraSkillDamagePct / 100) * enh * procPower);
+            continue;
+          }
+          // В симуляторе каст идёт без крита и с множителем 0.75 — прок держит ту же норму.
+          const raw = s.f.dmg * (proc.mult?.(lvl) ?? 0) * (1 + s.f.extraSkillDamagePct / 100) * enh * procPower * 0.75 * vulnMult(s);
+          const pd = Math.max(1, Math.round(raw * (1 - hitReduction(s, o))));
+          o.hp -= pd;
+          if (s.f.lifesteal > 0) s.hp = Math.min(s.f.maxHp, s.hp + pd * s.f.lifesteal / 100);
+          push(i, "skill", pd, proc.name, time);
+          if (proc.kind === "shards") s.procs.shardsT = proc.shardsDur ?? 5;
+          if (proc.kind === "frost") {
+            const secs = Math.max(0, proc.freeze?.(lvl) ?? 0);
+            o.frozenT = Math.max(o.frozenT, secs);
+            push(i, "freeze", secs, proc.name, time);
+          }
+        }
+        if (o.hp <= 0) break;
       }
       if (o.hp <= 0) break;
 
@@ -274,5 +340,5 @@ export function duelPower(f: SimFighter): number {
   const critMult = 1 + (Math.max(0, f.crit) / 100) * (Math.max(1, f.critDmg) / 100 - 1);
   const dps = f.dmg * f.as * critMult * (1 + f.extraSkillDamagePct / 100);
   const surv = f.maxHp * (1 + (f.armor > 0 ? 0.15 : 0) + (f.resist > 0 ? 0.1 : 0));
-  return Math.round(dps * 10 + surv * 0.5 + f.dodge * 5 + (f.lifesteal + f.regen) * 20 + f.vulnBonus * 5);
+  return Math.round(dps * 10 + surv * 0.5 + f.dodge * 5 + (f.block ?? 0) * 4 + (f.lifesteal + f.regen) * 20 + f.vulnBonus * 5);
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
 import { GEAR_VERSION, itemStatRange } from "./equipment";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_DEF_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
   FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
@@ -216,18 +216,24 @@ describe("подклассы: крит в авто-касте, дверь по �
     // как закрытая карточка, но кастуется только по уровню (см. следующий тест).
     expect(at20.map(k => k.id)).toContain("frost");
     expect(at20.map(k => k.id)).toContain("pyro_flame");
-    expect(at20.filter(k => k.unlockLevel <= 20)).toHaveLength(3);
-    // С 24-го «Раскол» уходит, набор схлопывается в пять активных.
+    // «Огненный шар» и «Метеор» на выбранном пути — уже не кнопки, а проки.
+    expect(at20.map(k => k.id)).not.toContain("fireball");
+    expect(at20.map(k => k.id)).not.toContain("meteor");
+    expect(at20.filter(k => k.unlockLevel <= 20).map(k => k.id)).toEqual(["frost"]);
+    // С 24-го «Раскол» уходит, активная ротация схлопывается в три навыка.
     expect(at24.map(k => k.id)).toContain("pyro_flame");
     expect(at24.map(k => k.id)).not.toContain("frost");
-    expect(at24).toHaveLength(5);
-    // Без пути «Раскол» остаётся навсегда, эксклюзивы в набор не попадают.
+    expect(at24).toHaveLength(3);
+    // Без пути «Раскол» остаётся навсегда, эксклюзивы в набор не попадают, а
+    // общие навыки продолжают кастоваться: до выбора пути проков нет.
     const bare = skillsFor("mage", null).map(k => k.id);
     expect(bare).toContain("frost");
+    expect(bare).toContain("fireball");
+    expect(bare).toContain("meteor");
     expect(bare).not.toContain("pyro_flame");
-    // К 40-му обе ветки сходятся к пяти активным.
-    expect(skillsFor("mage", "pyro", 40)).toHaveLength(5);
-    expect(skillsFor("mage", "cryo", 40)).toHaveLength(5);
+    // К 40-му обе ветки сходятся к трём активным + двум прокампутя.
+    expect(skillsFor("mage", "pyro", 40)).toHaveLength(3);
+    expect(skillsFor("mage", "cryo", 40)).toHaveLength(3);
     // Ранг вложенного скилла переезжает в эксклюзив на уровне его открытия.
     const grown = arena(23, "pyro", { fireball: 5, frost: 7 });
     grown.hero.xp = 1e9; // один забег через порог: важен сам переход 23 → 24+
@@ -254,7 +260,8 @@ describe("подклассы: крит в авто-касте, дверь по �
     expect(autoCastMult({ crit: 0, critDmg: 150 })).toBe(AUTO_CAST_MULT);
     // Сила крита ниже 100% не должна раздувать базу: крит здесь просто не бьёт.
     expect(autoCastMult({ crit: 20, critDmg: 90 })).toBe(AUTO_CAST_MULT);
-    const s = runArena(arena(40, "pyro", { fireball: 10 }), ["fireball"]);
+    // «Жаровня», а не «Огненный шар»: на пути огненный шар уже прок и в ротации не участвует.
+    const s = runArena(arena(40, "pyro", { pyro_flame: 10 }), ["pyro_flame"]);
     const stats = getStats(s);
     const shot = () => {
       const out = reducer(s, { type: "TICK", dt: 0.1 } as any);
@@ -303,7 +310,7 @@ describe("ветки лучницы: паритет с магом", () => {
     },
   });
 
-  it("обе ветки сходятся к пяти активным навыкам, как у мага", () => {
+  it("обе ветки сходятся к пяти узлам урона, как у мага", () => {
     const steel = skillsFor("archer", "steel", 40).map(k => k.id);
     const venom = skillsFor("archer", "venom", 40).map(k => k.id);
     expect(steel).toHaveLength(5);
@@ -324,8 +331,10 @@ describe("ветки лучницы: паритет с магом", () => {
     // Без пути эксклюзивов нет вовсе.
     const bare = skillsFor("archer", null).map(k => k.id);
     expect(bare).toEqual(["triple", "poison", "rain"]);
-    expect(skillsFor("mage", "pyro", 40)).toHaveLength(steel.length);
-    expect(skillsFor("mage", "cryo", 40)).toHaveLength(venom.length);
+    // У мага два узла из пяти ушли в проки пути, поэтому кнопок в ротации три:
+    // сумма узлов у обеих веток и у обоих классов всё ещё одна и та же.
+    expect(skillsFor("mage", "pyro", 40)).toHaveLength(steel.length - 2);
+    expect(skillsFor("mage", "cryo", 40)).toHaveLength(venom.length - 2);
   });
 
   it("«Шквал сотни» разгоняет долгие навыки и не трогает быстрые", () => {
@@ -699,16 +708,15 @@ describe("resources & crafting", () => {
     expect(result.hero.potions).toBe(state.hero.potions);
   });
 
-  it("crafts a legendary item from the smithy", () => {
-    const recipe = CRAFT_RECIPES.find(r => r.id === "c_legend")!;
-    const state = {
-      ...newGame(),
-      resources: { gem: 50, darkmatter: 50, essence: 50 },
-    };
-    const result = reducer(openAll(state), { type: "CRAFT", id: "c_legend" });
-    expect(result.inv.length).toBeGreaterThan(0);
-    expect(result.inv[result.inv.length - 1].rarity).toBeGreaterThanOrEqual(4);
-    expect(result.resources.gem).toBe(50 - 20);
+  it("крафт не создаёт предметов: шмотка берётся только из лута", () => {
+    const mats = ["wood", "leather", "herb", "ore", "bone", "crystal", "essence", "gem", "darkmatter", "voidshard"];
+    const state = { ...newGame(), resources: Object.fromEntries(mats.map(k => [k, 999])) };
+    let s = openAll(state);
+    const inv = s.inv.length;
+    for (const r of [...CRAFT_RECIPES, ...EXPEDITION_RUNE_RECIPES]) s = reducer(s, { type: "CRAFT", id: r.id });
+    expect(s.inv.length).toBe(inv);
+    expect(s.runes.inventory.length).toBeGreaterThan(0);
+    expect(s.resources.stone_common).toBeGreaterThan(0);
   });
 
   it("crafts a sharpen stone via CRAFT (not a direct slot sharpen)", () => {
@@ -981,28 +989,6 @@ describe("resources & crafting", () => {
     expect(petPowerMult(PET_LEVEL_CAP, PET_STAR_CAP)).toBeLessThanOrEqual(3.4);
     expect(petPowerMult(1, 0)).toBe(1);
     expect(RARITY[5].name).toBe("Бездна");
-  });
-
-  it("forges an item into the chosen slot via CRAFT_SLOT", () => {
-    const state = {
-      ...newGame(),
-      resources: { ore: 50, crystal: 50, essence: 50 },
-    };
-    const result = reducer(openAll(state), { type: "CRAFT_SLOT", id: "c_item", slot: "gloves" });
-    expect(result.inv.length).toBeGreaterThan(0);
-    const it = result.inv[result.inv.length - 1];
-    expect(it.base).toBe("gloves"); // предмет именно перчатки
-    expect(it.rarity).toBeGreaterThanOrEqual(2);
-  });
-
-  it("ring1/ring2 forge maps to a ring item", () => {
-    const state = {
-      ...newGame(),
-      resources: { ore: 50, crystal: 50, essence: 50 },
-    };
-    const result = reducer(openAll(state), { type: "CRAFT_SLOT", id: "c_item", slot: "ring1" });
-    const it = result.inv[result.inv.length - 1];
-    expect(it.base).toBe("ring");
   });
 
   it("sharpening requires gold + stone + equipped item", () => {
@@ -1829,6 +1815,33 @@ describe("офлайн-доход", () => {
   const bigWeapon = { uid: 1, base: "weapon", name: "Клинок", rarity: 3, ilvl: 120, sell: 10,
     stats: { dmg: 900, dmgPct: 200 } } as never;
 
+  it("блок из сапог вдвое режет входящий урон и показывает плашку", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.3);
+    const hurt = (block: number) => {
+      let s = farmLoop();
+      s.equip.weapon = bigWeapon;
+      s.equip.boots = { uid: 7, base: "boots", name: "Сапоги", rarity: 4, ilvl: 120, sell: 10, stats: { block } } as never;
+      s.battle.enemy = { ...spawnEnemy(6, 15), hp: 1e9, maxHp: 1e9, dmg: 900 };
+      s.battle.spawnT = 0;
+      s.hero.hp = 1e9;
+      let plaque = false;
+      for (let i = 0; i < 400; i++) {
+        s = reducer(s, { type: "TICK", dt: 0.1 });
+        if (s.battle.fx.some(f => f.text === "БЛОК!")) plaque = true;
+      }
+      return { lost: 1e9 - s.hero.hp, plaque };
+    };
+    const bare = hurt(0);
+    const blocked = hurt(400);
+    expect(bare.lost).toBeGreaterThan(0);
+    expect(bare.plaque).toBe(false);
+    expect(blocked.plaque).toBe(true);
+    // Насыщение не даёт блоку перешагнуть половину урона, поэтому 400% шанса
+    // ведут себя как потолок ~35%: урон падает ровно вдвое на каждом замахe.
+    expect(blocked.lost).toBeGreaterThanOrEqual(bare.lost * 0.45);
+    expect(blocked.lost).toBeLessThanOrEqual(bare.lost * 0.55);
+  });
+
   it("слабый герой не получает полный офлайн с непроходимой зоны", () => {
     const stats = getStats(farmLoop());
     const ceiling = farmRates(6, 15).gold * OFFLINE_SHARE * (1 + stats.goldPct / 100);
@@ -2082,7 +2095,7 @@ describe("бестиарий: записи рождаются из реальн�
 
 describe("турнир: сезон считается по реальным дуэлям", () => {
   // До переделки турнир жил сам по себе: актив был false, бои не считались, а
-  // валюта покупала кристаллы. Теперь источник очков один — окончание дуэли.
+  // валюта покупала кристаллы. Теперь источник очков один — решённый сервером бой.
   const duelToEnd = () => {
     let s = newGame();
     s = playArcher(s);
@@ -2095,12 +2108,15 @@ describe("турнир: сезон считается по реальным ду
     return s;
   };
 
-  it("законченная дуэль приносит очки сезона", () => {
+  it("локальный спарринг очков не приносит", () => {
+    // Рейтинг и очки решает серверный бой (DUEL_RESOLVED, см. ratedDuel.test.ts).
+    // Спаррингу нечем накручивать: у него нет записи в duel_history.
     const s = duelToEnd();
     expect(s.duel.state).toBe("result");
-    expect(s.tournament.duels).toBe(1);
-    expect(s.tournament.wins).toBe(1);
-    expect(s.tournament.points).toBe(TOURNAMENT_CONFIG.pointsPerWin);
+    expect(s.duel.rated).toBe(false);
+    expect(s.duel.delta).toBe(0);
+    expect(s.tournament.duels).toBe(0);
+    expect(s.tournament.points).toBe(0);
   });
 
   it("сезон заводится при входе и обнуляется по сроку", () => {
@@ -2397,7 +2413,9 @@ describe("ферма: фиксированный контент и польза 
   it("редьюсер порождает одинаковых врагов до и после босса при разной силе героя", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const base = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
-    const stronger = { ...base, equip: { ...base.equip,
+    // Сила героя — уровнем, а не шмотом: в gear v3 сгенерированный шлем может
+    // быть уклончивым или блоковым, и тогда его вклад в HP нулевой.
+    const stronger = { ...base, hero: { ...base.hero, level: Math.min(MAX_HERO_LEVEL, base.hero.level + 30) }, equip: { ...base.equip,
       weapon: genItem(portalIlvl(20), 4, "mage", 0, 9001, "weapon", 20),
       helm: genItem(portalIlvl(20), 4, "mage", 0, 9002, "helm", 20),
     } };
@@ -2532,7 +2550,9 @@ describe("Портал: характеристики снаряжения, ле�
     expect(getStats(tagged)).toEqual(getStats(plain));
     expect(runStats(tagged)).toEqual(runStats(plain));
     expect(getStats(tagged).dps).toBeGreaterThan(getStats(geared(0)).dps);
-    expect(getStats(tagged).maxHp).toBeGreaterThan(getStats(geared(0)).maxHp);
+    // gear v3: броневые базы — защита, а не HP, поэтому шмот обязан хотя бы не
+    // уменьшать здоровье: сам бонус проверяет равенство getStats выше.
+    expect(getStats(tagged).maxHp).toBeGreaterThanOrEqual(getStats(geared(0)).maxHp);
   });
 
   it.each(["physical", "magic"] as const)("защита снижает реальный входящий %s урон без усиления врага", damageType => {
@@ -3706,7 +3726,12 @@ describe("точка предмета: множители, кламп и цен�
   it("плюс множит ядро сильнее вторичных аффиксов и упирается в потолок", () => {
     expect(plusMult("dmg", 0)).toBe(1);
     expect(plusMult("hp", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_FLAT_BONUS * ITEM_PLUS_MAX) / 100);
-    expect(plusMult("armor", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_FLAT_BONUS * ITEM_PLUS_MAX) / 100);
+    // gear v3: группа защиты точится щедрее ядра — заточка предмета остаётся
+    // единственным способом поднять % защиты, дублей-аффиксов в пуле нет.
+    expect(plusMult("armor", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_DEF_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("dodge", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_DEF_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("defFlat", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_DEF_BONUS * ITEM_PLUS_MAX) / 100);
+    expect(plusMult("defPct", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_AFFIX_BONUS * ITEM_PLUS_MAX) / 100);
     expect(plusMult("crit", ITEM_PLUS_MAX)).toBeCloseTo(1 + (ITEM_PLUS_AFFIX_BONUS * ITEM_PLUS_MAX) / 100);
     expect(plusMult("dmg", 999)).toBe(plusMult("dmg", ITEM_PLUS_MAX));
     expect(plusMult("dmg", -5)).toBe(1);

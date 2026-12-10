@@ -10,6 +10,13 @@ import { checkMessage, checkGuildName, hasBadWords, hasLink } from "./text-filte
 import { transactSkillEnhancement } from "./skill-enhancement.ts";
 import { tournamentState, registerGuild, closeRegistration, fightDuel, guildLevel as tournamentGuildLevel, ensurePhase } from "./tournament.ts";
 import {
+  applyDecay, arenaSummary, ensureSeason, fightRated, livePlace, pickOpponents, duelsToday, loadArena,
+} from "./arena.ts";
+import { duelPower } from "../src/game/duelSim.ts";
+import {
+  DUEL_DAILY_LIMIT, MMR_BASE, PLACEMENT_MATCHES, pairingBand, rankOf, seasonDaysLeft, seasonId,
+} from "../src/game/rating.ts";
+import {
   isModerator, roleOf, isProtected, listReports, resolveReport, listBans, listModerators,
   dmThreads, dmMessages, dmInsert, dmDelete, dmForReport, playerExists,
 } from "./moderation.ts";
@@ -53,77 +60,10 @@ const TRUST_PROXY = (process.env.TRUST_PROXY || "1") !== "0";
 function clientIp(req): string {
   return clientIpOf(req.headers, req.socket.remoteAddress, TRUST_PROXY);
 }
-const lastDuelAt = new Map(); // vk_user_id -> timestamp последнего отчёта дуэли (анти-фарм MMR)
+// Минимальный перерыв между рейтинговыми боями: честный бой длится ~17 секунд,
+// поэтому клиент, который дергает `/api/duel/opponent` чаще, перебирает пары.
+const lastDuelAt = new Map(); // vk_user_id -> timestamp последнего выданного боя
 const DUEL_MIN_INTERVAL_MS = 10_000;
-/*---- Билеты дуэлей ----
-   Без них /api/duel/result принимает голое «я победил» от любого клиента: MMR,
-   место в таблице и суточные награды за ранг рисовались из воздуха, а пару
-   «id соперника + win» можно было крутить хоть против первого попавшегося
-   аккаунта. Билет выдаётся на выдаче противника, живёт 5 минут и гасится после
-   использования. Хранится в памяти: после рестарта клиент просто берёт нового
-   соперника — это дешевле, чем таблица ради защиты, которая нужна раз в сутки. */
-const duelTickets = new Map(); // token -> { userId, opponentId, expiresAt }
-const DUEL_TICKET_TTL_MS = 5 * 60_000;
-const DUEL_DAILY_LIMIT = 40;
-const duelDaily = new Map(); // userId -> { day, count }
-
-function duelSecret(): string | null {
-  return process.env.DUEL_TICKET_SECRET || process.env.VK_APP_SECRET || null;
-}
-
-function signDuelPayload(payload: string, secret: string): string {
-  return crypto.createHmac("sha256", secret).update(payload).digest("base64url");
-}
-
-function issueDuelTicket(userId: number, opponentId: number): string | null {
-  const secret = duelSecret();
-  if (!secret) return null;
-  const now = Date.now();
-  if (duelTickets.size > 5000) {
-    for (const [token, t] of duelTickets) { if ((t as { expiresAt: number }).expiresAt < now) duelTickets.delete(token); }
-  }
-  const payload = Buffer.from(`${userId}|${opponentId}|${now}|${crypto.randomBytes(8).toString("hex")}`).toString("base64url");
-  const token = `${payload}.${signDuelPayload(payload, secret)}`;
-  duelTickets.set(token, { userId, opponentId, expiresAt: now + DUEL_TICKET_TTL_MS });
-  return token;
-}
-
-/** Возвращает причину отказа либо null, если билет genuine, свежий и ещё не погашен. */
-function consumeDuelTicket(token: unknown, userId: number, opponentId: number): string | null {
-  const secret = duelSecret();
-  if (!secret) return "duel_tickets_disabled";
-  if (typeof token !== "string" || !token.includes(".")) return "missing_duel_ticket";
-  const [payload, sig] = token.split(".");
-  const expected = signDuelPayload(payload, secret);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return "bad_duel_ticket";
-  let body: string;
-  try { body = Buffer.from(payload, "base64url").toString("utf8"); } catch { return "bad_duel_ticket"; }
-  const [owner, foe, issuedAt] = body.split("|");
-  if (Number(owner) !== userId || Number(foe) !== opponentId) return "duel_ticket_mismatch";
-  const entry = duelTickets.get(token);
-  if (!entry) return "duel_ticket_used";
-  duelTickets.delete(token);
-  if ((entry as { expiresAt: number }).expiresAt < Date.now() || !Number.isFinite(Number(issuedAt)) || Date.now() - Number(issuedAt) > DUEL_TICKET_TTL_MS) return "duel_ticket_expired";
-  return null;
-}
-
-function duelDailyReached(userId: number): boolean {
-  const day = new Date().toISOString().slice(0, 10);
-  const rec = duelDaily.get(userId);
-  if (!rec || rec.day !== day) { duelDaily.set(userId, { day, count: 0 }); return false; }
-  return rec.count >= DUEL_DAILY_LIMIT;
-}
-
-function countDuel(userId: number) {  const day = new Date().toISOString().slice(0, 10);
-  const rec = duelDaily.get(userId);
-  if (!rec || rec.day !== day) duelDaily.set(userId, { day, count: 1 });
-  else rec.count += 1;
-  if (duelDaily.size > 5000) {
-    for (const [key, value] of duelDaily) { if (value.day !== day) duelDaily.delete(key); }
-  }
-}
 /*---- Реклама: whitelist слотов ----
    Ключ = reward_kind. Раньше любой незнакомый kind молча падал в offline_bonus,
    то есть подписанный запрос с выдуманным названием получал золото из крана
@@ -1160,9 +1100,65 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    if (req.method === "GET" && req.url === "/api/leaderboard") {
-      const result = await pool.query("SELECT vk_user_id, first_name, last_name, avatar_url, mmr, wins, losses FROM players ORDER BY mmr DESC, updated_at ASC LIMIT 100");
-      return json(res, 200, { items: result.rows });
+    if (req.method === "GET" && req.url?.startsWith("/api/leaderboard")) {
+      const url = new URL(req.url, "http://localhost");
+      const scope = url.searchParams.get("scope") === "guild" ? "guild" : "global";
+      const top = Math.max(10, Math.min(200, Number(url.searchParams.get("limit")) || 100));
+      // `delta_day` — движение рейтинга за сутки из истории боёв, а не из слов клиента.
+      const rows = await pool.query(`
+        SELECT p.vk_user_id, p.first_name, p.last_name, p.avatar_url, p.mmr, p.wins, p.losses,
+               p.streak, COALESCE(p.season_best_mmr, p.mmr) AS best,
+               COALESCE((SELECT SUM(h.delta) FROM duel_history h
+                          WHERE h.vk_user_id = p.vk_user_id
+                            AND h.created_at > now() - interval '1 day'), 0)::int AS delta_day,
+               gm.guild_id IS NOT NULL AS in_guild
+          FROM players p
+          LEFT JOIN guild_members gm ON gm.vk_user_id = p.vk_user_id
+          ${scope === "guild"
+            ? "JOIN guild_members mine ON mine.vk_user_id = $2 AND mine.guild_id = gm.guild_id"
+            : ""}
+         ORDER BY p.mmr DESC, p.updated_at ASC
+         LIMIT $1
+      `, scope === "guild" ? [top, id] : [top]);
+      const items = rows.rows.map((r, i) => {
+        const rank = rankOf(Number(r.mmr) || MMR_BASE);
+        return {
+          vk_user_id: Number(r.vk_user_id),
+          name: safeText(`${r.first_name} ${r.last_name}`, 40) || "Герой",
+          first_name: r.first_name,
+          last_name: r.last_name,
+          avatar_url: r.avatar_url,
+          mmr: Number(r.mmr) || MMR_BASE,
+          wins: Number(r.wins) || 0,
+          losses: Number(r.losses) || 0,
+          streak: Number(r.streak) || 0,
+          best: Number(r.best) || 0,
+          delta_day: Number(r.delta_day) || 0,
+          place: i + 1,
+          rank: rank.name,
+          rank_color: rank.color,
+        };
+      });
+      // Игрок ниже топа всё равно должен видеть себя в ленте.
+      const me = items.find(it => it.vk_user_id === id) ?? null;
+      const myRow = me ? null : await pool.query(
+        "SELECT mmr, wins, losses, streak FROM players WHERE vk_user_id = $1", [id],
+      );
+      return json(res, 200, {
+        scope,
+        season: seasonId(),
+        daysLeft: seasonDaysLeft(),
+        items,
+        me: me ? null : (myRow?.rowCount ? {
+          vk_user_id: id,
+          mmr: Number(myRow.rows[0].mmr) || MMR_BASE,
+          wins: Number(myRow.rows[0].wins) || 0,
+          losses: Number(myRow.rows[0].losses) || 0,
+          streak: Number(myRow.rows[0].streak) || 0,
+          place: await livePlace(pool, Number(myRow.rows[0].mmr) || MMR_BASE),
+          rank: rankOf(Number(myRow.rows[0].mmr) || MMR_BASE).name,
+        } : null),
+      });
     }
 
     if (req.method === "POST" && req.url === "/api/profile/sync") {
@@ -1328,177 +1324,32 @@ const server = http.createServer(async (req, res) => {
       return json(res, 201, { ok: true, gems: INVITE_REWARD_GEMS, invitee_vk_id: invitee });
     }
 
-    /* ---- Дуэли: сезоны и награды за ранг ---- */
-    // id сезона = 'YYYY-MM' (совпадает с сезонными ивентами)
-    const seasonId = () => {
-      const d = new Date();
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    };
-    // ранг по MMR и дневная награда за него
-    const rankDefs = [
-      { min: 0,    name: "Новичок",       gold: 300,  gems: 0 },
-      { min: 900,  name: "Боец",          gold: 600,  gems: 0 },
-      { min: 1150, name: "Гладиатор",     gold: 1000, gems: 1 },
-      { min: 1400, name: "Чемпион",       gold: 1500, gems: 2 },
-      { min: 1650, name: "Мастер",        gold: 2200, gems: 3 },
-      { min: 1900, name: "Легенда Бездны", gold: 3500, gems: 5 },
-    ];
-    const rankOf = (mmr) => { for (let i = rankDefs.length - 1; i >= 0; i--) if (mmr >= rankDefs[i].min) return rankDefs[i]; return rankDefs[0]; };
-    // Проверка смены сезона: если сезон изменился — сброс MMR до 1000, награда за лучший ранг сезона в inbox.
-    const checkSeason = async (client, id) => {
-      const res = await client.query("SELECT mmr, mmr_season, season_best_mmr FROM players WHERE vk_user_id = $1 FOR UPDATE", [id]);
-      if (!res.rowCount) return { seasonChanged: false };
-      const row = res.rows[0];
-      const nowSeason = seasonId();
-      if (row.mmr_season && row.mmr_season !== nowSeason) {
-        const best = Math.max(Number(row.season_best_mmr) || 1000, Number(row.mmr) || 1000);
-        const r = rankOf(best);
-        // награда за лучший ранг сезона
-        await client.query("INSERT INTO inbox (vk_user_id, item) VALUES ($1, $2::jsonb)", [id, JSON.stringify({ kind: "season_rank", rank: r.name, gold: r.gold, gems: r.gems })]);
-        await client.query("UPDATE players SET mmr = 1000, mmr_season = $2, season_best_mmr = 1000 WHERE vk_user_id = $1", [id, nowSeason]);
-        return { seasonChanged: true, reward: r, best };
-      }
-      if (!row.mmr_season) {
-        await client.query("UPDATE players SET mmr_season = $2, season_best_mmr = GREATEST($3, COALESCE(season_best_mmr, 0)) WHERE vk_user_id = $1", [id, nowSeason, Number(row.mmr) || 1000]);
-      }
-      return { seasonChanged: false };
-    };
+    /* ================= АРЕНА: исход боя объявляет сервер ================= */
 
-    if (req.method === "GET" && req.url?.startsWith("/api/duel/opponent")) {
-      const url = new URL(req.url, "http://localhost");
-      const myMmr = Number(url.searchParams.get("mmr") || 1000);
-      const band = Math.max(120, Math.min(500, Number(url.searchParams.get("band") || 250)));
-      // Реальный игрок (не сам), активный недавно, с профилем, MMR в диапазоне ±band.
-      // Сначала пробуем узкий диапазон, если пусто — расширяем, чтобы чаще попадались реальные игроки.
-      let result = await pool.query(`
-        SELECT vk_user_id, first_name, last_name, avatar_url, mmr,
-               state->'profile' AS profile, wins, losses
-        FROM players
-        WHERE vk_user_id <> $1
-          AND updated_at > now() - interval '14 days'
-          AND state->'profile'->>'level' ~ '^[0-9]+$'
-          AND mmr BETWEEN $2 AND $3
-        ORDER BY abs(mmr - $4) ASC, updated_at DESC
-        LIMIT 8
-      `, [id, myMmr - band, myMmr + band, myMmr]);
-      if (!result.rows.length) {
-        const wide = band + 550; // расширенный поиск (±800)
-        result = await pool.query(`
-          SELECT vk_user_id, first_name, last_name, avatar_url, mmr,
-                 state->'profile' AS profile, wins, losses
-          FROM players
-          WHERE vk_user_id <> $1
-            AND updated_at > now() - interval '14 days'
-            AND state->'profile'->>'level' ~ '^[0-9]+$'
-            AND mmr BETWEEN $2 AND $3
-          ORDER BY abs(mmr - $4) ASC, updated_at DESC
-          LIMIT 8
-        `, [id, myMmr - wide, myMmr + wide, myMmr]);
-      }
-      let opponent = null;
-      if (result.rows.length) {
-        const pick = result.rows[Math.floor(Math.random() * result.rows.length)];
-        const profile = pick.profile || {};
-        const classId = profile.classId === "archer" ? "archer" : "mage";
-        const level = Number.isInteger(profile.level) ? Math.min(9999, Math.max(1, profile.level)) : 1;
-        const power = Number(profile.power) || Math.round(10 * (classId === "archer" ? 0.94 : 1) * Math.pow(1.16, level - 1));
-        opponent = {
-          id: pick.vk_user_id,
-          name: safeText(`${pick.first_name} ${pick.last_name}`, 40) || "Герой",
-          classId,
-          level,
-          power,
-          mmr: Number(pick.mmr) || 1000,
-          wins: Number(pick.wins) || 0,
-          losses: Number(pick.losses) || 0,
-          // Одноразовый пропуск на результат: выдаётся здесь, гасится в /api/duel/result.
-          ticket: issueDuelTicket(id, Number(pick.vk_user_id)) || undefined,
-        };
-      }
-      return json(res, 200, { opponent });
+    // Экран рейтинга: место, серия, история боёв, спад за простой.
+    if (req.method === "GET" && req.url?.startsWith("/api/arena/summary")) {
+      return json(res, 200, { arena: await arenaSummary(pool, id) });
     }
 
-    if (req.method === "POST" && req.url === "/api/duel/result") {
-      const body = await readBody(req);
-      const opponentId = Number(body?.opponent_id);
-      if (typeof body?.win !== "boolean") return json(res, 400, { error: "invalid_result" });
-      const win = body.win;
-      if (!Number.isInteger(opponentId) || opponentId <= 0) return json(res, 400, { error: "invalid_opponent" });
-      // Анти-фарм MMR: нельзя дуэлить сам с собой и нельзя слать отчёты чаще, чем
-      // раз в DUEL_MIN_INTERVAL_MS (клиент не может провести честную дуэль быстрее).
-      if (opponentId === id) return json(res, 400, { error: "cannot_duel_self" });
-      const nowMs = Date.now();
-      const lastDuel = lastDuelAt.get(id);
-      if (lastDuel && nowMs - lastDuel < DUEL_MIN_INTERVAL_MS) {
-        return json(res, 429, { error: "duel_too_fast" });
-      }
-      // Результат принимается только по билету, выданному вместе с этим соперником.
-      const ticketError = consumeDuelTicket(body?.ticket, id, opponentId);
-      if (ticketError) return json(res, 403, { error: ticketError });
-      if (duelDailyReached(id)) return json(res, 429, { error: "duel_daily_limit" });
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const firstId = Math.min(id, opponentId);
-        const secondId = Math.max(id, opponentId);
-        const locked = await client.query("SELECT vk_user_id, mmr FROM players WHERE vk_user_id IN ($1, $2) ORDER BY vk_user_id FOR UPDATE", [firstId, secondId]);
-        if (locked.rowCount !== 2) { await client.query("ROLLBACK"); return json(res, 404, { error: "opponent_not_found" }); }
-        const mine = locked.rows.find(row => Number(row.vk_user_id) === id);
-        const foe = locked.rows.find(row => Number(row.vk_user_id) === opponentId);
-
-        const myMmr = mine.mmr;
-        const foeMmr = foe.mmr;
-        // ELO: ожидаемый результат, дельта для меня; соперник получает зеркальную.
-        const expected = 1 / (1 + Math.pow(10, (foeMmr - myMmr) / 400));
-        const K = 24;
-        const myDelta = Math.round(K * (win ? 1 : 0) - K * expected);
-        const myNew = Math.max(0, myMmr + myDelta);
-        const foeNew = Math.max(0, foeMmr - myDelta);
-        const actualDelta = myNew - myMmr;
-
-        await client.query(`
-          UPDATE players
-          SET mmr = $2, wins = wins + $3, losses = losses + $4, season_best_mmr = GREATEST(COALESCE(season_best_mmr, 0), $2), updated_at = now()
-          WHERE vk_user_id = $1
-        `, [id, myNew, win ? 1 : 0, win ? 0 : 1]);
-        await client.query(`
-          UPDATE players
-          SET mmr = $2, wins = wins + $3, losses = losses + $4, season_best_mmr = GREATEST(COALESCE(season_best_mmr, 0), $2), updated_at = now()
-          WHERE vk_user_id = $1
-        `, [opponentId, foeNew, win ? 0 : 1, win ? 1 : 0]);
-        await client.query("COMMIT");
-        lastDuelAt.set(id, Date.now());
-        countDuel(id);
-        return json(res, 200, {
-          delta: actualDelta,
-          mmr: myNew,
-          opponent_mmr: foeNew,
-        });
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client.release();
-      }
-    }
-
-    // Проверка смены сезона MMR (клиент зовёт при входе в арену). Если сезон сменился — сброс + награда.
+    // Вход в арену: ленивая смена сезона (мягкий сброс + приз в inbox) и спад за простой.
     if (req.method === "POST" && req.url === "/api/duel/season-check") {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        const info = await checkSeason(client, id);
-        const row = await client.query("SELECT mmr, mmr_season, season_best_mmr FROM players WHERE vk_user_id = $1", [id]);
-        const mmr = row.rows[0]?.mmr ?? 1000;
-        const season = row.rows[0]?.mmr_season ?? seasonId();
-        const best = row.rows[0]?.season_best_mmr ?? mmr;
+        const season = await ensureSeason(client, id);
+        const decay = await applyDecay(client, id);
+        const row = await loadArena(client, id);
         await client.query("COMMIT");
         return json(res, 200, {
-          seasonChanged: Boolean(info.seasonChanged),
-          reward: info.reward ?? null,
-          mmr,
-          season,
-          best: Math.max(best, mmr),
+          seasonChanged: season.changed,
+          reward: season.prize ?? null,
+          rank: season.rank ?? null,
+          best: season.best,
+          mmr: row?.mmr ?? MMR_BASE,
+          season: seasonId(),
+          daysLeft: seasonDaysLeft(),
+          decayed: decay.lost,
+          placementLeft: row?.placementLeft ?? PLACEMENT_MATCHES,
         });
       } catch (error) {
         await client.query("ROLLBACK");
@@ -1506,6 +1357,60 @@ const server = http.createServer(async (req, res) => {
       } finally {
         client.release();
       }
+    }
+
+    // Один вызов = один решённый бой: сервер сам подбирает пару, крутит сим и сразу
+    // применяет рейтинг. `win` клиента больше не читается, а reroll стоит боёв,
+    // поэтому перебирать пары в поисках выигрышной смысла нет.
+    if (req.method === "POST" && req.url === "/api/duel/opponent") {
+      const mine = await loadArena(pool, id);
+      if (!mine) return json(res, 404, { error: "player_not_found" });
+      const played = await duelsToday(pool, id);
+      if (played >= DUEL_DAILY_LIMIT) {
+        return json(res, 429, { error: "duel_daily_limit", limit: DUEL_DAILY_LIMIT, duelsToday: played });
+      }
+      const nowMs = Date.now();
+      const prev = lastDuelAt.get(id);
+      if (prev && nowMs - prev < DUEL_MIN_INTERVAL_MS) {
+        return json(res, 429, { error: "duel_too_fast", retry_in: DUEL_MIN_INTERVAL_MS - (nowMs - prev) });
+      }
+      const band = pairingBand(mine.mmr);
+      let candidates = await pickOpponents(pool, id, mine.mmr, band);
+      if (!candidates.length) candidates = await pickOpponents(pool, id, mine.mmr, band + 600);
+      if (!candidates.length) {
+        return json(res, 200, { duel: null, reason: "no_pool", mmr: mine.mmr, duelsToday: played, dailyLimit: DUEL_DAILY_LIMIT });
+      }
+      const foe = candidates[Math.floor(Math.random() * candidates.length)];
+      const client = await pool.connect();
+      let out: any = null;
+      try {
+        await client.query("BEGIN");
+        out = await fightRated(client, id, foe.id);
+        await client.query(out.ok ? "COMMIT" : "ROLLBACK");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      if (!out?.ok) {
+        // Снимок билда соперника непригоден — бой не засчитан, лимит не съеден.
+        return json(res, 200, { duel: null, reason: out?.error ?? "no_pool", mmr: mine.mmr, duelsToday: played, dailyLimit: DUEL_DAILY_LIMIT });
+      }
+      lastDuelAt.set(id, Date.now());
+      return json(res, 200, {
+        duel: out,
+        // Карточка соперника строится по реальному снимку, а не по выдуманному профилю.
+        opponent: {
+          id: foe.id, name: foe.name, avatar: foe.avatar ?? null,
+          classId: foe.fighter.classId, level: foe.fighter.level,
+          power: duelPower(foe.fighter), mmr: foe.mmr, wins: foe.wins, losses: foe.losses,
+        },
+        arena: {
+          mmr: out.mmr, place: out.place, streak: out.streak, placementLeft: out.placementLeft,
+          duelsToday: played + 1, dailyLimit: DUEL_DAILY_LIMIT,
+        },
+      });
     }
 
     // Ежедневная награда за текущий ранг MMR (раз в сутки).
@@ -1513,13 +1418,14 @@ const server = http.createServer(async (req, res) => {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
-        await checkSeason(client, id);
+        await ensureSeason(client, id);
         const row = await client.query("SELECT mmr, to_char(rank_reward_date, 'YYYY-MM-DD') AS rank_reward_date FROM players WHERE vk_user_id = $1 FOR UPDATE", [id]);
         if (!row.rowCount) { await client.query("ROLLBACK"); return json(res, 404, { error: "player_not_found" }); }
         const today = new Date().toISOString().slice(0, 10);
         if (row.rows[0].rank_reward_date === today) { await client.query("ROLLBACK"); return json(res, 409, { error: "already_claimed" }); }
-        const r = rankOf(Number(row.rows[0].mmr) || 1000);
-        await client.query("INSERT INTO inbox (vk_user_id, item) VALUES ($1, $2::jsonb)", [id, JSON.stringify({ kind: "rank_reward", rank: r.name, gold: r.gold, gems: r.gems })]);
+        const r = rankOf(Number(row.rows[0].mmr) || MMR_BASE);
+        // Выдаём сразу, без конверта в inbox: письмо долетело бы при следующем
+        // claimInbox и та же награда начислилась бы дважды.
         await client.query("UPDATE players SET rank_reward_date = $2 WHERE vk_user_id = $1", [id, today]);
         await client.query("COMMIT");
         return json(res, 200, { ok: true, rank: r.name, gold: r.gold, gems: r.gems });

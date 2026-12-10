@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import bridge from "@vkontakte/vk-bridge";
-import type { ClassId, GameState, Item, PartyBotProfile } from "../game/types";
+import type { ClassId, GameState, InboxReward, Item, PartyBotProfile, RatedDuel } from "../game/types";
 import type { SimFighter, SimResult } from "../game/duelSim";
 import { AD_UNLOCK_MS } from "../game/data";
 import { readSkillAttempt, skillAttemptKey, SkillMutationBarrier, type PendingSkillAttempt } from "./skill-transaction";
@@ -31,12 +31,18 @@ export interface VkLeaderboardItem {
   vk_user_id: number;
   first_name: string;
   last_name: string;
+  name?: string;
   avatar_url?: string;
   mmr: number;
   wins: number;
   losses: number;
-  /** Одноразовый пропуск на результат от /api/duel/opponent, в сейв не пишется. */
-  ticket?: string;
+  place?: number;
+  rank?: string;
+  rank_color?: string;
+  streak?: number;
+  best?: number;
+  /** Движение рейтинга за сутки — из истории боёв, а не со слов клиента. */
+  delta_day?: number;
 }
 
 export interface VkServerProfile {
@@ -65,6 +71,7 @@ export interface ActivityClaimResult {
 export interface DuelOpponent {
   id: number;
   name: string;
+  avatar?: string | null;
   classId: ClassId;
   level: number;
   power: number;
@@ -73,10 +80,44 @@ export interface DuelOpponent {
   losses: number;
 }
 
-export interface DuelResultReport {
-  delta: number;
+/** Короткий срез арены, который сервер возвращает вместе с боем. */
+export interface ArenaState {
   mmr: number;
-  opponent_mmr: number;
+  place: number;
+  streak: number;
+  placementLeft: number;
+  duelsToday: number;
+  dailyLimit: number;
+}
+
+/** Ответ `/api/duel/opponent`: исход уже посчитан, `duel === null` — боя нет. */
+export interface DuelDraw {
+  duel: RatedDuel | null;
+  opponent?: DuelOpponent | null;
+  reason?: string;
+  arena?: ArenaState | null;
+  error?: string;
+}
+
+export interface ArenaSummary {
+  mmr: number;
+  rank: string;
+  rankColor: string;
+  wins: number;
+  losses: number;
+  streak: number;
+  bestStreak: number;
+  best: number;
+  place: number;
+  seasonPlace: number | null;
+  season: string;
+  daysLeft: number;
+  placementLeft: number;
+  duelsToday: number;
+  dailyLimit: number;
+  rematchLimit: number;
+  decayDaysIdle: number;
+  history: { opponentId: number; won: boolean; delta: number; mmr: number; at: string }[];
 }
 
 export type CloudStatus = "offline" | "syncing" | "saved" | "error" | "conflict";
@@ -134,8 +175,11 @@ interface VkContextValue {
   /** Снять паузу зависшей попытки усиления: серверные ранги и траты это не меняет. */
   abandonEnhancementAttempt: () => Promise<void>;
   getPartyBots: (tier: number) => Promise<PartyBotProfile[]>;
-  getDuelOpponent: (mmr: number) => Promise<DuelOpponent | null>;
-  reportDuelResult: (opponentId: number, win: boolean) => Promise<DuelResultReport | null>;
+  /** Один вызов = один бой, уже разрешённый сервером (рейтинг двигается там же). */
+  drawDuel: () => Promise<DuelDraw | null>;
+  arenaSummary: () => Promise<ArenaSummary | null>;
+  /** Таблица: глобальная или только своя гильдия; null — запрос не прошёл. */
+  fetchLeaderboard: (scope?: "global" | "guild") => Promise<{ items: VkLeaderboardItem[]; me: VkLeaderboardItem | null } | null>;
   share: (text: string) => Promise<void>;
   /** Скопировать контакт/текст: в VK через мост, в превью — через clipboard API. */
   copyText: (text: string) => Promise<boolean>;
@@ -175,7 +219,17 @@ interface VkContextValue {
   tournamentStart: () => Promise<{ ok: boolean; error?: string }>;
   tournamentFight: (duelId: number) => Promise<TournFightResult>;
   // Дуэли: сезон и награды
-  duelSeasonCheck: () => Promise<{ seasonChanged: boolean; reward?: { rank: string; gold: number; gems: number } | null; mmr: number; season: string; best: number } | null>;
+  duelSeasonCheck: () => Promise<{
+    seasonChanged: boolean;
+    reward?: { title: string; gold: number; gems: number } | null;
+    rank?: string | null;
+    mmr: number;
+    season: string;
+    best: number;
+    daysLeft?: number;
+    decayed?: number;
+    placementLeft?: number;
+  } | null>;
   duelRankReward: () => Promise<{ ok: boolean; rank?: string; gold?: number; gems?: number; error?: string } | null>;
   /** Модератор: жалобы, удаление сообщений и баны чата. Права всё равно проверяет сервер. */
   isModerator: boolean;
@@ -587,8 +641,6 @@ export function VkProvider({ children }: { children: ReactNode }) {
   const isEnhancementLocked = () => skillBarrier.locked;
   const canStartEnhancement = () => !enhancementRunning.current && stateLoading.current === 0
     && !skillBarrier.otherMutationRunning && (!savePaused.current || Boolean(pendingAttempt.current));
-  // Билет дуэли живёт в памяти вкладки: сервер принимает результат только по нему.
-  const duelTicket = useRef<{ foe: number; token: string } | null>(null);
   // VK ID админа (владельца) — доступ к админке. Открыт только ему.
   const isAdmin = Boolean(user && user.id === DEV_VK_ID);
   const [isModerator, setIsModerator] = useState(false);
@@ -1252,32 +1304,38 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { state: payload?.state ?? null, revision };
   };
 
-  const getDuelOpponent = async (mmr: number): Promise<DuelOpponent | null> => {
+  const drawDuel = async (): Promise<DuelDraw | null> => {
     if (!inVk || !launchParams) return null;
-    const response = await withTimeout(apiFetch(`${API_URL}/api/duel/opponent?mmr=${encodeURIComponent(mmr)}`, {
-      headers: { "x-vk-launch-params": launchParams },
-    }), 7000).catch(() => null);
-    if (!response?.ok) return null;
-    const payload = await response.json().catch(() => null) as { opponent?: DuelOpponent | null } | null;
-    const opp = payload?.opponent ?? null;
-    // Сервер выдаёт вместе с соперником одноразовый билет на результат; в сейв он
-    // не попадает — держим до отчёта в памяти вкладки.
-    duelTicket.current = opp?.id ? { foe: Number(opp.id), token: (opp as { ticket?: string }).ticket || "" } : null;
-    return opp;
-  };
-
-  const reportDuelResult = async (opponentId: number, win: boolean): Promise<DuelResultReport | null> => {
-    if (!inVk || !launchParams) return null;
-    const ticket = duelTicket.current?.foe === Number(opponentId) ? duelTicket.current.token : "";
-    const response = await withTimeout(apiFetch(`${API_URL}/api/duel/result`, {
+    const response = await withTimeout(apiFetch(`${API_URL}/api/duel/opponent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-vk-launch-params": launchParams },
-      body: JSON.stringify({ opponent_id: opponentId, win, ticket }),
-    }), 8000).catch(() => null);
-    if (response?.ok) duelTicket.current = null;
-    if (!response?.ok) return null;
-    const payload = await response.json().catch(() => null) as DuelResultReport | null;
+      body: JSON.stringify({}),
+    }), 9000).catch(() => null);
+    if (!response) return null;
+    const payload = await response.json().catch(() => null) as (DuelDraw & { error?: string }) | null;
+    // Ограничения сервера (лимит боёв, пауза между ними) — тоже штатный ответ.
+    if (!response.ok) return { duel: null, reason: payload?.error || "unavailable" };
     return payload;
+  };
+
+  const arenaSummary = async (): Promise<ArenaSummary | null> => {
+    if (!inVk || !launchParams) return null;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/arena/summary`, {
+      headers: { "x-vk-launch-params": launchParams },
+    }), 8000).catch(() => null);
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { arena?: ArenaSummary | null } | null;
+    return payload?.arena ?? null;
+  };
+
+  const fetchLeaderboard = async (scope: "global" | "guild" = "global"): Promise<{ items: VkLeaderboardItem[]; me: VkLeaderboardItem | null } | null> => {
+    if (!inVk || !launchParams) return null;
+    const response = await withTimeout(apiFetch(`${API_URL}/api/leaderboard?scope=${scope}`, {
+      headers: { "x-vk-launch-params": launchParams },
+    }), 8000).catch(() => null);
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { items?: VkLeaderboardItem[]; me?: VkLeaderboardItem | null } | null;
+    return { items: payload?.items ?? [], me: payload?.me ?? null };
   };
 
   // Публичный кастомный контент (для пула дропа игры)
@@ -1556,10 +1614,23 @@ export function VkProvider({ children }: { children: ReactNode }) {
   };
 
   // ---- Дуэли: сезон и награды ----
-  const duelSeasonCheck = async () => {
+  const duelSeasonCheck = async (): Promise<{
+    seasonChanged: boolean;
+    reward?: { title: string; gold: number; gems: number } | null;
+    rank?: string | null;
+    mmr: number;
+    season: string;
+    best: number;
+    daysLeft?: number;
+    decayed?: number;
+    placementLeft?: number;
+  } | null> => {
     const response = await guildReq("/api/duel/season-check", { method: "POST", body: JSON.stringify({}) });
     if (!response?.ok) return null;
-    return await response.json().catch(() => null) as { seasonChanged: boolean; reward?: { rank: string; gold: number; gems: number } | null; mmr: number; season: string; best: number } | null;
+    return await response.json().catch(() => null) as {
+      seasonChanged: boolean; reward?: { title: string; gold: number; gems: number } | null; rank?: string | null;
+      mmr: number; season: string; best: number; daysLeft?: number; decayed?: number; placementLeft?: number;
+    } | null;
   };
 
   const duelRankReward = async () => {
@@ -1665,7 +1736,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, getDuelOpponent, reportDuelResult, share, copyText, loadFriends, claimInvite, isAdmin, isModerator, canModerate, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, dmThreads, dmMessages, dmSend, dmDelete, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, tournamentState, tournamentRegister, tournamentStart, tournamentFight, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport, adminDeleteChatMessage, adminDeleteGuildChatMessage, adminDeleteDmMessage, adminModerators, adminAddModerator, adminRemoveModerator }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, drawDuel, arenaSummary, fetchLeaderboard, share, copyText, loadFriends, claimInvite, isAdmin, isModerator, canModerate, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, dmThreads, dmMessages, dmSend, dmDelete, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, tournamentState, tournamentRegister, tournamentStart, tournamentFight, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport, adminDeleteChatMessage, adminDeleteGuildChatMessage, adminDeleteDmMessage, adminModerators, adminAddModerator, adminRemoveModerator }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

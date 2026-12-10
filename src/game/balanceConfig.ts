@@ -137,6 +137,12 @@ const DEFAULT_STAT_BASE: Record<StatKey, { base: number; perIlvl: number }> = {
   xpPct: { base: 4, perIlvl: 0 },
   luck: { base: 2.5, perIlvl: 0 },
   regen: { base: 0.35, perIlvl: 0 },
+  // gear v3: защита броневых слотов. defFlat читается из базы архетипа, здесь
+  // просто зеркалит броню, чтобы statValue не падал на новых ключах.
+  dodge: { base: 2, perIlvl: 0.08 },
+  block: { base: 1, perIlvl: 0.05 },
+  defFlat: { base: 1.5, perIlvl: 0.45 },
+  defPct: { base: 6, perIlvl: 0.2 },
 };
 
 let balance: BalanceConfig = { ...DEFAULT_BALANCE, statBase: {} };

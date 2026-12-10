@@ -1,5 +1,5 @@
 import { useGame } from "../game/useGame";
-import { ZONES, skillsFor, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS } from "../game/data";
+import { ZONES, skillsFor, POTION_CAP, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, RUN_WAVES, ABYSS_ZONE, RAID_ZONE_CLEARS, SKILL_TAP_LOCK } from "../game/data";
 import { fmt, mobLevel, xpLevelCut, raidTier, abyssNeedsPass, orbRarity } from "../game/logic";
 import { Icon, AutoAttackTile } from "./bits";
 import "./HeroAnimations.css";
@@ -244,7 +244,10 @@ export function BattleScreen() {
           // Глобальная перезарядка (SKILL_GCD): готовый навык всё равно не
           // отвечает на тап, пока каст не отпустил руку — без подсветки это
           // выглядело бы как проглоченный клик.
-          const gcdLock = (B.gcdT || 0) > 0;
+          // Замок после тапа (SKILL_TAP_LOCK) держит и кнопку, и авто-каст: без
+          // подсветки готовый навык выглядел бы как проглоченный клик.
+          const lockT = Math.max(B.gcdT || 0, B.tapLockT || 0);
+          const gcdLock = lockT > 0;
           const ready = !locked && cd <= 0 && !gcdLock && !!e && !B.paused;
           return (
             <button key={sk.id} onClick={() => d({ type: "CAST", id: sk.id })} disabled={!ready}
@@ -265,7 +268,11 @@ export function BattleScreen() {
                 </span>
               )}
               {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
-              {gcdLock && !locked && cd <= 0 && <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 pointer-events-none" />}
+              {gcdLock && !locked && cd <= 0 && (
+                <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 flex items-start justify-center pointer-events-none">
+                  <span className="text-[11px] font-display text-mana pt-0.5">{lockT.toFixed(1)}</span>
+                </span>
+              )}
             </button>
           );
         })}

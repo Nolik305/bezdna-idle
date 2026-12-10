@@ -14,7 +14,6 @@ import { DuelScreen } from "./ui/DuelScreen";
 import { PartyScreen } from "./ui/PartyScreen";
 import { Modals } from "./ui/Modals";
 import { ChatPanel } from "./ui/ChatPanel";
-import { MailPanel, type MailPeer } from "./ui/MailPanel";
 import { ConsentScreen, readConsent } from "./ui/ConsentScreen";
 import { useVk, VkProvider } from "./platform/vk";
 import { initAudioLifecycle, playToastSound } from "./audio/engine";
@@ -280,7 +279,6 @@ function Shell() {
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>(() => s.run.active ? "run" : "hub");
   const [moreSeg, setMoreSeg] = useState<MoreSegment>("opt");
   const [conflictOpen, setConflictOpen] = useState(false);
-  const [mail, setMail] = useState<{ open: boolean; peer: MailPeer | null }>({ open: false, peer: null });
   // Новый конфликт ("" → причина) снова открывает подсказку; закрытая подсказка
   // при том же конфликте не всплывает назойливым повтором.
   useEffect(() => { if (cloudConflict) setConflictOpen(true); }, [cloudConflict]);
@@ -331,14 +329,9 @@ function Shell() {
       <Toasts />
       <Modals />
       <CloudConflictSheet open={conflictOpen} onClose={() => setConflictOpen(false)} />
-      <ChatPanel onUser={(id, name) => setMail({ open: true, peer: { id, name } })} />
-      <MailPanel
-        open={mail.open}
-        peer={mail.peer}
-        onToggle={() => setMail(m => ({ open: !m.open, peer: m.open ? m.peer : null }))}
-        onPeer={peer => setMail(m => ({ ...m, peer }))}
-        onClose={() => setMail(m => ({ ...m, open: false }))}
-      />
+      {/* Личная переписка живёт внутри чата: отдельная плавающая кнопка почты
+          перекрывала арену автобоя. */}
+      <ChatPanel />
     </div>
   );
 }

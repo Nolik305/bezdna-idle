@@ -212,15 +212,171 @@ export function playToastSound(kind: string, force = false): void {
   }
 }
 
+/* ================= боевые звуки ================= */
+
+/**
+ * Бой — это поток событий: на низких скоростях атаки числа летят несколько в
+ * секунду. Поэтому у каждого голоса своя пауза, а не общий лимит: иначе первое
+ * же попадание глушило бы крит и каст, и игрок переставал бы различать события.
+ * Различимость — главная задача: у каждого голоса свой регистр и своя форма, а не
+ * громкость.
+ */
+export type CombatSound =
+  | "hit" | "crit" | "hurt" | "heal" | "kill" | "wave"
+  | "skill:fire" | "skill:ice" | "skill:arrow" | "skill:nature" | "skill:arcane";
+
+const COMBAT_COOLDOWN_MS: Record<CombatSound, number> = {
+  hit: 210,
+  crit: 380,
+  hurt: 330,
+  heal: 900,
+  kill: 500,
+  wave: 700,
+  "skill:fire": 420,
+  "skill:ice": 420,
+  "skill:arrow": 300,
+  "skill:nature": 420,
+  "skill:arcane": 420,
+};
+
+const lastCombatAt = new Map<CombatSound, number>();
+
+/** Пауза голоса, мс. Редкие события (крит, смерть волны) звучат реже частых. */
+export function combatCooldownMs(kind: CombatSound): number {
+  return COMBAT_COOLDOWN_MS[kind];
+}
+
+/** Короткий фильтр-шум: из него сделаны свисты, а не тоны. */
+let noiseBuf: AudioBuffer | null = null;
+
+function noiseSource(c: AudioContext, t: number, dur: number): AudioBufferSourceNode {
+  if (!noiseBuf) {
+    const len = Math.max(1, Math.floor(c.sampleRate * 0.7));
+    noiseBuf = c.createBuffer(1, len, c.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const src = c.createBufferSource();
+  src.buffer = noiseBuf;
+  src.playbackRate.value = 1;
+  src.start(t);
+  src.stop(t + dur + 0.02);
+  return src;
+}
+
+/** Полосовой свист: шум, у которого фильтр проходитит сверху вниз (или наоборот). */
+function sweep(
+  c: AudioContext,
+  dest: AudioNode,
+  t: number,
+  dur: number,
+  gain: number,
+  from: number,
+  to: number,
+  q = 1.2,
+): void {
+  const src = noiseSource(c, t, dur);
+  const f = c.createBiquadFilter();
+  f.type = "bandpass";
+  f.Q.value = q;
+  f.frequency.setValueAtTime(from, t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(40, to), t + dur);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(gain, t + dur * 0.18);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f);
+  f.connect(g);
+  g.connect(dest);
+}
+
+export function playCombatSound(kind: CombatSound): void {
+  if (!unlocked || prefs.muted || prefs.sfx <= 0) return;
+  const now = Date.now();
+  if (now - (lastCombatAt.get(kind) ?? 0) < COMBAT_COOLDOWN_MS[kind]) return;
+  lastCombatAt.set(kind, now);
+  const c = ensureCtx();
+  if (!c || !sfxGain) return;
+  const d = sfxGain;
+  switch (kind) {
+    case "hit":
+      // Рука: сухой короткий тук в нижнем среднем регистре. Никакого верха —
+      // верх оставляет криту и навыкам.
+      blip(c, d, 196, 0.075, 0.05, 0, "square", 130);
+      break;
+    case "crit":
+      // Крит: тот же удар, но с звяканьем поверх — игрок слышит, что повезло.
+      blip(c, d, 220, 0.09, 0.055, 0, "square", 150);
+      blip(c, d, 1046.5, 0.16, 0.042, 0.01, "triangle", 1568);
+      break;
+    case "hurt":
+      // По герою: глухой низкий удар + шум, читается как «мне досталось».
+      blip(c, d, 130, 0.2, 0.085, 0, "sawtooth", 72);
+      sweep(c, d, c.currentTime, 0.12, 0.045, 700, 180);
+      break;
+    case "heal":
+      // Лечение: медленное восхождение, единственный восходящий голос в бою.
+      blip(c, d, 392, 0.22, 0.05, 0, "sine", 587.33);
+      blip(c, d, 587.33, 0.3, 0.04, 0.12, "sine", 784);
+      break;
+    case "kill":
+      // Смерть твари: рассыпающийся вниз свист — финал волны слышно отдельно.
+      sweep(c, d, c.currentTime, 0.3, 0.05, 1800, 320, 2.4);
+      blip(c, d, 659.25, 0.22, 0.035, 0.04, "triangle", 247);
+      break;
+    case "wave":
+      // Вход новой волны: два низких тона, ни на что в бою не похожи.
+      blip(c, d, 110, 0.34, 0.06, 0, "sine", 165);
+      blip(c, d, 165, 0.26, 0.04, 0.05);
+      break;
+    case "skill:fire":
+      // Огонь: низкий рёв с поднимающимся шумом — тепло и объём.
+      blip(c, d, 82, 0.42, 0.075, 0, "sawtooth", 124);
+      sweep(c, d, c.currentTime, 0.36, 0.075, 320, 2400, 0.9);
+      break;
+    case "skill:ice":
+      // Лёд: два стеклянных верха с интервалом — звон, а не гул.
+      blip(c, d, 1568, 0.3, 0.045);
+      blip(c, d, 2093, 0.42, 0.028, 0.05, "sine", 2637);
+      break;
+    case "skill:arrow":
+      // Стрела: короткий плотный свист вниз — скорость, а не удар.
+      sweep(c, d, c.currentTime, 0.16, 0.07, 3200, 900, 3.5);
+      blip(c, d, 620, 0.08, 0.04, 0.02, "square", 380);
+      break;
+    case "skill:nature":
+      // Природа: деревянный щипок с легкой неровностью — тёплый, средний регистр.
+      blip(c, d, 294, 0.16, 0.06, 0, "triangle", 247);
+      blip(c, d, 440, 0.24, 0.035, 0.07, "sine", 392);
+      break;
+    case "skill:arcane":
+      // Аркана: пара расстроенных тонов, уезжающих вверх — «нечестивое» гудение.
+      blip(c, d, 740, 0.44, 0.042, 0, "sine", 988);
+      blip(c, d, 749, 0.44, 0.032, 0, "sine", 999);
+      break;
+  }
+}
+
+/** Имя эффекта навыка → голос каста. Неизвестный эффект звучит как аркана. */
+export function combatSoundForEffect(effect: string | undefined): CombatSound {
+  switch (effect) {
+    case "fire": return "skill:fire";
+    case "ice": return "skill:ice";
+    case "arrow": return "skill:arrow";
+    case "nature": return "skill:nature";
+    default: return "skill:arcane";
+  }
+}
+
 /* ================= фоновая музыка ================= */
 
-// Это не гул, а пьеса: 8 тактов в ля-миноре (Am–F–Dm–E) — синкопированный бас,
-// арпеджио восьмыми, мелодия фразами, пэды на аккорд, тихие кик и хэт для пульса.
-// Планировщик с забегом отдаёт ноты Web Audio по абсолютному времени — без
-// дрожания от setTimeout.
+// Фон idle-игры обязан не мешать читать цифры: восемь тактов ля-минора
+// (Am–F–C–G–Em–Am–Dm–E) без ударных. Медленный пэд, арпеджио четвертями, редкая
+// мелодия длинными нотами и бас на сильную долю. Планировщик с забегом отдаёт
+// ноты Web Audio по абсолютному времени — без дрожания от setTimeout.
 
-const BPM = 80;
-const BEAT = 60 / BPM; // 0.75 с
+const BPM = 72;
+const BEAT = 60 / BPM; // 0.833 с
 const EIGHTH = BEAT / 2;
 const SECTION_EIGHTHS = 64; // 8 тактов по 8 восьмых
 const LOOKAHEAD = 0.4; // секунды планирования вперёд
@@ -231,26 +387,30 @@ interface Chord {
   arp: number[]; // тон арпеджио снизу вверх
 }
 
-// Am – F – Dm – E: минор с напряжённой доминантой (G#) — тёмно, но поёт.
-const CHORDS: Chord[] = [
-  { root: 110, pad: [220, 261.63, 329.63], arp: [220, 261.63, 329.63, 440] },
-  { root: 87.31, pad: [174.61, 220, 261.63], arp: [174.61, 220, 261.63, 349.23] },
-  { root: 73.42, pad: [174.61, 220, 293.66], arp: [146.83, 174.61, 220, 293.66] },
-  { root: 82.41, pad: [207.65, 246.94, 329.63], arp: [164.81, 207.65, 246.94, 329.63] },
-];
+const AM: Chord = { root: 110, pad: [220, 261.63, 329.63], arp: [220, 329.63, 440, 523.25] };
+const F: Chord = { root: 87.31, pad: [174.61, 220, 261.63], arp: [174.61, 261.63, 349.23, 440] };
+const C: Chord = { root: 130.81, pad: [196, 261.63, 329.63], arp: [196, 329.63, 392, 523.25] };
+const G: Chord = { root: 98, pad: [196, 246.94, 293.66], arp: [196, 293.66, 392, 493.88] };
+const EM: Chord = { root: 82.41, pad: [164.81, 196, 293.66], arp: [164.81, 246.94, 329.63, 392] };
+const DM: Chord = { root: 73.42, pad: [146.83, 220, 261.63], arp: [146.83, 261.63, 349.23, 440] };
+const E: Chord = { root: 82.41, pad: [207.65, 246.94, 329.63], arp: [164.81, 246.94, 329.63, 493.88] };
 
+const CHORDS: Chord[] = [AM, F, C, G, EM, AM, DM, E];
+
+// Арпеджио четвертями и всегда снизу вверх: движение есть, мелькания нет.
 const ARP_PATTERN = [0, 1, 2, 3, 2, 1, 2, 3];
 
 // Мелодия секции: [восьмая доля 0..63, длительность в битах, частота, Гц].
+// Фразами по такту, между фразами пауза — фоном играет пауза, а не notes.
 const MELODY: Array<[number, number, number]> = [
-  [0, 2, 659.25], [4, 1, 587.33], [6, 1, 523.25],
-  [8, 2, 440],
-  [16, 2, 698.46], [20, 1, 659.25], [22, 1, 587.33],
-  [24, 3, 659.25],
-  [32, 1, 523.25], [34, 1, 587.33], [36, 2, 659.25],
-  [40, 2, 698.46], [44, 2, 659.25],
-  [48, 2, 587.33], [52, 2, 523.25],
-  [56, 2, 493.88], [60, 2, 440],
+  [2, 2, 440], [6, 2, 523.25],
+  [8, 3, 659.25], [13, 3, 523.25],
+  [16, 4, 587.33], [22, 2, 659.25],
+  [24, 3, 783.99], [29, 3, 659.25],
+  [32, 2, 587.33], [36, 4, 493.88],
+  [40, 3, 523.25], [45, 3, 440],
+  [48, 2, 587.33], [52, 4, 523.25],
+  [56, 2, 440], [60, 4, 493.88],
 ];
 const MELODY_BY_POS = new Map<number, { beats: number; freq: number }>(
   MELODY.map(([pos, beats, freq]) => [pos, { beats, freq }]),
@@ -318,40 +478,6 @@ function sing(
   return o;
 }
 
-/** Мягкий кик: синус с быстрым падением тона. */
-function kick(c: AudioContext, dest: AudioNode, t: number): OscillatorNode {
-  const o = c.createOscillator();
-  const g = c.createGain();
-  o.type = "sine";
-  o.frequency.setValueAtTime(92, t);
-  o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
-  g.gain.setValueAtTime(0.38, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-  o.connect(g);
-  g.connect(dest);
-  o.start(t);
-  o.stop(t + 0.2);
-  return o;
-}
-
-/** Хэт из короткого шумового буфера через высокочастотный фильтр. */
-function hat(c: AudioContext, dest: AudioNode, noise: AudioBuffer, t: number, gain: number): AudioBufferSourceNode {
-  const s = c.createBufferSource();
-  s.buffer = noise;
-  const f = c.createBiquadFilter();
-  const g = c.createGain();
-  f.type = "highpass";
-  f.frequency.value = 6500;
-  g.gain.setValueAtTime(gain, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
-  s.connect(f);
-  f.connect(g);
-  g.connect(dest);
-  s.start(t);
-  s.stop(t + 0.06);
-  return s;
-}
-
 /** Колокол с обертоном и эхом — редкий акцент поверх петли. */
 function bell(c: AudioContext, dest: AudioNode, echo: AudioNode, freq: number, t: number): OscillatorNode {
   const o = c.createOscillator();
@@ -407,49 +533,58 @@ function startMusic(): void {
   // Локальная ссылка: сужение null для модульной переменной не живёт в замыканиях.
   const out = musicGain;
 
-  // Шины: тёплый фильтр пэдов и эхо-отправка для мелодии и колоколов.
+  // Шины: тёплый фильтр пэдов с медленным дыханием и тихое эхо для голоса.
   const padFilter = c.createBiquadFilter();
   padFilter.type = "lowpass";
   padFilter.frequency.value = 900;
   padFilter.connect(musicGain);
+  const breath = c.createOscillator();
+  const breathDepth = c.createGain();
+  breath.frequency.value = 0.05; // один вздох на двадцать секунд
+  breathDepth.gain.value = 260;
+  breath.connect(breathDepth);
+  breathDepth.connect(padFilter.frequency);
+  breath.start(c.currentTime);
   const delay = c.createDelay(1);
-  delay.delayTime.value = 0.38;
+  delay.delayTime.value = BEAT * 0.75;
   const fb = c.createGain();
-  fb.gain.value = 0.28;
+  fb.gain.value = 0.24;
   delay.connect(fb);
   fb.connect(delay);
-  delay.connect(musicGain);
+  // Хвост эха глушим отдельно: без этого повторы шипят на весь луп.
+  const echoTail = c.createGain();
+  echoTail.gain.value = 0.5;
+  delay.connect(echoTail);
+  echoTail.connect(musicGain);
   const echoSend = c.createGain();
-  echoSend.gain.value = 0.22;
+  echoSend.gain.value = 0.18;
   echoSend.connect(delay);
-
-  const noise = c.createBuffer(1, Math.floor(c.sampleRate * 0.1), c.sampleRate);
-  const nd = noise.getChannelData(0);
-  for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
 
   // Все запланированные источники — чтобы обрывать их при остановке музыки.
   const live: Array<{ node: AudioScheduledSourceNode; end: number }> = [];
   const track = (node: AudioScheduledSourceNode, end: number) => {
     live.push({ node, end });
   };
+  track(breath, Infinity);
 
   const scheduleEighth = (pos: number, t: number) => {
     const bar = pos >> 3;
     const inBar = pos & 7;
     const chord = CHORDS[bar % CHORDS.length];
 
+    // Такт открывается аккордом: пэд на всю меру, бас — чистый корень без гула.
     if (inBar === 0) {
       for (const n of padChord(c, padFilter, chord.pad, t, 4 * BEAT)) track(n, t + 4 * BEAT + 1.2);
-      if (bar % 2 === 1) track(bell(c, out, echoSend, chord.arp[3] * 2, t + EIGHTH), t + 2.6);
+      track(pluck(c, out, chord.root, t, 0.1, 2.2 * BEAT, "sine", 260), t + 2.3 * BEAT);
+      // Колокол раз в четыре такта — веха петли, а не метроном.
+      if (bar % 4 === 2) track(bell(c, out, echoSend, chord.arp[2], t + EIGHTH), t + 2.6);
     }
-    track(pluck(c, out, chord.arp[ARP_PATTERN[inBar]], t, 0.05, 0.28), t + 0.35);
-    track(hat(c, out, noise, t, inBar % 2 === 0 ? 0.055 : 0.03), t + 0.07);
-    if (inBar === 0 || inBar === 4) track(kick(c, out, t), t + 0.25);
-    // Синкопированный бас: корень, пауза, корень, квинта, октава.
-    if (inBar === 0) track(pluck(c, out, chord.root, t, 0.16, 0.7, "sine", 300), t + 0.8);
-    if (inBar === 3) track(pluck(c, out, chord.root, t, 0.12, 0.32, "sine", 300), t + 0.4);
-    if (inBar === 5) track(pluck(c, out, chord.root * 1.5, t, 0.12, 0.5, "sine", 300), t + 0.6);
-    if (inBar === 7) track(pluck(c, out, chord.root * 2, t, 0.1, 0.3, "sine", 320), t + 0.4);
+    if (inBar === 4) track(pluck(c, out, chord.root * 1.5, t, 0.055, 1.4 * BEAT, "sine", 260), t + 1.5 * BEAT);
+
+    // Арпеджио четвертями: четыре ноты в такт, тише пэда — движение без мелькания.
+    if (inBar % 2 === 0) {
+      track(pluck(c, out, chord.arp[ARP_PATTERN[inBar]], t, 0.036, 0.9 * BEAT), t + BEAT);
+    }
 
     const m = MELODY_BY_POS.get(pos);
     if (m) {
@@ -500,8 +635,10 @@ function startMusic(): void {
     live.length = 0;
     try {
       padFilter.disconnect();
+      breathDepth.disconnect();
       delay.disconnect();
       fb.disconnect();
+      echoTail.disconnect();
       echoSend.disconnect();
     } catch {
       // Уже отключено.

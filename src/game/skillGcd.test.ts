@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SKILL_GCD, SKILLS, skillsFor } from "./data";
+import { SKILL_GCD, SKILLS, SKILL_TAP_LOCK, skillsFor } from "./data";
 import { getStats, newGame, reducer, spawnEnemy, spawnRunEnemy, todayStr } from "./logic";
 import type { GameState } from "./types";
 
 /**
- * Глобальная перезарядка навыка: каст запирает и руки, и ротацию, чтобы на экране
- * числа не сливались в кашу. Тесты держат именно это — иначе правка «просто
- * cosmetics» молча превращается в «скил снова бьёт вместе с замахом».
+ * Два замка вокруг активного навыка. SKILL_GCD — техническая пауза каста: держит
+ * и руку, и ротацию, чтобы замах и скил не прилетали в один кадр. SKILL_TAP_LOCK —
+ * пауза после ТАПА игрока: следующие активные, включая авто-каст движка, выходят
+ * только через полторы секунды, а рука бьёт всё это время. Пассивные проки не
+ * знают ни одного, ни другого. Тесты охраняют обе границы.
  */
 
 afterEach(() => vi.restoreAllMocks());
@@ -128,5 +130,65 @@ describe("Глобальная перезарядка навыка", () => {
     expect(next.totals.casts).toBe(1);
     expect(next.run.gcdT).toBe(SKILL_GCD);
     expect(next.run.fx.some(f => f.kind === "skill")).toBe(true);
+  });
+
+  it("тап запирает активные на 1.5 с: ни кнопка, ни авто-каст не проходят", () => {
+    const s = farm(hero("mage", "pyro"));
+    const ids = skillsFor("mage", "pyro", 40).filter(k => k.unlockLevel <= 40).map(k => k.id);
+    expect(ids.length).toBeGreaterThan(1);
+    const cast = reducer(s, { type: "CAST", id: ids[0] });
+    expect(cast.battle.gcdT).toBe(SKILL_GCD);
+    expect(cast.battle.tapLockT).toBe(SKILL_TAP_LOCK);
+    // Середина замка, рука отпущена, все КД нулевые: второй тап — мимо, КД не потрачен.
+    const mid: GameState = { ...cast, battle: { ...cast.battle, gcdT: 0, heroT: 0,
+      cds: Object.fromEntries(SKILLS.map(k => [k.id, 0])) } };
+    const blocked = reducer(mid, { type: "CAST", id: ids[1] });
+    expect(blocked.battle.tapLockT).toBe(SKILL_TAP_LOCK);
+    expect(blocked.totals.casts).toBe(cast.totals.casts);
+    // Движок под тем же замком: тик с готовой ротацией не отпускает навык.
+    const ticked = reducer(mid, { type: "TICK", dt: 0.1 });
+    expect(ticked.totals.casts).toBe(cast.totals.casts);
+    // Замок сошёл — авто-каст возвращается в работу сам, без нового тапа.
+    const free = reducer({ ...mid, battle: { ...mid.battle, tapLockT: 0 } }, { type: "TICK", dt: 0.1 });
+    expect(free.totals.casts).toBe(cast.totals.casts + 1);
+  });
+
+  it("замок тапа не трогает автоатаку: рука бьёт, пока навыки молчат", () => {
+    const s = farm(hero("archer", "steel"));
+    const locked: GameState = { ...s, battle: { ...s.battle, gcdT: 0, tapLockT: SKILL_TAP_LOCK, heroT: 0,
+      cds: Object.fromEntries(SKILLS.map(k => [k.id, 999])) } };
+    const next = reducer(locked, { type: "TICK", dt: 0.1 });
+    expect(next.battle.heroT).toBeGreaterThan(0);
+    expect(next.totals.casts).toBe(locked.totals.casts);
+    expect(next.battle.tapLockT).toBeCloseTo(SKILL_TAP_LOCK - 0.1, 6);
+  });
+
+  it("первые четверть секунды рука стоит, чтобы каст не сливался с замахом", () => {
+    const s = farm(hero("mage", "pyro"));
+    const cast = reducer(s, { type: "CAST", id: skillsFor("mage", "pyro", 40)[0].id });
+    const quiet: GameState = { ...cast, battle: { ...cast.battle, gcdT: SKILL_GCD,
+      heroT: 0.5, cds: Object.fromEntries(SKILLS.map(k => [k.id, 999])) } };
+    const next = reducer(quiet, { type: "TICK", dt: 0.1 });
+    expect(next.battle.heroT).toBe(0.5);
+    expect(next.battle.fx.filter(f => f.kind === "dmg" || f.kind === "crit")).toHaveLength(0);
+  });
+
+  it("проки перезарядки не знают: горение жрёт, пока руки стоят", () => {
+    const s = farm(hero("mage", "pyro"));
+    let cur: GameState = {
+      ...s,
+      procs: { shardsT: 0, burnT: 6, burnPct: 20, burnAcc: 0 },
+      battle: { ...s.battle, gcdT: SKILL_GCD, heroT: 0, cds: Object.fromEntries(SKILLS.map(k => [k.id, 999])) },
+    };
+    // Держим руку запертой всю мерку: обновляем блок перед каждым тиком.
+    let dealt = 0;
+    for (let i = 0; i < 12; i++) {
+      const before = cur.battle.enemy!.hp;
+      cur = reducer({ ...cur, battle: { ...cur.battle, gcdT: SKILL_GCD - 0.01 } }, { type: "TICK", dt: 0.1 });
+      dealt += before - cur.battle.enemy!.hp;
+    }
+    expect(cur.battle.heroT, "ни одного замаха под блоком").toBe(0);
+    expect(cur.battle.fx.filter(f => f.kind === "dmg" || f.kind === "crit")).toHaveLength(0);
+    expect(dealt, "горение считает без замаха").toBeGreaterThan(0);
   });
 });

@@ -1,6 +1,7 @@
 import type { BaseSlot, ClassId, Item, Rarity, StatKey } from "./types";
 import { rarityWeight } from "./balanceConfig";
-import { GEAR_VERSION, itemStatRange, migrateEquipment, normalizeEquipment, normalizeLootDepth, portalItemLevel, rollEquipmentStats } from "./equipment";
+import { GEAR_VERSION, itemStatRange, lootTier, migrateEquipment, normalizeEquipment, normalizeLootDepth, portalItemLevel, rollEquipmentStats } from "./equipment";
+import type { DefKey } from "./equipment";
 
 /* ================= CLASSES ================= */
 export const CLASSES: Record<ClassId, {
@@ -178,7 +179,104 @@ export const SKILLS: SkillDef[] = [
   },
 ];
 
-export const skillCost = (lvl: number) => Math.round(70 * Math.pow(1.32, Math.max(0, lvl - 1)));
+/**
+ * Прок-пассивка: общий навык, который после выбора пути уходит из ротации и
+ * срабатывает сам от ударов автоатаки. До выбора пути навык остаётся обычным —
+ * иначе маг до 24-го уровня остался бы с одной рукой.
+ */
+export interface SkillProcDef {
+  path: string;
+  name: string;
+  icon: string;
+  kind: "hit" | "burn" | "shards" | "frost";
+  /** Шанс срабатывания на каждый удар автоатаки, %. */
+  chance: (lvl: number) => number;
+  /** Урон прока в долях урона атаки (hit/shards/frost). */
+  mult?: (lvl: number) => number;
+  /** burn: % урона атаки в секунду и на сколько секунд. */
+  burnPct?: (lvl: number) => number;
+  burnDur?: number;
+  /** shards: окно в секундах, шанс автоатаки и сколько % защиты и сопротивления она игнорирует. */
+  shardsDur?: number;
+  shardsChance?: (lvl: number) => number;
+  shardsIgnore?: (lvl: number) => number;
+  /** frost: секунды оцепенения цели. */
+  freeze?: (lvl: number) => number;
+  desc: (lvl: number) => string;
+}
+
+const PROC_CHANCE = 15;
+const BURN_CHANCE = 12;
+const BURN_DUR = 6;
+const SHARDS_DUR = 5;
+// База прока — множитель навыка, который он заменил. Коэффициенты ниже подобраны
+// так, чтобы прок в среднем давал столько же, сколько каст по своему КД (замер:
+// tools/proctune.ts, три глубины на обоих путях).
+const fireballBase = (l: number) => (2.1 + 0.45 * skillRank(l)) / 3;
+const meteorBase = (l: number) => (6.5 + 1.1 * skillRank(l)) / 3;
+const FIREBALL_PYRO = 1.25;
+const FIREBALL_CRYO = 1.5;
+const BURN_PYRO = 3.85;
+const METEOR_CRYO = 0.48;
+
+export const SKILL_PROCS: Record<string, SkillProcDef[]> = {
+  fireball: [
+    {
+      path: "pyro", name: "Тлеющий шар", icon: "flame", kind: "hit",
+      chance: () => PROC_CHANCE,
+      mult: l => fireballBase(l) * FIREBALL_PYRO,
+      desc: l => `Каждый удар автоатаки с шансом ${PROC_CHANCE}% выпускает шар на ${Math.round(fireballBase(l) * FIREBALL_PYRO * 100)}% урона атаки. Кнопки нет — шар вылетает сам.`,
+    },
+    {
+      path: "cryo", name: "Ледяные осколки", icon: "crystal", kind: "shards",
+      chance: () => PROC_CHANCE,
+      mult: l => fireballBase(l) * FIREBALL_CRYO,
+      shardsDur: SHARDS_DUR, shardsChance: () => 45, shardsIgnore: l => Math.min(70, 40 + 1.5 * skillRank(l)),
+      desc: l => `С шансом ${PROC_CHANCE}% удар автоатаки высекает осколки на ${Math.round(fireballBase(l) * FIREBALL_CRYO * 100)}% урона атаки и на ${SHARDS_DUR} с оставляет на цели лёд: автоатака с шансом 45% бьёт, игнорируя ${Math.min(70, 40 + 1.5 * skillRank(l)).toFixed(0)}% защиты и сопротивления.`,
+    },
+  ],
+  meteor: [
+    {
+      path: "pyro", name: "Горение", icon: "meteor", kind: "burn",
+      chance: () => BURN_CHANCE,
+      burnPct: l => Math.round(meteorBase(l) * BURN_PYRO),
+      burnDur: BURN_DUR,
+      desc: l => `С шансом ${BURN_CHANCE}% удар автоатаки поджигает цель: ${Math.round(meteorBase(l) * BURN_PYRO)}% урона атаки каждую секунду, ${BURN_DUR} с подряд. Горение не обновляется слабее прежнего.`,
+    },
+    {
+      path: "cryo", name: "Ледяной метеор", icon: "meteor", kind: "frost",
+      chance: () => BURN_CHANCE,
+      mult: l => meteorBase(l) * METEOR_CRYO,
+      freeze: l => 0.6 + 0.03 * skillRank(l),
+      desc: l => `С шансом ${BURN_CHANCE}% с неба падает ледяной камень на ${Math.round(meteorBase(l) * METEOR_CRYO * 100)}% урона атаки, и цель цепенеет на ${(0.6 + 0.03 * skillRank(l)).toFixed(2)} с. Боссов держит только на ${Math.round(BOSS_FREEZE_MULT * 100)}% этого.`,
+    },
+  ],
+};
+
+/** Прок выбранного пути для навыка: без пути и для чужих путей — null. */
+export function procFor(skillId: string, path?: string | null): SkillProcDef | null {
+  if (!path) return null;
+  return SKILL_PROCS[skillId]?.find(p => p.path === path) ?? null;
+}
+
+/** Общие навыки, которые на выбранном пути стали проками. */
+export function procsFor(classId: ClassId, path?: string | null): { skill: SkillDef; proc: SkillProcDef }[] {
+  const out: { skill: SkillDef; proc: SkillProcDef }[] = [];
+  for (const skill of SKILLS) {
+    if (skill.classId !== classId) continue;
+    const proc = procFor(skill.id, path);
+    if (proc) out.push({ skill, proc });
+  }
+  return out;
+}
+
+/**
+ * Цена ранга: первые ступени стоят минуты фарма, последние — дни. Кривая
+ * подобрана так, чтобы доводка одного навыка до капа съесть не меньше пяти
+ * миллионов золота (Σ 1..19 ≈ 5.9М), то есть на полном капе пяти узлов
+ * игрок тратит золото, а не кликает «всё сразу».
+ */
+export const skillCost = (lvl: number) => Math.round(60 * Math.pow(Math.max(1, lvl), 2) * Math.pow(1.28, Math.max(0, lvl - 1)));
 
 /**
  * Набор активных скиллов с учётом восхождения: эксклюзивы другого пути не
@@ -188,9 +286,11 @@ export const skillCost = (lvl: number) => Math.round(70 * Math.pow(1.32, Math.ma
  * уже открыта. Без этого выбор «Пироманта» на 10-м уровне снимал «Ледяной
  * раскол» (открыт с 3-го), а «Жаровня» выдавалась лишь с 24-го — игрок терял
  * скилл и получал пустой слот.
+ * Навык, который на выбранном пути стал проком, из ротации уходит совсем:
+ * кастовать его нельзя, зато ранг кормит прок.
  */
 export function skillsFor(classId: ClassId, path?: string | null, level = Infinity): SkillDef[] {
-  const kit = SKILLS.filter(k => k.classId === classId && (!k.path || k.path === path));
+  const kit = SKILLS.filter(k => k.classId === classId && (!k.path || k.path === path) && !procFor(k.id, path));
   const replaced = new Set(kit.filter(k => k.replaces && level >= k.unlockLevel).map(k => k.replaces as string));
   return kit.filter(k => !replaced.has(k.id));
 }
@@ -210,7 +310,16 @@ export interface PassiveDef {
   desc: (rank: number) => string; stat: string; classId?: ClassId;
   /** Ветка восхождения: очками навыков качается только на выбранном пути. */
   path?: string;
+  /** Узел-соперник: оба качать нельзя. Это и есть «выбор, как идти». */
+  excludes?: string;
 }
+/**
+ * Три слоя. Общие — ферма (золото, опыт, удача), они не билд. Классовые —
+ * рычаг класса. Узлы ветки — сам билд: каждый крутит конкретный навык или прок
+ * своего пути и вытесняет соседа, поэтому из четырёх узлов ветки живых два.
+ * Рангов на всё не хватает даже на 80-м уровне (122 узла против 80 очков), так
+ * что вопрос «куда лить» игрок решает один раз и дорого.
+ */
 export const PASSIVES: PassiveDef[] = [
     { id: "power", name: "Мощь", icon: "sword", max: 10, stat: "dmgPct", desc: rank => `+${rank * 2}% к урону` },
   { id: "focus", name: "Фокус", icon: "target", max: 10, stat: "crit", desc: rank => `крит +${rank * 3}% от базы` },
@@ -222,30 +331,59 @@ export const PASSIVES: PassiveDef[] = [
   { id: "treasury", name: "Скрытая казна", icon: "chest", max: 10, stat: "offline", desc: rank => `+${rank * 2}% к офлайн-доходу` },
   { id: "arcane_power", name: "Арканная мощь", icon: "staff", max: 10, stat: "dmgPct", classId: "mage", desc: rank => `+${rank * 2}% к урону заклинаний` },
   { id: "spell_focus", name: "Фокус заклинаний", icon: "spark", max: 10, stat: "cooldownPct", classId: "mage", desc: rank => `-${rank * 1.2}% к перезарядке скиллов` },
-  { id: "mana_surge", name: "Всплеск маны", icon: "mana", max: 10, stat: "xpPct", classId: "mage", desc: rank => `+${rank * 2}% к опыту от заклинаний` },
   { id: "arcane_barrier", name: "Арканный барьер", icon: "shield", max: 10, stat: "hpPct", classId: "mage", desc: rank => `+${rank * 2}% к максимальному HP` },
-  // — ветки восхождения: 8 рангов, очками навыков. Это не «ещё +24 очка», а
-  // «из 80 очков на эти 24 рангов чего-то другого не хватит».
-  { id: "pyro_kindle", name: "Тление", icon: "wisp", max: 8, stat: "dmgPct", classId: "mage", path: "pyro", desc: rank => `+${rank * 4}% к общему урону` },
-  { id: "pyro_wildfire", name: "Дикое пламя", icon: "flame", max: 8, stat: "extraSkillDamagePct", classId: "mage", path: "pyro", desc: rank => `+${rank * 3}% к урону навыков` },
-  { id: "pyro_burnthrough", name: "Прожог", icon: "wand", max: 8, stat: "magicPen", classId: "mage", path: "pyro", desc: rank => `+${(rank * 1.2).toFixed(1)}% пробивания магии` },
-  { id: "cryo_edge", name: "Грань льда", icon: "shard", max: 8, stat: "critDmg", classId: "mage", path: "cryo", desc: rank => `+${rank * 14}% к критическому урону` },
-  { id: "cryo_rhythm", name: "Хрустальный ритм", icon: "clock", max: 8, stat: "as", classId: "mage", path: "cryo", desc: rank => `+${(rank * 1.5).toFixed(1)}% к скорости атаки` },
-  { id: "cryo_frostbite", name: "Обморожение", icon: "snow", max: 8, stat: "cooldownPct", classId: "mage", path: "cryo", desc: rank => `-${(rank * 0.9).toFixed(1)}% к перезарядке скиллов` },
+  // — ветки восхождения: четыре узла, две взаимоисключающие пары. Узел называет
+  // навык или прок, который крутит, а не абстрактный «+4% урона».
+  { id: "pyro_kindle", name: "Тление", icon: "wisp", max: 6, stat: "procChancePct", classId: "mage", path: "pyro", excludes: "pyro_wildfire",
+    desc: rank => `шанс проков ветки +${rank * 4}% от базы: «Тлеющий шар» и «Горение» срабатывают чаще` },
+  { id: "pyro_wildfire", name: "Дикое пламя", icon: "flame", max: 6, stat: "procPowerPct", classId: "mage", path: "pyro", excludes: "pyro_kindle",
+    desc: rank => `сила проков +${rank * 8}%: бьёт и «Тлеющий шар», и каждый тик «Горения»` },
+  { id: "pyro_burnthrough", name: "Прожог", icon: "wand", max: 6, stat: "magicPen", classId: "mage", path: "pyro", excludes: "pyro_frenzy",
+    desc: rank => `+${(rank * 1.5).toFixed(1)}% пробивания магии у руки, навыков и проков` },
+  { id: "pyro_frenzy", name: "Пиромания", icon: "meteor", max: 6, stat: "extraSkillDamagePct", classId: "mage", path: "pyro", excludes: "pyro_burnthrough",
+    desc: rank => `+${rank * 4}% к урону навыков: «Жаровня», «Извержение», «Взрыв»` },
+  { id: "cryo_edge", name: "Грань льда", icon: "shard", max: 6, stat: "critDmg", classId: "mage", path: "cryo", excludes: "cryo_rhythm",
+    desc: rank => `+${rank * 18}% к критическому урону` },
+  { id: "cryo_rhythm", name: "Ритм льда", icon: "clock", max: 6, stat: "as", classId: "mage", path: "cryo", excludes: "cryo_edge",
+    desc: rank => `+${rank * 2}% к скорости атаки: больше замахов — чаще падают осколки` },
+  { id: "cryo_frostbite", name: "Обморожение", icon: "snow", max: 6, stat: "cooldownPct", classId: "mage", path: "cryo", excludes: "cryo_shatter",
+    desc: rank => `-${(rank * 1.2).toFixed(1)}% к перезарядке скиллов` },
+  { id: "cryo_shatter", name: "Скол", icon: "crystal", max: 6, stat: "shardsPct", classId: "mage", path: "cryo", excludes: "cryo_frostbite",
+    desc: rank => `«Ледяные осколки» режут защиту и сопротивления на ${rank * 6}% глубже` },
   { id: "marksmanship", name: "Меткая стрельба", icon: "target", max: 10, stat: "crit", classId: "archer", desc: rank => `крит +${rank * 2.5}% от базы` },
   { id: "rapid_fire", name: "Шквал стрел", icon: "arrows", max: 10, stat: "as", classId: "archer", desc: rank => `+${rank * 2}% к скорости атаки` },
   { id: "venomcraft", name: "Тяжёлые наконечники", icon: "arrows", max: 10, stat: "armorPen", classId: "archer", desc: rank => `+${rank * 1.2}% пробивания брони` },
   { id: "hunter", name: "Охотничий инстинкт", icon: "paw", max: 10, stat: "goldPct", classId: "archer", desc: rank => `+${rank * 2}% к золоту и добыче` },
-  // — ветки восхождения лучницы: та же цена (8 рангов очков навыков), но каждый
-  // узел крутит свой рычаг, чтобы «Стальной» и «Кровавый» не были двумя именами
-  // одного набора цифр.
-  { id: "steel_tension", name: "Тугая тетива", icon: "bow", max: 8, stat: "extraSkillDamagePct", classId: "archer", path: "steel", desc: rank => `+${rank * 3.5}% к урону навыков` },
-  { id: "steel_rhythm", name: "Накат", icon: "bolt", max: 8, stat: "as", classId: "archer", path: "steel", desc: rank => `+${(rank * 1.8).toFixed(1)}% к скорости атаки` },
-  { id: "steel_sight", name: "Глазомер", icon: "star", max: 8, stat: "crit", classId: "archer", path: "steel", desc: rank => `крит +${rank * 2.5}% от базы` },
-  { id: "venom_thirst", name: "Кровавая жажда", icon: "drop", max: 8, stat: "lifesteal", classId: "archer", path: "venom", desc: rank => `+${(rank * 0.4).toFixed(1)}% к вампиризму` },
-  { id: "venom_torn", name: "Рваные раны", icon: "thorn", max: 8, stat: "armorPen", classId: "archer", path: "venom", desc: rank => `+${(rank * 1.8).toFixed(1)}% пробивания брони` },
-  { id: "venom_ferocity", name: "Свирепость", icon: "fang", max: 8, stat: "critDmg", classId: "archer", path: "venom", desc: rank => `+${rank * 12}% к критическому урону` },
+  // — ветки лучницы: тот же принцип пары против пары. «Стальной» выбирает между
+  // навыком и рукой, «Кровавый» — между выживанием и грубой силой.
+  { id: "steel_tension", name: "Тугая тетива", icon: "bow", max: 8, stat: "extraSkillDamagePct", classId: "archer", path: "steel", excludes: "steel_rhythm",
+    desc: rank => `+${rank * 3.5}% к урону навыков` },
+  { id: "steel_rhythm", name: "Накат", icon: "bolt", max: 8, stat: "as", classId: "archer", path: "steel", excludes: "steel_tension",
+    desc: rank => `+${(rank * 1.8).toFixed(1)}% к скорости атаки` },
+  { id: "steel_sight", name: "Глазомер", icon: "star", max: 8, stat: "crit", classId: "archer", path: "steel", excludes: "steel_haste",
+    desc: rank => `крит +${rank * 2.5}% от базы` },
+  { id: "steel_haste", name: "Размах", icon: "clock", max: 8, stat: "cooldownPct", classId: "archer", path: "steel", excludes: "steel_sight",
+    desc: rank => `-${(rank * 0.9).toFixed(1)}% к перезарядке скиллов` },
+  { id: "venom_thirst", name: "Кровавая жажда", icon: "drop", max: 8, stat: "lifesteal", classId: "archer", path: "venom", excludes: "venom_torn",
+    desc: rank => `+${(rank * 0.4).toFixed(1)}% к вампиризму` },
+  { id: "venom_torn", name: "Рваные раны", icon: "thorn", max: 8, stat: "armorPen", classId: "archer", path: "venom", excludes: "venom_thirst",
+    desc: rank => `+${(rank * 1.8).toFixed(1)}% пробивания брони` },
+  { id: "venom_ferocity", name: "Свирепость", icon: "fang", max: 8, stat: "critDmg", classId: "archer", path: "venom", excludes: "venom_afflict",
+    desc: rank => `+${rank * 12}% к критическому урону` },
+  { id: "venom_afflict", name: "Гниение", icon: "wisp", max: 8, stat: "dmgPct", classId: "archer", path: "venom", excludes: "venom_ferocity",
+    desc: rank => `+${rank * 2.5}% к общему урону` },
 ];
+
+/** Пары-соперники в ветках: id → id узла, который нельзя взять рядом. */
+export const PASSIVE_EXCLUDES: Record<string, string> = Object.fromEntries(
+  PASSIVES.filter(p => p.excludes).map(p => [p.id, p.excludes as string]));
+
+/**
+ * Цена сброса пассивок золотом. Пока ветка не сдана, очки возвращаются все —
+ * респека «по одной пассивке» нет, иначе исключение узлов превратилось бы в
+ * бесплатную примерку билдов.
+ */
+export const passiveResetCost = (level: number) => 25_000 * Math.max(1, Math.floor(level) || 1);
 
 /* ================= ZONES & MOBS ================= */
 export interface ZoneDef {
@@ -489,13 +627,18 @@ export function fixItemName(item: Item, classId?: ClassId): Item {
 // собственные аффиксы. Поэтому обе шкалы живут отдельно и не заменяют друг друга.
 export const ITEM_PLUS_MAX = 10;
 export const ITEM_PLUS_FLAT_BONUS = 5;
+export const ITEM_PLUS_DEF_BONUS = 7;
 export const ITEM_PLUS_AFFIX_BONUS = 2;
 const ITEM_PLUS_SPARKS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15];
 
 export function plusMult(key: StatKey, plus: number): number {
   const lvl = Math.max(0, Math.min(ITEM_PLUS_MAX, Math.floor(plus) || 0));
   if (lvl === 0) return 1;
-  const bonus = key === "dmg" || key === "hp" || key === "armor" ? ITEM_PLUS_FLAT_BONUS : ITEM_PLUS_AFFIX_BONUS;
+  // Группа защиты точится щедрее плоского урона: заточка предмета — единственный
+  // способ поднять «% к защите», дублей-аффиксов в пуле нет (gear v3).
+  const bonus = key === "dmg" || key === "hp" ? ITEM_PLUS_FLAT_BONUS
+    : key === "armor" || key === "dodge" || key === "block" || key === "defFlat" ? ITEM_PLUS_DEF_BONUS
+      : ITEM_PLUS_AFFIX_BONUS;
   return 1 + (bonus / 100) * lvl;
 }
 
@@ -515,6 +658,8 @@ export const STAT_LABEL: Record<StatKey, string> = {
   crit: "Крит %", critDmg: "Крит. урон %", as: "Скор. атаки %",
   goldPct: "Золото %", xpPct: "Опыт %", luck: "Удача %", regen: "Реген %/с",
   resist: "Сопротивление %", armorPen: "Пробивание брони %", magicPen: "Пробивание магии %",
+  dodge: "Уклонение %", block: "Блок %",
+  defFlat: "Защита", defPct: "Защита %",
 };
 
 /**
@@ -558,7 +703,14 @@ const FLAT_KEYS = new Set<StatKey>(["dmg", "hp", "armor"]);
 export const FLAT_CAP_MARGIN = 2.5;
 const EQUIPMENT_BASES: BaseSlot[] = ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring"];
 const sourceCap = (key: StatKey, ilvl: number, lootDepth?: number) =>
-  Math.max(...EQUIPMENT_BASES.map(base => itemStatRange({ base, ilvl, lootDepth }, key)[1]));
+  Math.max(...EQUIPMENT_BASES.map(base => key === "defFlat"
+    // Без архетипа в источнике defFlat привязан к «броне» — берём потолок по всем трём.
+    ? Math.max(
+        itemStatRange({ base, ilvl, lootDepth, stats: { armor: 1 } }, key)[1],
+        itemStatRange({ base, ilvl, lootDepth, stats: { dodge: 1 } }, key)[1],
+        itemStatRange({ base, ilvl, lootDepth, stats: { block: 1 } }, key)[1],
+      )
+    : itemStatRange({ base, ilvl, lootDepth }, key)[1]));
 
 /** Без явной глубины это максимум кампании; редкость меняет число строк, не их силу. */
 export function affixCapAt(key: StatKey, ilvl: number, _rarity: Rarity = 2, lootDepth?: number): number {
@@ -598,13 +750,31 @@ export function clampItemAffixes(it: Item): Item {
   return next;
 }
 
-export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck: number, uid: number, forceBase?: BaseSlot, lootDepth?: number, rarityCap?: number): Item {
+/* Сухая серия дропов источника: чем дальше от верхней ступени, тем выше luck
+   и тем плотнее редкость; на пределе дроп зажимается на cap − 1, чтобы «ноль
+   дропов за час» не превращался в бессмыслицу. Пределы подобраны под частоту
+   источника: ферма каппит часто, рейд — редкое событие. */
+const PITY_LIMIT_BY_CAP: Record<number, number> = { 2: 40, 3: 12, 4: 25, 5: 6 };
+const PITY_LUCK_PER_DRY = 6;
+const PITY_LUCK_CAP = 60;
+
+/** Предел сухой серии для капа источника; 0 — guarantee для источника нет. */
+export function pityLimit(cap: number): number {
+  return PITY_LIMIT_BY_CAP[cap] ?? 0;
+}
+
+export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck: number, uid: number, forceBase?: BaseSlot, lootDepth?: number, rarityCap?: number, dry = 0): Item {
   const depth = lootDepth === undefined ? undefined : normalizeLootDepth(lootDepth);
   ilvl = depth === undefined ? Math.max(1, Math.min(80, Math.floor(Number.isFinite(ilvl) ? ilvl : 1))) : portalItemLevel(depth);
   // Потолок редкости задаёт источник: вызывающий код передаёт его явно
   // (RARITY_SOURCE_CAP), у Портала потолок свой и берётся из глубины.
   const cap = rarityCap === undefined ? (depth === undefined ? RARITY_SOURCE_CAP.shop : RARITY_SOURCE_CAP.abyss) : rarityCap;
-  const rarity = rollRarity(depth === undefined ? minRarity : Math.max(2, Number.isFinite(minRarity) ? minRarity : 2), luck, cap);
+  const min = depth === undefined ? minRarity : Math.max(2, Number.isFinite(minRarity) ? minRarity : 2);
+  const limit = pityLimit(cap);
+  const streak = Number.isFinite(dry) ? Math.max(0, Math.floor(dry)) : 0;
+  const rarity = limit && streak >= limit
+    ? (Math.max(min, cap - 1) as Rarity)
+    : rollRarity(min, luck + Math.min(PITY_LUCK_CAP, streak * PITY_LUCK_PER_DRY), cap);
   const base = forceBase ?? EQUIPMENT_BASES[Math.floor(Math.random() * EQUIPMENT_BASES.length)];
   const stats = rollEquipmentStats(base, rarity, ilvl, classId, depth);
   const names = BASE_NAMES[base];
@@ -645,9 +815,6 @@ export const DUEL_NAMES = [
   "Тёмный Олег", "Инквизитор Булка", "Паладин Штифт", "Жнец-стажёр",
   "Королева Слизней", "Гном-переросток", "Мастер Меча (самоучка)", "Тень Утюга",
 ];
-export const mmrRank = (mmr: number) =>
-  mmr < 900 ? "Новичок" : mmr < 1150 ? "Боец" : mmr < 1400 ? "Гладиатор" :
-  mmr < 1650 ? "Чемпион" : mmr < 1900 ? "Мастер" : "Легенда Бездны";
 export const DUEL_TOKENS_START = 3;
 export const DUEL_TOKENS_MAX = 10;
 
@@ -1326,6 +1493,20 @@ export const AUTO_CAST_MULT = 0.6;
  * экономики, а не анимации.
  */
 export const SKILL_GCD = 0.25;
+/**
+ * Замок после того, как игрок применил активный навык, сек. Следующий активный
+ * выйдет не раньше, чем через 1.5 с: и следующий тап, и авто-каст движка. Ротация
+ * становится чередой решений вместо стрим-клика, а числа расходятся так, что
+ * видно, чем именно умер враг. Пассивные проки под замок не попадают — у них нет
+ * кнопки и нет кулдауна.
+ *
+ * Отдельный от SKILL_GCD, потому что 1.5 с на всю автоматическую ротацию — это
+ * нерф кривой Портала: замер tools/procdummy по груше даёт −3% фермы, а тесты
+ * баланса теряют волну на глубине 5 и чистую победу «Пепельных часов». Пауза
+ * между СВОИМИ применениями — то, что просил игрок; платит он за неё пропуском
+ * авто-каста, а не уроном билда.
+ */
+export const SKILL_TAP_LOCK = 1.5;
 /** Матожидание одного урона от шанса и силы крита (крит +50% × сила 50% → 1.25). */
 export function critExpect(crit: number, critDmg: number): number {
   return 1 + Math.max(0, crit) / 100 * Math.max(0, critDmg / 100 - 1);
@@ -1641,6 +1822,11 @@ export const RESOURCES: ResourceDef[] = [
   { key: "stone_epic", name: "Эпический камень", icon: "🪨", color: "#a855f7" },
   { key: "stone_legendary", name: "Легендарный камень", icon: "🪨", color: "#f0b429" },
   { key: "voidspark", name: "Искра Пустоты", icon: "✨", color: "#c084fc" },
+  // Печати архетипов: валюта смены защиты броневой вещи. В зонах не лежат —
+  // их несёт только босс своего контента (см. DEFENCE_SIGILS).
+  { key: "sigil_iron", name: "Печать Стали", icon: "⚙️", color: "#aab4c2" },
+  { key: "sigil_wind", name: "Печать Ветра", icon: "🪶", color: "#7fe8c8" },
+  { key: "sigil_oath", name: "Печать Обета", icon: "🛡️", color: "#f0b429" },
 ];
 export const RESOURCE_ICON: Record<string, string> = Object.fromEntries(RESOURCES.map(r => [r.key, r.icon]));
 
@@ -1675,7 +1861,7 @@ export const ZONE_RESOURCES: Record<number, string[]> = {
 export interface CraftRecipe {
   id: string; name: string; icon: string; desc: string;
   mats: { type: string; amount: number }[];
-  result: { kind: "potion" | "gold" | "gem" | "item" | "stone" | "rune"; value?: number; minRarity?: number; ilvlBonus?: number };
+  result: { kind: "potion" | "gold" | "gem" | "stone" | "rune"; value?: number };
 }
 export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: "c_potion", name: "Настой бодрости", icon: "🧪", desc: "Сварить 1 зелье (45% HP)", mats: [{ type: "herb", amount: 5 }], result: { kind: "potion", value: 1 } },
@@ -1685,8 +1871,6 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
   { id: "c_stone2", name: "Редкий камень", icon: "🪨", desc: "Крафт редкого камня заточки (60%)", mats: [{ type: "ore", amount: 30 }, { type: "gem", amount: 10 }], result: { kind: "stone", value: 2 } },
   { id: "c_gold", name: "Меняла", icon: "💰", desc: "Обменять ресурсы на 500 золота", mats: [{ type: "wood", amount: 15 }, { type: "leather", amount: 10 }], result: { kind: "gold", value: 500 } },
   { id: "c_gem", name: "Кристальная крошка", icon: "💎", desc: "Выжать 5 кристаллов из самоцветов", mats: [{ type: "gem", amount: 10 }, { type: "crystal", amount: 10 }], result: { kind: "gem", value: 5 } },
-  { id: "c_item", name: "Кузня предков", icon: "⚒️", desc: "Выковать предмет (редкий+) под выбранный слот", mats: [{ type: "ore", amount: 25 }, { type: "crystal", amount: 15 }, { type: "essence", amount: 10 }], result: { kind: "item", minRarity: 2, ilvlBonus: 5 } },
-  { id: "c_legend", name: "Легендарная кузня", icon: "⚔️", desc: "Гарантированно выковать легендарный предмет под выбранный слот", mats: [{ type: "gem", amount: 20 }, { type: "darkmatter", amount: 15 }, { type: "essence", amount: 20 }], result: { kind: "item", minRarity: 4, ilvlBonus: 8 } },
 ];
 
 /* ================= ЭКСПЕДИЦИЯ (эндгейм под руны) ================= */
@@ -1738,6 +1922,83 @@ export const EXPEDITION_RUNE_RECIPES: CraftRecipe[] = EXPEDITION_TIERS.map(t => 
   mats: t.runeCost,
   result: { kind: "rune" as const, value: t.tier },
 }));
+
+/* ================= ПЕЧАТИ АРХЕТИПОВ: СМЕНА ЗАЩИТЫ ВЕЩИ =================
+ * Переливка — это смена работы предмета (броня режет физический урон, уклонение
+ * снимает удар целиком, блок половинит любой), а не покупная мощность: по замеру
+ * tools/swappreview.ts одна вещь двигает снижение сетом в среднем на 3.5 п.п.
+ * Награда — диверсификация: смешанный держит лучше чистого (глубина 20: 44.9%
+ * против 27.2/39.5/39.3, потому что броня живёт только против физики). Цена
+ * собрана из трёх разных веток контента: печати несёт босс своего данжа,
+ * ресурсы — из трёх разных поясов зон, золото растёт с редкостью и глубиной
+ * вещи. «Пошёл да поменял» здесь не работает.
+ */
+export type SigilSource = "portal" | "exp" | "raid";
+
+export interface DefenceSigil {
+  key: string; name: string; icon: string;
+  /** Цвет темы панели: подставляется в рамку и подложку плитки архетипа. */
+  color: string;
+  /** Архетип, который эта печать ставит на вещь. */
+  to: DefKey;
+  source: SigilSource;
+  /** Где именно её оставляют — текст подсказки и теста на удачу. */
+  sourceName: string;
+  /** Шанс с одного убитого босса источника. */
+  chance: number;
+}
+
+export const DEFENCE_SIGILS: DefenceSigil[] = [
+  { key: "sigil_iron", name: "Печать Стали", icon: "⚙️", color: "#aab4c2", to: "armor", source: "portal", sourceName: "главари Портала Бездны", chance: 0.32 },
+  { key: "sigil_wind", name: "Печать Ветра", icon: "🪶", color: "#7fe8c8", to: "dodge", source: "exp", sourceName: "боссы Экспедиции", chance: 0.32 },
+  { key: "sigil_oath", name: "Печать Обета", icon: "🛡️", color: "#f0b429", to: "block", source: "raid", sourceName: "походные главари и босс ГВ", chance: 0.32 },
+];
+
+/** Как архетип называют игроку: это работа вещи, а не имя стата с единицей. */
+export const ARCHETYPE_LABEL: Record<DefKey, string> = { armor: "Броня", dodge: "Уклонение", block: "Блок" };
+
+export const SIGIL_BY_TARGET: Record<DefKey, DefenceSigil> = DEFENCE_SIGILS.reduce(
+  (acc, s) => ({ ...acc, [s.to]: s }), {}) as Record<DefKey, DefenceSigil>;
+
+/** Столько боссов источника подряд без дропа — и следующая печать гарантирована. */
+export const SIGIL_PITY = 8;
+
+/** Цена свопа: печати дорожают по номеру смены на этой вещи (1 → 3 → 6). */
+export const SWAP_SIGIL_STEPS = [1, 3, 6];
+/** Расходники расковки: три пояса зон — низ (кожа), середина (кристалл), верх (тёмная материя). */
+export const SWAP_MATERIALS: { type: string; base: number }[] = [
+  { type: "leather", base: 10 },
+  { type: "crystal", base: 8 },
+  { type: "darkmatter", base: 4 },
+];
+export const SWAP_GOLD_BASE = 1200;
+
+/** Пояс вещи 1..4: у порталного лута это тир глубины, у остального — ilvl. */
+export function swapBand(item: Pick<Item, "ilvl" | "lootDepth">): number {
+  return item.lootDepth !== undefined ? lootTier(item.lootDepth)
+    : 1 + Math.min(3, Math.floor((Math.max(1, Math.floor(item.ilvl || 1)) - 1) / 24));
+}
+
+export interface SwapCost {
+  sigil: { key: string; amount: number };
+  mats: { type: string; amount: number }[];
+  gold: number;
+}
+
+/**
+ * Что стоит перевести вещь в архетип `to`. `swaps` — сколько раз её уже
+ * переводили, дальше цена растёт и по числу смен, и по поясу предмета.
+ */
+export function swapCost(item: Item, to: DefKey, swaps = item.swaps ?? 0): SwapCost {
+  const step = Math.min(Math.max(0, Math.floor(swaps) || 0), SWAP_SIGIL_STEPS.length - 1);
+  const band = swapBand(item);
+  const rarity = Math.min(5, Math.max(0, Math.floor(item.rarity) || 0));
+  return {
+    sigil: { key: SIGIL_BY_TARGET[to].key, amount: SWAP_SIGIL_STEPS[step] },
+    mats: SWAP_MATERIALS.map(m => ({ type: m.type, amount: Math.ceil(m.base * (1 + 0.5 * (band - 1)) * (1 + step)) })),
+    gold: SWAP_GOLD_BASE * band * (1 + rarity) * (1 + step),
+  };
+}
 
 /* ================= РОГАЛИК: АЛТАРЬ (МЕТА) ================= */
 export interface MetaDef {

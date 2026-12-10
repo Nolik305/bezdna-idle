@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseSlot, Item, Rarity, StatKey } from "./types";
 import {
-  GEAR_VERSION, UNIQUE_ITEMS, itemStatRange, lootTier, migrateEquipment, normalizeEquipment,
-  normalizeLootDepth, portalItemLevel, rollEquipmentStats, uniqueDefinition,
+  GEAR_VERSION, UNIQUE_ITEMS, itemDefenseKey, itemStatRange, lootTier, migrateEquipment, normalizeEquipment,
+  normalizeLootDepth, portalItemLevel, rollEquipmentStats, statPrecision, uniqueDefinition,
 } from "./equipment";
 import {
   AFFIX_CAP, SKILLS, SKILL_ENHANCE_CAP, SKILL_ENHANCE_CHANCE, SKILL_ENHANCE_COST,
@@ -16,7 +16,8 @@ const bases: BaseSlot[] = ["weapon", "helm", "amulet", "armor", "gloves", "boots
 const signature: Record<BaseSlot, StatKey> = {
   weapon: "dmg", helm: "hp", amulet: "critDmg", armor: "armor", gloves: "crit", boots: "armor", ring: "dmgPct",
 };
-const keys: StatKey[] = ["dmg", "dmgPct", "hp", "hpPct", "armor", "crit", "critDmg", "as", "goldPct", "xpPct", "luck", "regen", "resist", "armorPen", "magicPen"];
+const keys: StatKey[] = ["dmg", "dmgPct", "hp", "hpPct", "armor", "crit", "critDmg", "as", "goldPct", "xpPct", "luck", "regen", "resist", "armorPen", "magicPen", "dodge", "block", "defFlat", "defPct"];
+const ARMOUR: BaseSlot[] = ["helm", "armor", "boots"];
 const gear = (overrides: Partial<Item> = {}): Item => ({
   uid: 7, base: "weapon", name: "Test", rarity: 4, ilvl: 100, lootDepth: 1,
   stats: { dmg: 90 }, sell: 20, gearVersion: GEAR_VERSION, ...overrides,
@@ -30,7 +31,9 @@ function seeded(seed: number) {
 }
 function assertBounded(item: Item) {
   expect(Object.keys(item.stats).length).toBeLessThanOrEqual(1 + Math.min(4, item.rarity));
-  expect(item.stats[signature[item.base]]).toBeGreaterThan(0);
+  // gear v3: у броневого слота база — архетип (armor|dodge|block), а не фиксированный стат.
+  const def = itemDefenseKey(item);
+  expect(item.stats[def ?? signature[item.base]]).toBeGreaterThan(0);
   for (const [raw, value] of Object.entries(item.stats)) {
     const key = raw as StatKey;
     const [lo, hi] = itemStatRange(item, key);
@@ -64,7 +67,7 @@ describe("equipment source ranges", () => {
 
   it.each([
     ["weapon", "dmg", [[80, 120], [120, 175], [175, 245], [245, 340]]],
-    ["armor", "armor", [[50, 75], [75, 110], [110, 160], [160, 220]]],
+    ["armor", "armor", [[45, 65], [66, 92], [89, 124], [116, 153]]],
     ["armor", "hp", [[200, 300], [300, 450], [450, 650], [650, 900]]],
   ] as const)("bounds %s %s by its tier AND within-block depth", (base, key, ranges) => {
     for (let depth = 1; depth <= 20; depth++) {
@@ -99,7 +102,7 @@ describe("equipment source ranges", () => {
     expect(itemStatRange({ base: "weapon", ilvl: 80 }, "dmg")).toEqual([45, 75]);
     for (const ilvl of [80, 100, 195, 400, 1e9]) {
       expect(itemStatRange({ base: "weapon", ilvl }, "dmg")).toEqual([45, 75]);
-      expect(itemStatRange({ base: "armor", ilvl }, "armor")).toEqual([30, 48]);
+      expect(itemStatRange({ base: "armor", ilvl }, "armor")).toEqual([36, 58]);
       expect(itemStatRange({ base: "armor", ilvl }, "hp")).toEqual([120, 190]);
     }
     const middle = itemStatRange({ base: "weapon", ilvl: 40 }, "dmg");
@@ -143,20 +146,39 @@ describe("independent equipment rolls", () => {
     }
   });
 
-  it("independently rolls affix quality and has defensive and both penetration choices on every slot", () => {
+  it("independently rolls affix quality; armour rolls a defence archetype, pen lives off-armor", () => {
     vi.spyOn(Math, "random").mockImplementation(seeded(722));
     for (const base of bases) {
       const seen = new Set<string>();
       const qualities = new Set<number>();
+      const archetypes = new Set<string>();
       for (let i = 0; i < 150; i++) {
         const stats = rollEquipmentStats(base, 4, 100, "mage", 5);
         for (const [key, value] of Object.entries(stats)) {
           seen.add(key);
-          const [lo, hi] = itemStatRange({ base, ilvl: 100, lootDepth: 5 }, key as StatKey);
+          const [lo, hi] = itemStatRange({ base, ilvl: 100, lootDepth: 5, stats }, key as StatKey);
           qualities.add(Math.round((value! - lo) / (hi - lo) * 100));
         }
+        const def = itemDefenseKey({ base, stats });
+        if (def) archetypes.add(def);
       }
-      for (const key of [signature[base], "resist", "armorPen", "magicPen"]) expect(seen.has(key)).toBe(true);
+      if (ARMOUR.includes(base)) {
+        // Три архетипа обязаны выпадать, а база защиты — присутствовать на каждом предмете.
+        expect([...archetypes].sort()).toEqual(["armor", "block", "dodge"]);
+        expect(seen.has("resist")).toBe(true);
+        expect(seen.has("defPct")).toBe(true);
+        expect(seen.has("armorPen")).toBe(false);
+        expect(seen.has("magicPen")).toBe(false);
+        expect(seen.has("as")).toBe(false);
+      } else {
+        expect(seen.has(signature[base])).toBe(true);
+        expect(seen.has("resist")).toBe(base !== "weapon");
+        if (base === "weapon" || base === "amulet" || base === "ring") {
+          expect(seen.has("armorPen")).toBe(true);
+          expect(seen.has("magicPen")).toBe(true);
+        }
+        expect(itemDefenseKey({ base, stats: {} })).toBeNull();
+      }
       expect(qualities.size).toBeGreaterThan(20);
       expect(seen.has("dmg")).toBe(base === "weapon");
     }
@@ -169,13 +191,29 @@ describe("independent equipment rolls", () => {
       for (const base of bases) for (let depth = 1; depth <= 20; depth++) {
         const stats = rollEquipmentStats(base, 4, 1e9, "mage", depth);
         for (const [raw, value] of Object.entries(stats)) {
-          const range = itemStatRange({ base, ilvl: 1e9, lootDepth: depth }, raw as StatKey);
-          const p = ["dmg", "hp", "armor"].includes(raw) ? 1 : 100;
+          const range = itemStatRange({ base, ilvl: 1e9, lootDepth: depth, stats }, raw as StatKey);
+          const p = statPrecision(raw as StatKey);
           const endpoint = roll === 0 ? Math.ceil(range[0] * p - 1e-8) / p : Math.floor(range[1] * p + 1e-8) / p;
           expect(value).toBeCloseTo(endpoint, 8);
         }
       }
     }
+  });
+
+  it("уклонение и блок не схлопнуты в пару ступеней", () => {
+    // Процентный ряд 6–7,2 целым шагом давал две ступени: лут не различался, а
+    // переливка архетипа роняла квантиль ролла до 45 п.п. (tools/grainprobe.ts).
+    const random = vi.spyOn(Math, "random").mockImplementation(seeded(404));
+    for (const key of ["dodge", "block"] as StatKey[]) {
+      const vals = new Set<number>();
+      for (let i = 0; i < 1500; i++) {
+        const stats = rollEquipmentStats("helm", 4, 40, "mage", 11);
+        const value = stats[key];
+        if (typeof value === "number") vals.add(value);
+      }
+      expect(vals.size).toBeGreaterThanOrEqual(8);
+    }
+    random.mockRestore();
   });
 
   it("ignores old rarity multipliers and server stat overrides", () => {
@@ -278,13 +316,32 @@ describe("normalization and migration", () => {
     expect(migrateEquipment(capped)).toBe(capped);
   });
 
+  it("переводит вещи gear v3 в v4 по проценту ролла, а не обрезкой по новому потолку", () => {
+    const top = gear({ gearVersion: 3, base: "armor", ilvl: 1, lootDepth: 20, stats: { armor: 220, defFlat: 110, defPct: 60 } });
+    const migrated = migrateEquipment(top);
+    expect(migrated.gearVersion).toBe(GEAR_VERSION);
+    // Вершина старого диапазона = вершина нового: качество ролла не потеряно.
+    expect(migrated.stats.armor).toBeCloseTo(itemStatRange(migrated, "armor")[1], 0);
+    expect(migrated.stats.armor!).toBeLessThan(220);
+    const flat = itemStatRange(migrated, "defFlat");
+    expect(migrated.stats.defFlat!).toBeGreaterThanOrEqual(flat[0]);
+    expect(migrated.stats.defFlat!).toBeLessThanOrEqual(flat[1]);
+
+    const mid = migrateEquipment(gear({ gearVersion: 3, base: "boots", ilvl: 1, lootDepth: 8, stats: { dodge: 7, defFlat: 7 } }));
+    const [mlo, mhi] = itemStatRange(mid, "dodge");
+    expect(mid.stats.dodge!).toBeGreaterThanOrEqual(mlo);
+    expect(mid.stats.dodge!).toBeLessThanOrEqual(mhi);
+    // 7 из старого [6; 7.2] — это 83% ролла, в новом [5; 6.2] те же 83%.
+    expect(mid.stats.dodge!).toBeCloseTo(6, 0);
+  });
+
   it("keeps old nonabyss at ilvl80 and unknown/inflated rolls at deterministic midquality", () => {
     const old = gear({ gearVersion: undefined, base: "armor", lootDepth: undefined, ilvl: 1e9,
       stats: { armor: 1e12, hp: 1e12, dmg: 1e12, resist: 12 } });
     const migrated = migrateEquipment(old);
     expect(migrated.ilvl).toBe(80);
     expect(migrated).not.toHaveProperty("lootDepth");
-    expect(migrated.stats.armor).toBe(39);
+    expect(migrated.stats.armor).toBe(47);
     expect(migrated.stats.hp).toBe(155);
     expect(migrated.stats.dmg).toBeUndefined();
     expect(migrateEquipment(migrated)).toBe(migrated);
@@ -398,10 +455,15 @@ describe("data integration", () => {
 });
 
 describe("skill foundation", () => {
-  it("exports enhancement constants and preserves the old skill cost", () => {
+  it("exports enhancement constants and prices a capped skill at five million", () => {
     expect([SKILL_LEVEL_CAP, SKILL_ENHANCE_COST, SKILL_ENHANCE_CHANCE, SKILL_ENHANCE_CAP, SKILL_ENHANCE_STEP])
       .toEqual([20, 500, 0.15, 10, 0.02]);
-    for (const rank of [1, 10, 20, 30]) expect(skillCost(rank)).toBe(Math.round(70 * 1.32 ** Math.max(0, rank - 1)));
+    for (const rank of [1, 10, 20, 30]) expect(skillCost(rank)).toBe(Math.round(60 * rank ** 2 * 1.28 ** Math.max(0, rank - 1)));
+    // Цена капа — контракт, а не побочный эффект кривой: пять миллионов на один
+    // навык, иначе прокачка превращается в клик, а не в выбор, куда лить золото.
+    const toCap = Array.from({ length: SKILL_LEVEL_CAP - 1 }, (_, i) => skillCost(i + 1)).reduce((a, b) => a + b, 0);
+    expect(toCap).toBeGreaterThanOrEqual(5_000_000);
+    expect(toCap).toBeLessThan(10_000_000);
   });
 
   it("divides each direct multiplier by three and caps ranks", () => {

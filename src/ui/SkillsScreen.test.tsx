@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SkillsScreen } from "./SkillsScreen";
 import { useGame } from "../game/useGame";
 import { getStats, newGame } from "../game/logic";
-import { skillsFor } from "../game/data";
+import { procsFor, skillsFor } from "../game/data";
 
 vi.mock("../game/useGame", () => ({ useGame: vi.fn() }));
 let context: ReturnType<typeof useGame>;
@@ -62,7 +62,10 @@ describe("SkillsScreen crystal enhancements", () => {
   it.each(["pyro", "cryo"] as const)("показывает эксклюзивы пути %s в своём наборе", path => {
     context.s.path = path;
     const html = renderToStaticMarkup(<SkillsScreen />);
-    expect(buttons(html)).toHaveLength(skillsFor("mage", path).length);
+    // Карточка прока тоже стоит ранг и усиление, поэтому кнопок больше, чем
+    // активных навыков: три кнопки ротации плюс два прока пути.
+    expect(buttons(html)).toHaveLength(skillsFor("mage", path).length + procsFor("mage", path).length);
+    expect(procsFor("mage", path).length).toBe(2);
     expect(html).toContain(path === "pyro" ? "Жаровня" : "Град сосулек");
     expect(html).toContain("путь");
     if (path === "pyro") expect(html).not.toContain("Лёд на");

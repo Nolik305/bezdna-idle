@@ -202,6 +202,7 @@ function botFighter(bot: DevBot): SimFighter {
     critDmg: base.critDmg + roll * 0.5,
     lifesteal: cap(base.lifesteal + roll * 0.03, 0.5),
     dodge: cap(base.dodge + roll * 0.04, 0.45),
+    block: cap((base.block ?? 0) + roll * 0.04, 0.45),
     armor: Math.round(base.armor * (0.8 + roll * 0.6)),
     resist: cap(base.resist + roll * 0.04, 0.7),
     armorPen: base.armorPen + roll * 0.08,

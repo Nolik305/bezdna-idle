@@ -4,7 +4,7 @@
  * Сервер — единственный авторитетный источник истины для финальных статов.
  */
 import { getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach } from "../src/game/logic.ts";
-import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
+import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, PASSIVE_EXCLUDES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
 import type { GameState, Item } from "../src/game/types.ts";
 import { getBalance } from "../src/game/balanceConfig.ts";
 
@@ -342,6 +342,16 @@ export function auditProgress(incoming: GameState, prev: GameState | null, windo
   for (const [id, raw] of Object.entries(incoming.passives || {})) {
     const cap = maxRank[id] ?? 0;
     if (Number(raw) > cap) { fix.push(`passive ${id} ${String(raw)}→${cap}`); incoming.passives[id] = cap; }
+  }
+  // Узлы ветки вытесняют друг друга: пара живых узлов = самовольно взятый
+  // респека-обход, поэтому остаётся только более прокачанный из пары.
+  for (const [id, rival] of Object.entries(PASSIVE_EXCLUDES)) {
+    if (!incoming.passives || (incoming.passives[id] || 0) <= 0) continue;
+    if ((incoming.passives[rival] || 0) <= 0) continue;
+    const keep = (incoming.passives[id] || 0) >= (incoming.passives[rival] || 0) ? id : rival;
+    const drop = keep === id ? rival : id;
+    fix.push(`passive ${drop} исключён парой ${keep}`);
+    incoming.passives[drop] = 0;
   }
 
   // Предметы: сервер раньше сверял только длину рюкзака, а `dmg: 1e12` в слоте

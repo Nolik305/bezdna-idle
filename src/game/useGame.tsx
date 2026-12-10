@@ -25,10 +25,11 @@ function vkUserIdFrom(params?: string): number | undefined {
 // фарм (TICK) по-прежнему сохраняется по таймеру.
 const KEY_SYNC_ACTIONS = new Set<string>([
   "CHOOSE_CLASS", "BUY_SHOP", "BUY_OFFER", "SHOP_REFRESH", "UPGRADE_ITEM", "LEVEL_SKILL", "LEVEL_PASSIVE",
+  "RESET_PASSIVES",
   "CLAIM_QUEST", "CLAIM_DAILY", "CLAIM_WEEKLY", "CLAIM_ACH", "CLAIM_ACTIVITY",
   "CLAIM_SEASON_TIER", "CLAIM_AD", "ONLINE_CLAIM",
   "UPGRADE_SLOT", "BUY_VIP", "BUY_RUN_MOD", "BUY_GODSTONE", "UP_GODSTONE",
-  "DUEL_RANK_CLAIM", "CRAFT", "CRAFT_SLOT", "RESET",
+  "DUEL_RANK_CLAIM", "DUEL_RESOLVED", "INBOX_ADD", "CRAFT", "RESET",
   "EQUIP", "UNEQUIP", "SELL", "SELL_JUNK", "SUMMON_BOSS", "START_RUN",
   "PET_STAR_UP", "PRESTIGE_DO", "PRESTIGE_BUY_BONUS", "PRESTIGE_BUY_TALENT",
   // Всё, что стоит или приносит вечную валюту, тоже пушим сразу: раньше эти

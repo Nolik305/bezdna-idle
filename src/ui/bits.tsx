@@ -4,7 +4,7 @@ import { RARITY, STAT_LABEL, SLOT_INFO } from "../game/data";
 import { itemSprite } from "../game/sprites";
 import type { Item, Slot, StatKey } from "../game/types";
 import type { ChatMessage } from "../platform/vk";
-import { GEAR_VERSION, itemStatRange, lootTier, uniqueDefinition } from "../game/equipment";
+import { GEAR_VERSION, itemDefenseKey, itemStatRange, lootTier, uniqueDefinition } from "../game/equipment";
 import type { SkillDef } from "../game/data";
 
 /* ================= ICONS ================= */
@@ -257,10 +257,17 @@ export const rarColor = (r: number) => RARITY[r]?.color ?? "#9aa4b2";
 
 const statNumber = (value: number) => value.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
 
+/** В строке формулы защиты суффикс «%» из общей таблицы меток только мешает. */
+const DEF_NAME: Partial<Record<StatKey, string>> = { armor: "Броня", dodge: "Уклонение", block: "Блок" };
+
 /** Подробности общие для рюкзака и надетых вещей; диапазоны не загромождают список. */
 export function ItemDetails({ it }: { it: Item }) {
   const unique = uniqueDefinition(it);
   const hasRanges = it.gearVersion === GEAR_VERSION && !it.isTool;
+  const defKey = itemDefenseKey(it);
+  const defFlat = defKey ? it.stats?.defFlat ?? 0 : 0;
+  const defPct = defKey ? it.stats?.defPct ?? 0 : 0;
+  const defTotal = defKey ? ((it.stats?.[defKey] ?? 0) + defFlat) * (1 + defPct / 100) : 0;
   return (
     <div className="mt-2.5 space-y-2.5">
       {!it.isTool && (
@@ -286,6 +293,15 @@ export function ItemDetails({ it }: { it: Item }) {
           );
         })}
       </div>
+      {defKey && (defFlat > 0 || defPct > 0) && (
+        <div className="rounded-lg border border-line/60 bg-abyss/60 px-2.5 py-2 text-[10px] text-dim">
+          {DEF_NAME[defKey] ?? defKey}: ({statNumber(it.stats?.[defKey] ?? 0)}{defFlat > 0 && <> + {statNumber(defFlat)}</>})
+          {defPct > 0 && <> × (1 + {statNumber(defPct)}%)</>}
+          {" = "}
+          <b className="text-mana">{statNumber(defTotal)}</b>
+          <p className="text-[9px] mt-1">База защиты предмета; заточка и «+» множат её целиком.</p>
+        </div>
+      )}
       {(["resist", "armorPen", "magicPen"] as StatKey[]).some(key => it.stats?.[key] !== undefined) && (
         <p className="text-[9px] text-dim">Сопротивление и пробивание прибавляются в процентных пунктах.</p>
       )}

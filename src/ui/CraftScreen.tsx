@@ -1,34 +1,16 @@
-import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { RESOURCES, RESOURCE_ICON, CRAFT_RECIPES, CRAFT_GEM_DAILY_CAP, EXPEDITION_RUNE_RECIPES, ZONE_RESOURCES, RARITY, SLOT_INFO, type CraftRecipe } from "../game/data";
-import { fmt, SLOTS, todayStr } from "../game/logic";
-import { Icon, SectionTitle } from "./bits";
+import { RESOURCES, RESOURCE_ICON, CRAFT_RECIPES, CRAFT_GEM_DAILY_CAP, EXPEDITION_RUNE_RECIPES, ZONE_RESOURCES, type CraftRecipe } from "../game/data";
+import { fmt, todayStr } from "../game/logic";
+import { SectionTitle } from "./bits";
 import { AdButton } from "./AdButton";
-import { slotItemSprite } from "../game/sprites";
-import type { Slot, BaseSlot } from "../game/types";
-
-// Отображение слота: ring1/ring2 показываем как "Кольцо".
-function slotDisp(sl: Slot): { n: string; icon: string } {
-  if (sl === "ring1" || sl === "ring2") return SLOT_INFO.ring;
-  return SLOT_INFO[sl];
-}
-
-function slotBase(sl: Slot): BaseSlot {
-  return sl === "ring1" || sl === "ring2" ? "ring" : (sl as BaseSlot);
-}
 
 function RecipeCard({ r }: { r: CraftRecipe }) {
   const { s, d } = useGame();
-  const [slot, setSlot] = useState<Slot>("weapon");
   const miss = r.mats.find(m => (s.resources[m.type] || 0) < m.amount);
-  const isSlotRecipe = r.result.kind === "item"; // только ковка требует выбор слота
   const isGemRecipe = r.result.kind === "gem";
   const gemRemaining = Math.max(0, CRAFT_GEM_DAILY_CAP - (s.daily.date === todayStr() ? s.daily.craftGems || 0 : 0));
   const disabled = !!miss || (isGemRecipe && (r.result.value ?? 0) > gemRemaining);
-  const craft = () => {
-    if (isSlotRecipe) d({ type: "CRAFT_SLOT", id: r.id, slot });
-    else d({ type: "CRAFT", id: r.id });
-  };
+  const craft = () => d({ type: "CRAFT", id: r.id });
   return (
     <div className={`bg-abyss/60 border rounded-xl p-3 ${disabled ? "border-line/60" : "border-gold/40"}`}
       style={!disabled ? { boxShadow: "0 0 14px rgba(240,180,41,0.12)" } : undefined}>
@@ -57,29 +39,7 @@ function RecipeCard({ r }: { r: CraftRecipe }) {
             </span>
           );
         })}
-        {r.result.kind === "item" && (r.result.minRarity ?? 0) > 0 && (
-          <span className="text-[9px] px-2 py-0.5 rounded-md border border-line/60 flex items-center gap-1"
-            style={{ color: RARITY[r.result.minRarity!].color }}>
-            {RARITY[r.result.minRarity!].name}+
-          </span>
-        )}
       </div>
-      {isSlotRecipe && (
-        <div className="mt-2">
-          <div className="text-[9px] text-dim mb-1">Слот для ковки:</div>
-          <div className="flex flex-wrap gap-1">
-            {SLOTS.map(sl => {
-              const sd = slotDisp(sl);
-              return (
-                <button key={sl} onClick={() => setSlot(sl)}
-                  className={`px-2 py-1 rounded-md border text-[9px] transition flex items-center gap-1 ${slot === sl ? "bg-gold/15 border-gold/50 text-gold" : "border-line/60 text-dim hover:text-fog"}`}>
-                  <img src={slotItemSprite(slotBase(sl), 3)} className="w-4 h-4 object-contain" draggable={false} />{sd.n}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -98,9 +98,10 @@ describe("модерация: баны и их история", () => {
   });
 
   it("список модераторов", async () => {
-    const db = fakeDb([{ re: /FROM moderators m/, rows: [{ vk_user_id: 5, created_at: iso(-100), first_name: "М", last_name: null, avatar_url: "a" }] }]);
+    const joined = iso(-100);
+    const db = fakeDb([{ re: /FROM moderators m/, rows: [{ vk_user_id: 5, created_at: joined, first_name: "М", last_name: null, avatar_url: "a" }] }]);
     expect(await listModerators(db)).toEqual([
-      { vk_user_id: 5, name: "М", avatar_url: "a", created_at: new Date(iso(-100)).getTime() },
+      { vk_user_id: 5, name: "М", avatar_url: "a", created_at: new Date(joined).getTime() },
     ]);
   });
 });

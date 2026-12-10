@@ -45,6 +45,40 @@ ALTER TABLE players ADD COLUMN IF NOT EXISTS heal_claims_today INTEGER NOT NULL 
 ALTER TABLE players ADD COLUMN IF NOT EXISTS activity_claim_date DATE;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS activity_claim_day INTEGER NOT NULL DEFAULT 0;
 
+-- Рейтинг арены. Калибровка и серия живут на строке аккаунта, а не в сейве:
+-- иначе игрок переподписывает блоб и получает новые «первые бои сезона» с
+-- увеличенным шагом K, либо сбрасывает серию поражений.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS placement_left INTEGER NOT NULL DEFAULT 4;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS streak INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS best_streak INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS last_duel_at TIMESTAMPTZ;
+-- Итоговое место прошлого сезона: выдаётся один раз при rollover и не меняется,
+-- пока сезон не сменился снова.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS season_place INTEGER;
+-- Сколько дней спада уже списано с текущего простоя. Без счётчика каждый вход в
+-- арену снимал бы полную сумму за весь период молчания.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS decay_days INTEGER NOT NULL DEFAULT 0;
+
+-- Журнал рейтинговых боёв: история MMR, лимит реваншей и суточный потолок.
+-- In-memory счётчики переживают рестарт PM2 плохо, а этот же потолок печатает
+-- награду — поэтому считаем по строкам, а не по памяти процесса.
+CREATE TABLE IF NOT EXISTS duel_history (
+  id BIGSERIAL PRIMARY KEY,
+  vk_user_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  season TEXT NOT NULL,
+  opponent_id BIGINT NOT NULL,
+  won BOOLEAN NOT NULL,
+  mmr_before INTEGER NOT NULL,
+  mmr_after INTEGER NOT NULL,
+  delta INTEGER NOT NULL,
+  sim_version INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS duel_history_player_idx ON duel_history (vk_user_id, id DESC);
+CREATE INDEX IF NOT EXISTS duel_history_recent_idx ON duel_history (vk_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS players_season_best_idx ON players (season_best_mmr DESC, updated_at ASC);
+
 CREATE TABLE IF NOT EXISTS reward_events (
   event_id UUID PRIMARY KEY,
   vk_user_id BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,

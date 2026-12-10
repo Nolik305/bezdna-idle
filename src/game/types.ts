@@ -1,3 +1,5 @@
+import type { SimFighter, SimResult } from "./duelSim";
+
 export type ClassId = "mage" | "archer";
 
 export type BaseSlot = "weapon" | "helm" | "amulet" | "armor" | "gloves" | "boots" | "ring";
@@ -8,7 +10,10 @@ export type DamageType = "physical" | "magic";
 
 export type StatKey =
   | "dmg" | "dmgPct" | "hp" | "hpPct" | "armor" | "crit" | "critDmg"
-  | "as" | "goldPct" | "xpPct" | "luck" | "regen" | "resist" | "armorPen" | "magicPen";
+  | "as" | "goldPct" | "xpPct" | "luck" | "regen" | "resist" | "armorPen" | "magicPen"
+  // Защита броневых слотов (gear v3): база архетипа — armor|dodge|block,
+  // плоский и процентный аффиксы умножают вклад своего предмета.
+  | "dodge" | "block" | "defFlat" | "defPct";
 
 export interface Item {
   uid: number;
@@ -25,6 +30,8 @@ export interface Item {
   set?: string; // id сета (атлас)
   isTool?: boolean; // инструмент, защищенный от автопродажи
   plus?: number; // точка предмета (0..ITEM_PLUS_MAX), множит собственные статы
+  /** Сколько раз защиту вещи меняли печатью: от этого растёт цена свопа. */
+  swaps?: number;
 }
 
 export interface Enemy {
@@ -108,6 +115,20 @@ export interface HeroS {
   hp: number;
 }
 
+/**
+ * Состояние проков бойца (см. SkillProcDef в data.ts): общий навык, ушедший из
+ * ротации, срабатывает сам и держит на цели окно или горение.
+ */
+export interface ProcState {
+  /** Секунды, в которые автоатака может игнорировать защиту («Ледяные осколки»). */
+  shardsT: number;
+  /** Секунды горения и % урона атаки в секунду. */
+  burnT: number;
+  burnPct: number;
+  /** Дробный остаток урона горения: копится, чтобы тик не терял и не накручивал. */
+  burnAcc: number;
+}
+
 export interface BattleS {
   zone: number;
   wave: number;
@@ -122,6 +143,8 @@ export interface BattleS {
   skillT: number; // таймер авто-каста скила
   /** Секунды глобальной перезарядки навыка: пока > 0, не бьёт ни скил, ни автоатака (см. SKILL_GCD). */
   gcdT?: number;
+  /** Секунды замка после тапа игрока (см. SKILL_TAP_LOCK): следующие активные навыки, включая авто-каст, не выходят. */
+  tapLockT?: number;
   cds: Record<string, number>;
   fx: Fx[];
   skillFx: SkillFx[];
@@ -240,6 +263,18 @@ export interface DuelS {
   losses: number;
   searchT: number;
   foe: DuelFoe | null;
+  /** true — бой решён сервером (рейтинговый), false — локальный спарринг. */
+  rated: boolean;
+  /** Готовая развязка серверного боя: клиент её только проигрывает. */
+  replay: SimResult | null;
+  replayT: number;
+  fighters: [SimFighter, SimFighter] | null;
+  place: number;
+  streak: number;
+  bestStreak: number;
+  placementLeft: number;
+  provisional: boolean;
+  duelsToday: number;
   heroHp: number;
   heroT: number;
   foeT: number;
@@ -251,7 +286,11 @@ export interface DuelS {
   frozenT: number;
   /** Секунды глобальной перезарядки навыка (см. SKILL_GCD): блокирует и автоатаку. */
   gcdT?: number;
+  /** Секунды замка после тапа игрока (см. SKILL_TAP_LOCK): следующие активные навыки, включая авто-каст, не выходят. */
+  tapLockT?: number;
   cds: Record<string, number>;
+  /** Проки героя в локальном спарринге: дуэль идёт поверх фарма, состояние своё. */
+  procs?: ProcState;
   fx: Fx[];
   skillFx: SkillFx[];
   log: string[];
@@ -259,6 +298,35 @@ export interface DuelS {
   delta: number;
   reward: number;
   rankClaimed: boolean; // забрана ли ежедневная награда за ранг сегодня
+}
+
+/** Ответ `/api/duel/opponent`: бой уже сыгран сервером, клиент его проигрывает. */
+export interface RatedDuel {
+  won: boolean;
+  delta: number;
+  mmr: number;
+  place: number;
+  streak: number;
+  bestStreak: number;
+  placementLeft: number;
+  provisional: boolean;
+  season: string;
+  reward: { gold: number; gems: number; tokens: number };
+  result: SimResult;
+  fighters: [SimFighter, SimFighter];
+  foe: { id: number; name: string; mmr: number; before: number; after: number };
+}
+
+/** Конверт в inbox с валютой вместо предмета (сезонный приз, награда ранга). */
+export interface InboxReward {
+  kind: string;
+  gold?: number;
+  gems?: number;
+  title?: string;
+  rank?: string;
+  place?: number;
+  season?: string;
+  best?: number;
 }
 
 export interface PartyMate {
@@ -316,6 +384,8 @@ export interface RunS {
   frozenT: number;
   /** Секунды глобальной перезарядки навыка (см. SKILL_GCD): блокирует и автоатаку. */
   gcdT?: number;
+  /** Секунды замка после тапа игрока (см. SKILL_TAP_LOCK): следующие активные навыки, включая авто-каст, не выходят. */
+  tapLockT?: number;
   skillFx: SkillFx[];
   /** Числа урона по той же схеме, что на ферме: без канала непонятно, что снимает хп твари. */
   fx: Fx[];
@@ -541,6 +611,8 @@ export interface GameState {
   balanceVersion?: number;
   passives: Record<string, number>;
   battle: BattleS;
+  /** Проки бойца в фарме и забеге: режимы идут по очереди, поэтому состояние общее. */
+  procs?: ProcState;
   zones: number;
   bossDone: boolean[];
   totals: TotalsS;
@@ -582,6 +654,12 @@ export interface GameState {
   atlas: Record<string, number>; // ранги узлов атласа (nodeId -> rank)
   party: PartyS | null; // пати-подземелье
   autoSellRarities: Record<string, boolean>; // редкости для автопродажи
+  // Сухая серия дропов по капу источника (pity): ключ — номер RARITY_SOURCE_CAP.
+  dry?: Record<string, number>;
+  // Распуск шмота в осколки: день и сумма за сегодня — суточный потолок.
+  dismantle?: { day: string; shards: number };
+  /** Сухая серия боссов по источнику печати (sigilPity): portal | exp | raid. */
+  sigilDry?: Record<string, number>;
   seasonal: SeasonalS; // прогресс сезонного ивента
   shopBuys: Record<string, number>;
   /**
@@ -643,10 +721,18 @@ export interface Stats {
   offline: number;
   lifesteal: number;
   dodge: number;
+  /** Шанс блока, %: удачный блок вдвое снижает входящий урон. */
+  block: number;
   /** Прибавка в процентных пунктах к силе уязвимости твоего набора. */
   vulnBonus: number;
   cooldownPct: number;
   extraSkillDamagePct: number;
+  /** Шанс проков пути, % к базовому шансу прока (пассивки ветки). */
+  procChancePct: number;
+  /** Сила проков пути, %: множит урон прока и урон горения. */
+  procPowerPct: number;
+  /** Насколько глубже «Ледяные осколки» режут защиту и сопротивления, % к игнору. */
+  shardsPct: number;
   /** Сырые пулы до свёртки: базовый крит против «% увеличено/больше». Нужны
    *  симулятору и отладке — по итоговому crit не понять, где именно экономика
    *  ушла в насыщение. */
@@ -656,7 +742,7 @@ export interface Stats {
 export type Action =
   | { type: "TICK"; dt: number }
   | { type: "HYDRATE_STATE"; state: GameState }
-  | { type: "INBOX_ADD"; items: Item[] }
+  | { type: "INBOX_ADD"; items: (Item | InboxReward)[] }
   | { type: "CHOOSE_CLASS"; classId: ClassId; name: string }
   | { type: "SET_ZONE"; zone: number }
   | { type: "CAST"; id: string }
@@ -664,6 +750,7 @@ export type Action =
   | { type: "EQUIP"; uid: number }
   | { type: "UNEQUIP"; slot: Slot }
   | { type: "SELL"; uid: number }
+  | { type: "DISMANTLE"; uid: number }
   | { type: "SELL_JUNK" }
   | { type: "TOGGLE_AUTO_SELL"; rarity: number }
   | { type: "BUY_SHOP"; id: string }
@@ -675,6 +762,7 @@ export type Action =
   | { type: "SHOP_REFRESH" }
   | { type: "LEVEL_SKILL"; id: string }
   | { type: "LEVEL_PASSIVE"; id: string }
+  | { type: "RESET_PASSIVES" }
   | { type: "CLAIM_QUEST"; id: string }
   | { type: "CLAIM_ACT"; id: number }
   /** Выбрать тир похода (0 = обычная ферма без модификаторов). */
@@ -695,11 +783,13 @@ export type Action =
   | { type: "UP_GODSTONE" }
   | { type: "DUEL_SEARCH" }
   | { type: "DUEL_FOUND"; opponent?: { name: string; classId: ClassId; mmr: number; power: number; serverId?: number } | null }
+  | { type: "DUEL_RESOLVED"; duel: RatedDuel }
+  | { type: "DUEL_STATS"; mmr: number; place?: number; streak?: number; bestStreak?: number; placementLeft?: number; duelsToday?: number }
   | { type: "DUEL_CAST"; id: string }
   | { type: "DUEL_CLOSE" }
   | { type: "DUEL_CONFIRM" }
+  | { type: "DUEL_SKIP" }
   | { type: "DUEL_RANK_CLAIM"; gold: number; gems: number }
-  | { type: "DUEL_MMR_SET"; mmr: number }
   | { type: "SUMMON_BOSS" }
   | { type: "CHOOSE_PATH"; id: string }
   | { type: "ATLAS_UP"; id: string }
@@ -711,7 +801,8 @@ export type Action =
   | { type: "ONLINE_CLAIM" }
   | { type: "CLAIM_SEASON_TIER"; idx: number }
   | { type: "CRAFT"; id: string }
-  | { type: "CRAFT_SLOT"; id: string; slot: Slot }
+  /** Смена архетипа защиты броневой вещи печатью: статы и ilvl не перезакатываются. */
+  | { type: "SWAP_DEFENCE"; uid: number; to: "armor" | "dodge" | "block" }
   | { type: "CLOSE_MODAL" }
   | { type: "DISMISS_TOAST"; id: number }
   | { type: "RESET" }

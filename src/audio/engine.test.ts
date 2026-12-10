@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { clamp01, DEFAULT_AUDIO_PREFS, parseAudioPrefs, toastCooldownMs } from "./engine";
+import {
+  clamp01, combatCooldownMs, combatSoundForEffect, DEFAULT_AUDIO_PREFS, parseAudioPrefs,
+  playCombatSound, playToastSound, toastCooldownMs, unlockAudio,
+} from "./engine";
 
 describe("clamp01", () => {
   it("держит громкость в диапазоне 0..1", () => {
@@ -40,5 +43,32 @@ describe("toastCooldownMs", () => {
   });
   it("неизвестный тип получает разумную паузу", () => {
     expect(toastCooldownMs("что-то")).toBeGreaterThan(0);
+  });
+});
+
+describe("боевые голоса", () => {
+  // Игрок различает события ухом, не глядя на цифры: у каждого элемента свой
+  // голос, а редкие события (крит, смерть волны) не тонут в потоке обычных ударов.
+  it("каждый эффект навыка звучит по-своему", () => {
+    const voices = ["fire", "ice", "arrow", "nature", "arcane"].map(e => combatSoundForEffect(e));
+    expect(new Set(voices).size).toBe(5);
+    expect(combatSoundForEffect(undefined)).toBe("skill:arcane");
+    expect(combatSoundForEffect("чужое")).toBe("skill:arcane");
+  });
+
+  it("крит и лечение звучат реже обычного удара, а не заглушают его", () => {
+    expect(combatCooldownMs("hit")).toBeLessThan(combatCooldownMs("crit"));
+    expect(combatCooldownMs("crit")).toBeLessThan(combatCooldownMs("heal"));
+    expect(combatCooldownMs("hit")).toBeLessThan(combatCooldownMs("skill:fire"));
+  });
+
+  it("без Web Audio бой молчит, но не падает", () => {
+    // Ни окна, ни AudioContext в node нет: боевые эффекты обязаны быть тихим
+    // no-op, иначе автозвук роняет экран боя.
+    expect(() => {
+      unlockAudio();
+      playToastSound("gold");
+      for (const v of ["hit", "crit", "hurt", "heal", "kill", "wave", "skill:fire"] as const) playCombatSound(v);
+    }).not.toThrow();
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
-import { RUN_MODS, runModCost, RUN_MOD_STACK_MAX, RUN_MOD_LOADOUT_MAX, RUN_MOD_DROP_PER, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, skillsFor, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP } from "../game/data";
+import { RUN_MODS, runModCost, RUN_MOD_STACK_MAX, RUN_MOD_LOADOUT_MAX, RUN_MOD_DROP_PER, RUN_WAVES, RUN_BOSS_EVERY, RUN_POTION_CHARGES, skillsFor, CLASSES, ZONES, EXPEDITION_TIERS, EXPEDITION_MAX_TIER, EXP_DAILY_FULL, expeditionDef, expeditionHpMult, expeditionShardMult, expeditionBloodChance, PORTAL_MAX_DEPTH, FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, RESOURCE_ICON, ACTS, UNLOCK, PORTAL_RETREAT_PAY, PORTAL_RECORD_GEMS, PORTAL_RECORD_BLOOD_EVERY, PORTAL_FOCUS_PAY, EXP_BLOOD_DAILY_CAP, PORTAL_GEM_DAILY_CAP, SKILL_TAP_LOCK } from "../game/data";
 import { fmt, runStats, featureUnlocked, orbRarity, portalEntryCost, portalFocusDepth, todayStr } from "../game/logic";
 import { lootTier } from "../game/equipment";
 import { Icon, Bar, SectionTitle, Overlay, AutoAttackTile } from "./bits";
@@ -224,7 +224,9 @@ function ActiveRun() {
         {skills.map(sk => {
           const cd = R.cds[sk.id] || 0;
           const locked = s.hero.level < sk.unlockLevel;
-          const gcdLock = (R.gcdT || 0) > 0;
+          // Замок после тапа (SKILL_TAP_LOCK): кнопка ждёт, авто-каст тоже.
+          const lockT = Math.max(R.gcdT || 0, R.tapLockT || 0);
+          const gcdLock = lockT > 0;
           const ready = !locked && cd <= 0 && !gcdLock && !!R.enemy && R.active && !s.modal && (R.spawnT || 0) <= 0;
           return (
             <button key={sk.id} onClick={() => d({ type: "RUN_CAST", id: sk.id })} disabled={!ready}
@@ -240,7 +242,11 @@ function ActiveRun() {
               )}
               {locked && <span className="absolute inset-0 bg-abyss/80 grid place-items-center text-dim"><Icon n="lock" className="w-4 h-4" /></span>}
               {ready && <span className="absolute inset-0 ring-1 ring-inset ring-gold/40 pointer-events-none" />}
-              {gcdLock && !locked && cd <= 0 && <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 pointer-events-none" />}
+              {gcdLock && !locked && cd <= 0 && (
+                <span className="absolute inset-0 bg-mana/10 ring-1 ring-inset ring-mana/40 flex items-start justify-center pointer-events-none">
+                  <span className="text-[10px] font-display text-mana pt-0.5">{lockT.toFixed(1)}</span>
+                </span>
+              )}
             </button>
           );
         })}

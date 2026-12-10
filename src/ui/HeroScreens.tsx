@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useGame } from "../game/useGame";
 import { CLASSES, RARITY, INV_CAP, SLOT_UP_BONUS, SLOT_UP_MAX, VIP_LEVELS, GODSTONE, ASCENDANCIES, ATLAS_NODES, ATLAS_BRANCHES, ATLAS_SWITCH_COST, SHARPEN_COST_GOLD, sharpenGoldCost, sharpenStones, sharpenChance, SHARPEN_STONES, MAX_HERO_LEVEL, PATH_LEVEL_CAP, TITLES, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold } from "../game/data";
-import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta, godstoneBonus, vulnFactor } from "../game/logic";
+import { fmt, xpNeed, atlasPoints, atlasPointsSpent, pathXpInto, SLOTS, equipDelta, godstoneBonus, vulnFactor, dismantleShards } from "../game/logic";
 import { Icon, ItemRow, ItemDetails, slotIcon, SectionTitle, rarColor, Bar, Overlay } from "./bits";
+import { SigilPanel } from "./SigilPanel";
 import { itemSprite } from "../game/sprites";
 import { HeroArt } from "./art";
 import type { Item, Slot } from "../game/types";
@@ -100,6 +101,7 @@ export function ItemPopup({ it, slot, onClose }: { it: Item; slot?: Slot; onClos
             })()}
           </div>
         )}
+        {!it.isTool && <SigilPanel it={it} />}
         <div className="flex gap-2 mt-3">
           <button disabled={it.isTool} onClick={() => { d(slot ? { type: "UNEQUIP", slot } : { type: "EQUIP", uid: it.uid }); onClose(); }} className="btn btn-dark flex-1 py-2 text-[11px]">{slot ? "Снять" : "Надеть"}</button>
           <button autoFocus onClick={onClose} className="btn btn-arc flex-1 py-2 text-[11px]">Закрыть</button>
@@ -120,7 +122,7 @@ function SharpenPanel() {
       </SectionTitle>
       <p className="text-[10px] text-dim/80 mb-2 leading-snug">
         Бонус привязан к <b className="text-fog">слоту</b>, а не к шмотке: надели новый предмет — заточка осталась. Работает только когда слот занят.
-        Точатся только база — урон, HP и броня предмета; крит и проценты заточка не множит.
+        Точатся только база — урон, HP и защита предмета (броня, уклонение, блок); крит и проценты заточка не множит.
         Стоимость попытки растёт с уровнем: от <b className="text-gold">{SHARPEN_COST_GOLD} золота</b> и <b className="text-fog">{sharpenStones(0)} камней</b>.
         Шанс зависит от <b className="text-fog">качества камня</b> и падает с уровнем заточки. Эпик и легендарный — дроп только в Бездне.
       </p>
@@ -379,6 +381,7 @@ export function HeroTab() {
     { l: "Реген HP", v: stats.regen.toFixed(2) + "%/с", c: "#4ade80" },
     { l: "Вампиризм", v: stats.lifesteal.toFixed(1) + "% урона", c: "#ff6b8d" },
     { l: "Уклонение", v: stats.dodge.toFixed(1) + "%", c: "#c084fc" },
+    { l: "Блок", v: stats.block.toFixed(1) + "% (−50% урона)", c: "#9ecbff" },
     { l: "Сокращение КД", v: stats.cooldownPct.toFixed(0) + "%", c: "#4cc3ff" },
     { l: "Урон автокаста", v: "+" + stats.extraSkillDamagePct.toFixed(0) + "%", c: "#4ade80" },
     { l: "Золото", v: "+" + stats.goldPct.toFixed(0) + "%", c: "#f0b429" },
@@ -546,6 +549,9 @@ export function InventoryTab() {
             <button disabled={it.isTool} onClick={() => d({ type: "EQUIP", uid: it.uid })} className="btn btn-arc px-2.5 py-1 text-[10px]">Надеть</button>
             <button onClick={() => d({ type: "SELL", uid: it.uid })} className="btn btn-dark px-2.5 py-1 text-[10px] flex items-center justify-center gap-0.5">
               <Icon n="coin" className="w-3 h-3 text-gold" filled />{it.sell}
+            </button>
+            <button disabled={it.isTool || !!it.uniqueId} title="Распустить в осколки" onClick={() => d({ type: "DISMANTLE", uid: it.uid })} className="btn btn-dark px-2.5 py-1 text-[10px] flex items-center justify-center gap-0.5">
+              <Icon n="shard" className="w-3 h-3 text-mana" />{dismantleShards(it)}
             </button>
           </div>
         </ItemRow>

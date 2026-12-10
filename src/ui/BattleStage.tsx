@@ -4,6 +4,7 @@ import { AnimCtx, type AnimCtxValue, type SideAnim } from "./SpriteAnim";
 import { boltSheet, heroSheet, mobSheet, mobDeathMs, orbSheet, type AnimName } from "../game/spriteAnims";
 import type { ClassId } from "../game/types";
 import { Icon } from "./bits";
+import { useCombatSfx } from "./useCombatSfx";
 import { ASCENDANCIES } from "../game/data";
 
 /**
@@ -177,6 +178,7 @@ export function BattleStage({
   const foeCache = useRef<{ id: number | string; view: StageSide; ms: number } | null>(null);
   const heldRef = useRef<StageSide | null>(null);
   const [held, setHeld] = useState<StageSide | null>(null);
+  useCombatSfx(fx, skillFx, foe.id, foe.hp);
   // Оружие красит и шар, и снаряд одним цветом: серая комета рядом с золотой
   // рамкой предметов читается как чужой эффект.
   const heroOrb = hero.rarity !== undefined ? orbSheet(hero.rarity) : null;

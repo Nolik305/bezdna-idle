@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { genItem, RUN_WAVES, SKILLS, SKILL_LEVEL_CAP, autoCastMult, skillsFor } from "./data";
+import { genItem, procsFor, RUN_WAVES, SKILLS, SKILL_GCD, SKILL_LEVEL_CAP, VULN_T, autoCastMult, skillsFor } from "./data";
 import { itemStatRange, portalItemLevel, UNIQUE_ITEMS } from "./equipment";
 import { genUniqueItem, getStats, migrateState, newGame, reducer, SLOTS, spawnRunEnemy, todayStr } from "./logic";
 import { ARMOR_REDUCTION_CAP, BALANCE_VERSION, MAGIC_RESIST_CAP, PENETRATION_CAP, PORTAL_ENCOUNTERS,
@@ -51,6 +51,9 @@ function kit(classId: ClassId, sourceDepth: number, seed: number, moderate: bool
       s.atlas = { d1: 5, l1: 5, l2: 5, l3: 5 };
     }
     for (const skill of skillsFor(classId, s.path)) s.skills[skill.id] = moderate ? 10 : 1;
+    // Общие навыки, ставшие проками пути, тоже рангов получают: без этого
+    // «умеренный» маг держит горение первого ранга и сравнивать нечего.
+    for (const { skill } of procsFor(classId, s.path)) s.skills[skill.id] = moderate ? 10 : 1;
     s.hero.hp = getStats(s).maxHp;
     return s;
   } finally {
@@ -197,16 +200,25 @@ describe("Портал: полные забеги с настоящим редь
     };
     const baseCasts = zeroed.totals.casts;
     // Порядок кастов тот же, что в редьюсере: скил с уязвимостью бьёт по чистому
-    // множителю 1, а всё, что идёт за ним, — уже по уязвимой цели (3 с хватает
-    // на всю очередь: один каст = 0.25 с глобальной перезарядки).
+    // множителю 1, а всё, что идёт за ним, — уже по уязвимой цели. Окно уязвимости
+    // протухает на середине очереди: между кастами стоит SKILL_GCD, поэтому
+    // «сколько ещё держится» ведём тактом, а не подразумеваем на всю очередь.
     let vulnPct = 0;
+    let vulnLeft = 0;
     let expectedDamage = 0;
-    for (const skill of skills) {
+    skills.forEach((skill, i) => {
+      if (i > 0) {
+        vulnLeft = Math.max(0, vulnLeft - SKILL_GCD);
+        if (vulnLeft <= 0) vulnPct = 0;
+      }
       expectedDamage += Math.max(1, Math.round(damageToEnemy(
         stats.dmg * skill.mult(1) * skill.hits(1) * autoCastMult(stats) * (1 + vulnPct / 100), stats, zeroed.run.enemy!, heroDamageType(classId),
       )));
-      if (skill.vuln) vulnPct = Math.max(vulnPct, skill.vuln(1) + stats.vulnBonus);
-    }
+      if (skill.vuln) {
+        vulnPct = Math.max(vulnPct, skill.vuln(1) + stats.vulnBonus);
+        vulnLeft = VULN_T;
+      }
+    });
     let ticked: GameState = zeroed;
     for (let i = 0; i < 200 && ticked.totals.casts - baseCasts < skills.length; i++) {
       ticked = reducer(ticked, { type: "TICK", dt: 0.1 });

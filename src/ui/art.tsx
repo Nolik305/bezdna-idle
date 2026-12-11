@@ -192,13 +192,17 @@ export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full", sid
   const sprite = mobSprite(k, !!boss, zone);
   if (sprite) {
     return (
-      <div className={`relative grid place-items-center ${className}`}>
+      {/* min-w-0/min-h-0 обязательны: img — грид-айтем, и его автоматический
+          min-height = высота контента, что перебивает max-h-full (замер в браузере:
+          босс 159x203 рисовался 144x184 в боксе 144). items-end держит ноги на полу,
+          а 92% у босса оставляют место короне, свечению и покачиванию. */}
+      <div className={`relative grid items-end justify-center ${className}`}>
         {boss && (
           <span className="absolute top-0 left-1/2 -translate-x-1/2 anim-float" aria-hidden>
             <svg viewBox="0 0 100 20" className="w-10 h-4"><path d="M32 13 L36 2 L43 9 L50 0 L57 9 L64 2 L68 13 Z" fill="#f0b429" stroke="#8a5f22" strokeWidth="2" /></svg>
           </span>
         )}
-        <img src={sprite} alt={m.n} draggable={false} className={boss ? "anim-boss max-h-full max-w-full object-contain" : "anim-float max-h-full max-w-full object-contain"} />
+        <img src={sprite} alt={m.n} draggable={false} className={boss ? "anim-boss min-w-0 min-h-0 max-h-[92%] max-w-full object-contain" : "anim-float min-w-0 min-h-0 max-h-full max-w-full object-contain"} />
       </div>
     );
   }

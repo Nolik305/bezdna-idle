@@ -102,13 +102,13 @@ const PATH_NAME = new Map(ASCENDANCIES.map(a => [a.id, a.name]));
  * долёта. Стрела лёгкая и проходит арену быстрее, камень с неба идёт дольше — у
  * всего один смысл: число и тряска появляются там, где снаряд коснулся корпуса.
  */
-const FLIGHT_MS: Record<Flight, number> = { straight: 140, arc: 180, fall: 260 };
+const FLIGHT_MS: Record<Flight, number> = { straight: 170, arc: 220, fall: 310 };
 /**
  * Снаряд навыка обязан лететь медленнее кометы автоатаки:
- * «Огненный шар» за 140 мс выглядит ещё одним ударом руки, и тогда вся ветка
+ * «Огненный шар» за 170 мс выглядит ещё одним ударом руки, и тогда вся ветка
  * прока навыков ничего не стоит на глаз. Те же траектории, окно шире.
  */
-const SKILL_FLIGHT_MS: Record<Flight, number> = { straight: 220, arc: 280, fall: 380 };
+const SKILL_FLIGHT_MS: Record<Flight, number> = { straight: 260, arc: 340, fall: 460 };
 /** Ключ полёта: стрела идёт по нитке, магия — дугой, камень падает сверху. */
 const FLY_KEY: Record<Flight, string> = { straight: "boltFly", arc: "boltArc", fall: "boltFall" };
 /** Стрела не разгоняется, камень наоборот: тяжёлый снаряд начинает медленно. */
@@ -432,10 +432,16 @@ export function BattleStage({
   // Трясётся тот, по кому попали. В редьюсере «hurt» — урон по герою,
   // «dmg»/«crit» — урон героя по твари.
   useEffect(() => {
-    const f = fx?.[0];
-    if (!f) { clearFlight(); return; }
-    if (f.id === lastFx.current) return;
-    lastFx.current = f.id;
+    if (!fx?.length) { clearFlight(); return; }
+    // За один тик редьюсер выкладывает и урон, и золото, а «fx[0]» — это всегда
+    // последняя цифра: за золотой плашкой комета автоатаки не вылетала вовсе,
+    // хотя задержку числа на её полёт редьюсер всё равно платил. Ищем новый
+    // удар среди всех свежих, а не только на верхнем краю списка.
+    const fresh = fx.filter(x => x.id > lastFx.current);
+    if (!fresh.length) return;
+    lastFx.current = Math.max(lastFx.current, ...fresh.map(x => x.id));
+    const f = fresh.find(x => isHeroHitKind(x.kind) || x.kind === "hurt");
+    if (!f) return;
     // Синяя цифра навыка летит своим снарядом из канала кастов: комета редкости
     // поверх него превращает каст в два выстрела.
     const themed = f.kind === "skill" && freshCast.length > 0;

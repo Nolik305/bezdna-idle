@@ -87,12 +87,15 @@
   100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(1.05); }
 }
 
-/* Камень падает на цель сверху: разгоняется, растёт в размере и гаснет о землю. */
+/* Камень падает на цель сверху: разгоняется, растёт в размере и гаснет о землю.
+   Нос спрайта нарисован вправо, поэтому вертикаль — это +90°, а не прежние 24°
+   от горизонтального полёта: на них камень летел носом вбок. 96° — с учётом
+   сноса, который задаёт BattleStage (старт на +7% левее точки падения). */
 @keyframes boltFall {
-  0% { left: var(--bx0, 66%); top: -14%; opacity: 0; transform: translate(-50%, -50%) scale(0.6) rotate(24deg); }
+  0% { left: var(--bx0, 66%); top: -14%; opacity: 0; transform: translate(-50%, -50%) scale(0.6) rotate(96deg); }
   22% { opacity: 1; }
   78% { opacity: 1; }
-  100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(1.25) rotate(24deg); }
+  100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(1.25) rotate(96deg); }
 }
 
 /* Снаряд навыка крупнее кометы редкости: у каста свой вес, и на арене 4rem

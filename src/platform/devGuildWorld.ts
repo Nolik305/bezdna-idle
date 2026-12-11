@@ -13,7 +13,7 @@ import { mulberry32, skillsFor } from "../game/data";
 import { duelSnapshot, loadGame, newGame } from "../game/logic";
 import { buildBracket, guildLevel, matchWinner, MIN_ROSTER, pairRoster, rosterCap } from "../game/tournamentRules";
 import type { ClassId } from "../game/types";
-import type { GuildInfo, GuildMember, TournDuel, TournFightResult, TournGuild, TournMatch, TournState } from "./vk";
+import type { FriendRow, GuildInfo, GuildMember, PlayerCardData, PlayerGearRow, TournDuel, TournFightResult, TournGuild, TournMatch, TournState } from "./vk";
 
 const SAVED_V = 3;
 const KEY = "bezdna-dev-tournament-v1";
@@ -562,11 +562,105 @@ export function guildMineDev(): { ok: boolean; guild: GuildInfo | null } {
   };
 }
 
+const DEV_SLOT_BASES: Record<string, string> = {
+  weapon: "Клинок", helm: "Шлем", amulet: "Амулет", armor: "Кираса",
+  gloves: "Рукавицы", boots: "Сапоги", ring1: "Кольцо", ring2: "Перстень",
+};
+const DEV_QUALITIES = ["Ржавый", "Пробитый", "Пепельный", "Костяной", "Рунный", "Заклятый"];
+const DEV_SLOTS = ["weapon", "helm", "amulet", "armor", "gloves", "boots", "ring1", "ring2"] as const;
+
+/** Друзья тестового мира лежат в localStorage: список должен переживать перезагрузку вкладки. */
+const FRIENDS_KEY = "bezdna-dev-friends-v1";
+const devFriends = new Set<number>(readDevFriends());
+
+function readDevFriends(): number[] {
+  try {
+    const raw = localStorage.getItem(FRIENDS_KEY);
+    return raw ? (JSON.parse(raw) as number[]).filter(n => Number.isFinite(n)) : [];
+  } catch { return []; }
+}
+
+function writeDevFriends(): void {
+  try { localStorage.setItem(FRIENDS_KEY, JSON.stringify([...devFriends])); } catch { /* приватный режим — и так сойдёт */ }
+}
+
+/**
+ * Анкета для dev-предпросмотра: вне VK сервер недоступен (нужны подписанные
+ * launch-params), а карточку надо видеть в браузере. Поля совпадают с тем, что
+ * отдаёт buildCard, имя/класс/гильдия берутся из этого же тестового мира.
+ */
+export function playerCardDev(uid: number, name = ""): PlayerCardData {
+  let bot: DevBot | null = null;
+  let guildOf: DevGuild | null = null;
+  for (const g of world()) {
+    const found = g.members.find(b => b.vk === uid);
+    if (found) { bot = found; guildOf = g; break; }
+  }
+  const rnd = mulberry32((uid >>> 0) || 7);
+  const level = bot?.level ?? Math.max(1, Math.round(5 + rnd() * 60));
+  const classId: ClassId = bot?.classId ?? (rnd() < 0.5 ? "mage" : "archer");
+  const gear: PlayerGearRow[] = [];
+  for (const slot of DEV_SLOTS) {
+    // Часть слотов пустая: сетка обязана держать место, как и в бою.
+    if (rnd() < 0.2) continue;
+    const rarity = Math.min(5, Math.floor(rnd() * 6));
+    gear.push({
+      slot,
+      name: `${DEV_QUALITIES[Math.floor(rnd() * DEV_QUALITIES.length)]} ${DEV_SLOT_BASES[slot]}`,
+      rarity,
+      ilvl: Math.max(5, Math.round(level * (1.4 + rnd() * 1.2))),
+      uniqueId: rarity >= 4 && rnd() < 0.4 ? "ember_band" : null,
+    });
+  }
+  const online = uid === ME_VK ? true : rnd() < 0.45;
+  return {
+    uid,
+    name: bot?.name || name || "Бродяга",
+    avatar: null,
+    level,
+    classId,
+    power: Math.round(level ** 2 * (6 + rnd() * 8)),
+    online,
+    lastSeen: online ? Date.now() : Date.now() - Math.round(60_000 * (5 + rnd() * 400)),
+    guild: guildOf ? { name: guildOf.name, tag: guildOf.tag, role: bot?.vk === ME_VK ? "owner" : "member" } : null,
+    mmr: Math.round(900 + rnd() * 900),
+    wins: Math.round(rnd() * 120),
+    losses: Math.round(rnd() * 90),
+    gear,
+    isFriend: devFriends.has(uid),
+  };
+}
+
+export function friendsDev(): FriendRow[] {
+  return [...devFriends].map(uid => {
+    const card = playerCardDev(uid);
+    return { uid, name: card.name, avatar: null, level: card.level, online: card.online };
+  });
+}
+
+export function addFriendDev(uid: number): { ok: boolean; error?: string } {
+  if (uid === ME_VK) return { ok: false, error: "self" };
+  if (devFriends.size >= 100) return { ok: false, error: "friend_limit" };
+  devFriends.add(uid);
+  writeDevFriends();
+  return { ok: true };
+}
+
+export function removeFriendDev(uid: number): boolean {
+  devFriends.delete(uid);
+  writeDevFriends();
+  return true;
+}
+
+export function unfriendsDev(uid: number): boolean {
+  devFriends.delete(uid);
+  return true;
+}
+
 /**
  * Ручное управление фазами для проверки: `__devGuild.skip()` перемотать дедлайн
  * текущей фазы, `__devGuild.restart()` перезапустить цикл с заявки.
- */
-export function devControls(): Record<string, () => unknown> {
+ */export function devControls(): Record<string, () => unknown> {
   return {
     skip: () => {
       const now = Date.now();

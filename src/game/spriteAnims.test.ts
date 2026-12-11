@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decode } from "../../tools/sprites/png.mjs";
 import { RARITY } from "./data";
-import { HERO_SHEETS, MOB_SHEETS, animDef, boltSheet, orbSheet, sheetUrl, type SheetSet } from "./spriteAnims";
+import { HERO_SHEETS, MOB_SHEETS, animDef, boltSheet, mobDeathMs, orbSheet, sheetUrl, skillShot, type SheetSet } from "./spriteAnims";
 
 /* =========================================================================
    Ленты должны влезать в свои ячейки: кадр, вышедший за границу, нарезается
@@ -149,5 +149,77 @@ describe("шар-фамильяр", () => {
         }
       }
     }
+  });
+});
+
+/* =========================================================================
+   Снаряд навыка. Тем пять, лент две: форма «магия» и форма «стрела», цвет
+   доворачивается фильтром. Если тема не красит снаряд, «Ледяной раскол» и
+   «Огненный шар» летят одинаково, и ради этого весь канал кастов не нужен.
+   ========================================================================= */
+
+const EFFECTS = ["fire", "ice", "arcane", "nature", "arrow"];
+
+describe("снаряд навыка", () => {
+  it("обе формы лежат на диске и кадры герметичны", () => {
+    for (const effect of EFFECTS) {
+      const shot = skillShot(effect, "flame")!;
+      const file = rel(shot.url);
+      expect(existsSync(file), shot.url).toBe(true);
+      const first = box(file, shot.cell, 0);
+      expect(first.w, shot.url).toBe(shot.cell.w * shot.frames);
+      expect(first.h, shot.url).toBe(shot.cell.h);
+      for (let i = 0; i < shot.frames; i++) {
+        const { box: b } = box(file, shot.cell, i);
+        expect(b.w, `${shot.url} #${i} пустой`).toBeGreaterThan(0);
+        expect(b.x, `${shot.url} #${i} прилип к левому краю}`).toBeGreaterThan(0);
+        expect(b.x + b.w, `${shot.url} #${i} вылез вправо`).toBeLessThan(shot.cell.w);
+        expect(b.y + b.h, `${shot.url} #${i} вылез вниз`).toBeLessThan(shot.cell.h);
+      }
+    }
+  });
+
+  it("стрелковые темы летят стрелой, остальные — магией", () => {
+    expect(skillShot("arrow", "arrows")!.url).toContain("/skill/arrow/");
+    expect(skillShot("nature", "thorn")!.url).toContain("/skill/arrow/");
+    expect(skillShot("fire", "flame")!.url).toContain("/skill/magic/");
+    expect(skillShot("ice", "snow")!.url).toContain("/skill/magic/");
+  });
+
+  it("цвет темы снимается с ленты доворотом, а не совпадает у всех", () => {
+    const glow = new Set(EFFECTS.map(e => skillShot(e, "flame")!.glow));
+    expect(glow.size).toBe(EFFECTS.length);
+    // Лента стрел уже янтарная: своей теме её не нужно двигать вовсе.
+    expect(skillShot("arrow", "bow")!.filter).not.toContain("hue-rotate");
+    const fire = skillShot("fire", "flame")!.filter.match(/hue-rotate\((-?\d+)deg\)/);
+    const arcane = skillShot("arcane", "void")!.filter.match(/hue-rotate\((-?\d+)deg\)/);
+    expect(fire, "огню нужен поворот").not.toBeNull();
+    expect(arcane, "аркану нужен свой поворот").not.toBeNull();
+    expect(fire![1]).not.toBe(arcane![1]);
+  });
+
+  it("траектория различает залп, полёт и падение с неба", () => {
+    expect(skillShot("ice", "meteor")!.flight).toBe("fall");
+    expect(skillShot("arrow", "arrows")!.flight).toBe("straight");
+    expect(skillShot("fire", "flame")!.flight).toBe("arc");
+  });
+
+  it("неизвестная тема красится арканом, а не роняет выстрел", () => {
+    const shot = skillShot("chaos", "flame")!;
+    expect(shot.glow).toBe(skillShot("arcane", "flame")!.glow);
+    expect(shot.url).toContain("/skill/magic/");
+  });
+});
+
+describe("пауза смерти твари", () => {
+  it("волна со своей лентой держится ровно столько, сколько играет death", () => {
+    const d = MOB_SHEETS.wolf.anims.death!;
+    expect(mobDeathMs("wolf", false)).toBeCloseTo((d.frames / d.fps) * 1000, 6);
+  });
+
+  it("статичная тварь и босс не исчезают в том же кадре", () => {
+    expect(mobDeathMs("spider", false)).toBeGreaterThan(400);
+    expect(mobDeathMs("wolf", true)).toBeGreaterThan(mobDeathMs("wolf", false));
+    expect(mobDeathMs(undefined, false)).toBeGreaterThan(400);
   });
 });

@@ -3,6 +3,7 @@ import { useVk, type TournDuel, type TournFightResult, type TournState } from ".
 import { fmt } from "../game/logic";
 import type { SimEvent, SimFighter, SimResult } from "../game/duelSim";
 import { Bar, Icon, Overlay, SectionTitle } from "./bits";
+import { openPlayerCard } from "./playerCardBus";
 
 const POLL_MS = 15000;
 
@@ -359,7 +360,11 @@ export function GuildTournamentView({ myRole, onBack }: { myRole: "owner" | "off
                         <Icon n="sword" className="w-3.5 h-3.5 text-dim shrink-0" />
                         <div className="flex-1 min-w-0">
                           <div className="text-[11px] text-fog truncate">
-                            {d.foe.name} <span className="text-dim">· раунд {d.round}</span>
+                            {d.foe.vk ? (
+                              <button onClick={() => openPlayerCard(Number(d.foe.vk), d.foe.name)} title="Карточка игрока"
+                                className="hover:text-gold">{d.foe.name}</button>
+                            ) : d.foe.name}
+                            <span className="text-dim"> · раунд {d.round}</span>
                           </div>
                           <div className="text-[9px] text-dim">
                             {d.tech ? "технический бой" : `сила соперника ${fmt(d.foe.power)}`}

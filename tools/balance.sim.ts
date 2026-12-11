@@ -24,6 +24,24 @@ import type { Action, GameState } from "../src/game/types";
  * (в основной `npm test` каталог tools/ не входит намеренно)
  */
 
+import { DEFAULT_BALANCE, loadBalanceConfig } from "../src/game/balanceConfig";
+
+/**
+ * Перебор ручки урона мобов: SIM_DMG_MULT=1.5 гоняет тот же прогон с базой и
+ * приростом урона, умноженными на 1.5. Нужен потому, что «урон подними, но чтобы
+ * не смерть каждые полминуты» — это не одна правка, а замер: смерти считаются по
+ * всему прогону и по каждому тиру, и подобрать множитель на глаз нельзя.
+ * Остальные поля конфига берутся из DEFAULT_BALANCE, то есть удвоенное хп
+ * кампании в такой прогон попадает само.
+ */
+const DMG_MULT = Number(process.env.SIM_DMG_MULT || 1);
+if (DMG_MULT !== 1) {
+  loadBalanceConfig({ balance: {
+    enemyDmgBase: DEFAULT_BALANCE.enemyDmgBase * DMG_MULT,
+    enemyDmgPerZone: DEFAULT_BALANCE.enemyDmgPerZone * DMG_MULT,
+  } });
+}
+
 const DAYS = Number(process.env.SIM_DAYS || 3);
 const CLASS = (process.env.SIM_CLASS || "archer") as "mage" | "archer";
 const POLICY = (process.env.SIM_POLICY || "active") as "active" | "idle";

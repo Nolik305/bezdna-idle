@@ -3,6 +3,7 @@ import { useVk, type GuildInfo, type GuildMember, type ChatMessage } from "../pl
 import { fmt } from "../game/logic";
 import { Avatar, Bar, Icon, MsgRow, SectionTitle } from "./bits";
 import { GuildTournamentView } from "./GuildTournamentScreen";
+import { openPlayerCard } from "./playerCardBus";
 
 const POLL_CHAT_MS = 5000;
 const STICK_PX = 40;
@@ -112,7 +113,7 @@ function GuildChat({ guildId }: { guildId: number }) {
         )}
         {msgs.map(m => (
           <MsgRow key={m.id} m={m} isAdmin={canModerate} reported={reported.has(m.id)} maxW="max-w-[88%]"
-            onRemove={() => remove(m.id)} onReport={() => report(m.id)} />
+            onRemove={() => remove(m.id)} onReport={() => report(m.id)} onUser={openPlayerCard} />
         ))}
       </div>
       <div className="flex gap-1.5">
@@ -136,7 +137,13 @@ function MemberRow({ m, me, canKick, onKick }: { m: GuildMember; me: boolean; ca
     <div className="flex items-center gap-2 bg-abyss/40 border border-line/50 rounded-lg px-2.5 py-1.5">
       <Avatar src={m.avatar_url} name={m.name} size="w-6 h-6" text="text-[10px]" />
       <div className="flex-1 min-w-0">
-        <div className="text-[11px] text-fog truncate">{m.name} {me && <span className="text-arc">(ты)</span>}</div>
+        <div className="text-[11px] text-fog truncate">
+          {me ? m.name : (
+            <button onClick={() => openPlayerCard(Number(m.vk_user_id), m.name)} title="Карточка игрока"
+              className="truncate hover:text-gold">{m.name}</button>
+          )}
+          {me && <span className="text-arc">(ты)</span>}
+        </div>
         <div className="text-[9px] text-dim">{ROLE_NAMES[m.role] ?? m.role} · ур. {m.level}</div>
       </div>
       {canKick && !me && (

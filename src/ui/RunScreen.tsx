@@ -6,6 +6,7 @@ import { lootTier } from "../game/equipment";
 import { Icon, Bar, SectionTitle, Overlay, AutoAttackTile } from "./bits";
 import { MonsterArt, HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
+import { useWavePlaque } from "./wavePlaque";
 import { AdButton } from "./AdButton";
 
 /* ---------- модалка итогов забега ---------- */
@@ -101,6 +102,9 @@ function ActiveRun() {
   const accent = portal ? "#ff4d6d" : "#3fd0b6";
   const daily = s.daily.date === todayStr() ? s.daily : undefined;
   const runTier = portal ? ZONES.length - 1 : Math.min(Math.floor((R.wave - 1) / RUN_BOSS_EVERY), ZONES.length - 2);
+  // Номер волны рисует кадр сцены: тварь появляется позже, чем её подставляет
+  // редьюсер, и по живому счётчику плашка убегала вперёд.
+  const plaque = useWavePlaque();
 
   return (
     <div className="flex flex-col gap-3">
@@ -164,6 +168,8 @@ function ActiveRun() {
           foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={runTier} /> : null, className: e?.boss ? "w-40 h-40" : "w-32 h-32", as: e?.as, hp: e?.hp, hpStep: Math.max(1, (e?.maxHp ?? 1) * 0.03), mobKey: e?.key, boss: e?.boss, id: R.wave }}
           skillFx={R.skillFx}
           fx={R.fx}
+          burning={!!s.procs && s.procs.burnT > 0}
+          onPlaque={plaque.onPlaque}
         >
           {/* Статусы относятся к твари, поэтому висят над ней, а не надо мной. */}
           <div className="absolute top-2 right-3 z-20 flex items-center justify-end gap-1">
@@ -179,14 +185,15 @@ function ActiveRun() {
               <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(R.frozenT || 0)}с
             </div>
           </div>
-          {/* Граница волны: пока новая тварь входит (RUN_SPAWN_GAP), показываем сам
-              факт смены — иначе убийство и номер волны расходятся, и забег выглядит
-              как зависший экран, который сам перелистнулся на две волны вперёд. */}
-          {R.spawnT > 0 && (
-            <div key={R.wave} className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center pointer-events-none">
+          {/* Граница волны: показываем её в момент, когда тварь действительно
+              появилась на сцене, а не когда её подставил редьюсер. Номер берётся у
+              кадра — иначе забег выглядел зависшим экраном, перелистнувшимся на две
+              волны вперёд. */}
+          {plaque.id !== null && (
+            <div key={plaque.id} className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center pointer-events-none">
               <span className="anim-pop font-display text-[13px] tracking-[0.22em] px-3 py-1 rounded-lg bg-black/60 border tabular-nums"
                 style={{ color: accent, borderColor: accent + "66" }}>
-                ВОЛНА {R.wave}{e?.boss ? " · БОСС" : ""}
+                ВОЛНА {plaque.id}{e?.boss ? " · БОСС" : ""}
               </span>
             </div>
           )}

@@ -7,19 +7,21 @@ import { AdButton } from "./AdButton";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { HeroArt, MonsterArt } from "./art";
 import { BattleStage } from "./BattleStage";
+import { openPlayerCard } from "./playerCardBus";
 
 function PartyMembers() {
   const { s } = useGame();
   const party = s.party;
   if (!party) return null;
   const members = [
-    { name: s.hero.name, classId: s.hero.classId, hp: party.heroHp, maxHp: party.heroMaxHp, bot: false, source: "local" as const, reviveT: party.heroReviveT },
+    { name: s.hero.name, classId: s.hero.classId, hp: party.heroHp, maxHp: party.heroMaxHp, bot: false, source: "local" as const, reviveT: party.heroReviveT, uid: undefined as number | undefined },
     ...party.mates,
   ];
   return (
     <div className="grid grid-cols-2 gap-2">
       {members.map((member, index) => {
         const alive = member.hp > 0;
+        const uid = member.uid;
         return (
           <div key={`${member.name}-${index}`} className="rounded-xl border border-line/60 bg-abyss/60 p-2.5">
             <div className="flex items-center gap-2">
@@ -27,7 +29,12 @@ function PartyMembers() {
                 <Icon n={member.classId === "mage" ? "staff" : "bow"} className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[11px] text-fog font-semibold">{member.name}</div>
+                {uid ? (
+                  <button onClick={() => openPlayerCard(uid, member.name)} title="Карточка игрока"
+                    className="block max-w-full truncate text-left text-[11px] text-fog font-semibold hover:text-gold">{member.name}</button>
+                ) : (
+                  <div className="truncate text-[11px] text-fog font-semibold">{member.name}</div>
+                )}
                 <div className="text-[9px] text-dim">{member.bot ? member.source === "server" ? "серверный игрок · бот" : "локальный бот" : "вы · лидер"}</div>
               </div>
             </div>

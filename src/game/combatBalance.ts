@@ -1,6 +1,11 @@
 import type { ClassId, DamageType, Enemy, Stats } from "./types";
 
-export const BALANCE_VERSION = 2;
+// 3 — удвоен хп (enemyHpBase/enemyHpPerZone) и поднят урон (enemyDmgBase/
+// enemyDmgPerZone) всего основного контента в balanceConfig: сейв обязан
+// пересобрать живого врага, иначе игрок добиивает старую тварь с прежним запасом
+// и правка не виден до первого возрождения. Тройка не покидала репозиторий,
+// поэтому подъём урона уложился в неё же и отдельного шага миграции не требует.
+export const BALANCE_VERSION = 3;
 export const ARMOR_REDUCTION_CAP = 0.7;
 export const MAGIC_RESIST_CAP = 60;
 export const PENETRATION_CAP = 40;

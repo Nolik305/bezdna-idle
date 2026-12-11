@@ -45,7 +45,10 @@ import {
   TOURNAMENT_CONFIG, TOURNAMENT_TIERS,
   GUILD_BOSSES, GUILD_BOSS_CONFIG_UPDATED,
   OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, OFFLINE_SHARE,
+  CONTRACT_POOL, CONTRACT_DAILY_COUNT, CONTRACT_WEEKLY_COUNT, CONTRACT_TIER_BY_REACH,
+  CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, mulberry32, type ContractDef, type ContractReward,
 } from "./data";
+import { shuffleWith } from "./tournamentRules";
 import { MMR_BASE, PLACEMENT_MATCHES } from "./rating";
 import type { Action, BaseSlot, BestiaryEntry, Buff, CampaignS, ClassId, DuelFoe, DuelS, Enemy, GameState, GuildBossS, Fx, Item, PartyBotProfile, PartyS, ProcState, RunS, ShopS, SkillFx, Slot, StatKey, Stats, TournamentS } from "./types";
 import { getCustomSets, getCustomItems, rollCustomItem, getCustomItemById, getCustomSetById } from "./customContent";
@@ -149,7 +152,85 @@ export const DEATH_WAVE_ROLLBACK = 10;
  */
 export const RESPAWN_PENALTY_CAP = 30;
 
-export const emptyWeekly = () => ({ week: weekKey(), kills: 0, bosses: 0, gold: 0, casts: 0, resources: 0, claimed: [] as string[] });
+export const emptyWeekly = () => ({
+  week: weekKey(), kills: 0, bosses: 0, gold: 0, casts: 0, resources: 0, claimed: [] as string[],
+  items: 0, duels: 0, forge: 0, craft: 0, party: 0, portal: 0, expRuns: 0, contracts: [] as string[],
+});
+
+/* =============== ДОСКА КОНТРАКТОВ ===============
+ * Набор на день вытянут из пула по дате и сиду сейва и записан в состояние:
+ * доска не должна меняться посреди дня, даже когда позже приедут launch-параметры
+ * VK или откроется новый акт. Math.random здесь был бы ошибкой — игрок видел бы
+ * завтрашний контракт ещё вчера и не мог бы спланировать вечер.
+ */
+
+/** FNV-1a: тот же день у всех игроков, но сид сейва разводит наборы. */
+function seedFrom(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export const contractSeedOf = (s: GameState): number => {
+  const seed = s.contractSeed ?? 0;
+  return Number.isFinite(seed) && seed > 0 ? Math.floor(seed) : 0;
+};
+
+/** Ярус растёт вместе с актом: до четвёртого акта Портал закрыт, и контракт на
+ *  глубину был бы не сложностью, а обещанием, которое нельзя выполнить. */
+function contractTierCap(s: GameState): 1 | 2 | 3 {
+  const reach = campaignReach(s);
+  let cap: 1 | 2 | 3 = 1;
+  for (const [min, tier] of CONTRACT_TIER_BY_REACH) if (reach >= min) cap = tier;
+  return cap;
+}
+
+export function drawContracts(s: GameState, period: "daily" | "weekly", dateKey: string): string[] {
+  const count = period === "daily" ? CONTRACT_DAILY_COUNT : CONTRACT_WEEKLY_COUNT;
+  const cap = contractTierCap(s);
+  const pool = CONTRACT_POOL.filter(c =>
+    c.period === period && c.tier <= cap && (!c.need || featureUnlocked(s, c.need)));
+  if (!pool.length) return [];
+  const seed = seedFrom(`${dateKey}:${period}:${contractSeedOf(s)}`);
+  return shuffleWith(pool, mulberry32(seed >>> 0)).slice(0, Math.min(count, pool.length)).map(c => c.id);
+}
+
+/** Контракты доски: из состояния, а если сейв старый — вытянуть и вернуть. */
+export function boardOf(s: GameState, period: "daily" | "weekly"): ContractDef[] {
+  const stored = period === "daily" ? s.daily.contracts : s.weekly?.contracts;
+  const ids = stored?.length ? stored : drawContracts(s, period, period === "daily" ? todayStr() : weekKey());
+  return ids.map(id => CONTRACT_POOL.find(c => c.id === id)).filter((c): c is ContractDef => !!c);
+}
+
+export function grantContractReward(st: GameState, reward: ContractReward): void {
+  if (reward.gold) st.hero.gold += reward.gold;
+  if (reward.gems) st.hero.gems += reward.gems;
+  if (reward.tokens) st.duel.tokens = Math.min(DUEL_TOKENS_MAX, st.duel.tokens + reward.tokens);
+  if (reward.shards) st.shards = (st.shards || 0) + reward.shards;
+  if (reward.blood) st.blood = (st.blood || 0) + reward.blood;
+  if (reward.potions) st.hero.potions = Math.min(POTION_CAP, st.hero.potions + reward.potions);
+}
+
+/** Счётчик дня и недели одним движением: дневная и недельная доска читают обе. */
+export function tally(st: GameState, key: "items" | "duels" | "forge" | "craft" | "party" | "portal", by = 1): void {
+  st.daily[key] = (st.daily[key] ?? 0) + by;
+  st.weekly[key] = (st.weekly[key] ?? 0) + by;
+}
+
+/** «+60 оск., 10 крист.» — тост и UI нарисуют награду одним языком. */
+export function rewardText(r: ContractReward): string {
+  const parts: string[] = [];
+  if (r.gold) parts.push(`${fmt(r.gold)} зол.`);
+  if (r.gems) parts.push(`${r.gems} крист.`);
+  if (r.tokens) parts.push(`${r.tokens} жет.`);
+  if (r.shards) parts.push(`${r.shards} оск.`);
+  if (r.blood) parts.push(`${r.blood} крови`);
+  if (r.potions) parts.push(`${r.potions} зелья`);
+  return parts.join(", ") || "награда";
+}
 
 export function fmt(n: number): string {
   if (n >= 1e9) return (n / 1e9).toFixed(1) + "Б";
@@ -1139,6 +1220,7 @@ function spawnParty(dun: typeof DUNGEONS[number], stats: Stats, heroLevel: numbe
     const dps = Math.max(baselineDps, Math.round(((heroDps * share) / effProbe) * rel));
     return {
       name: profile?.name || localNames[index],
+      uid: profile?.uid,
       classId,
       level: profile?.level || Math.max(dun.minLevel, heroLevel - 2 + Math.floor(Math.random() * 5)),
       bot: true,
@@ -1197,6 +1279,7 @@ function finishParty(st: GameState, win: boolean) {
   st.hero.gems += party.reward.gems;
   st.totals.goldEarned += party.reward.gold;
   st.totals.partyWins += 1;
+  tally(st, "party");
   st.pathXp += party.reward.pathXp;
 
   const pool = allSetPool(party.tier);
@@ -1449,6 +1532,7 @@ function freeSlotForSet(st: GameState): boolean {
  * вещь легла в рюкзак.
  */
 function stashLoot(st: GameState, it: Item, label: string): boolean {
+  tally(st, "items");
   if (autoSellItem(st, it)) {
     st.run.goldEarned += Math.max(1, Math.round(it.sell * AUTO_SELL_RATE));
     return false;
@@ -1579,6 +1663,7 @@ function duelSkillFx(st: GameState, def: SkillDef) {
     path: def.path ?? null,
     effect: def.effect,
     motion: skillMotion(def),
+    skill: def.id,
     x: 62,
     y: 34,
     life: 1.2,
@@ -1688,6 +1773,7 @@ function duelTick(st: GameState, dt: number) {
       D.foe = { ...D.foe, hp: D.foe.hp - proc.damage };
       if (stats.lifesteal > 0) D.heroHp = Math.min(stats.maxHp, D.heroHp + proc.damage * stats.lifesteal / 100);
       duelFx(st, fmt(proc.damage), "skill", 58 + Math.random() * 20, 22 + Math.random() * 26);
+      st.duel.skillFx = procFxList(st, st.duel.skillFx, proc.fired, 58, 26);
     }
     if (proc.freeze > 0) freeze(D, proc.freeze);
   }
@@ -1876,6 +1962,7 @@ function runHeroHit(st: GameState, mult: number, skill = false): number {
       st.run.enemy = { ...st.run.enemy, hp: st.run.enemy.hp - proc.damage };
       st.totals.dmgDealt += proc.damage;
       runFx(st, fmt(proc.damage), "skill");
+      st.run.skillFx = procFxList(st, st.run.skillFx, proc.fired, 62, 30);
     }
     if (proc.freeze > 0 && st.run.enemy) freeze(st.run, proc.freeze, st.run.enemy.boss);
   }
@@ -2093,6 +2180,7 @@ function runEnemyHit(st: GameState) {
  * первопрохождение ступени (0, если ступень уже пройдена).
  */
 function portalVictory(st: GameState, depth: number, reached: number): number {
+  tally(st, "portal");
   // Финал забега — и есть праздник: свой кусок пройденный Портал отдаёт
   // всегда, а боссы сверху — уже джекпот (PORTAL_SET_DROP_CHANCE).
   const it = abyssPiece(st, portalIlvl(depth), reached);
@@ -2155,6 +2243,7 @@ function endRun(st: GameState, win: boolean, abandoned = false): GameState {
     const done = st.daily.expRuns || 0;
     const soft = done >= EXP_DAILY_FULL ? EXP_DAILY_SOFT : 1;
     st.daily = { ...st.daily, expRuns: done + 1 };
+    st.weekly = { ...st.weekly, expRuns: (st.weekly.expRuns ?? 0) + 1 };
     if (done === EXP_DAILY_FULL) {
       toast(st, `Дневная щедрость экспедиций исчерпана: дальше награды ×${EXP_DAILY_SOFT}`, "warn");
     }
@@ -2237,11 +2326,41 @@ function pushSkillFx(st: GameState, def: SkillDef, target: { x?: number; y?: num
     path: def.path ?? null,
     effect: def.effect,
     motion: skillMotion(def),
+    skill: def.id,
     x: target.x ?? 80,
     y: target.y ?? 46,
     life: 1.2,
   };
   st.battle.skillFx = [fx, ...st.battle.skillFx].slice(0, 4);
+}
+
+/** Что упало в снаряде прока: тема, подпись на плашке и имя навыка-носителя. */
+type ProcShot = { name: string; icon: string; effect: SkillFx["effect"]; skill: string };
+
+/**
+ * Снаряды сработавших проков: «Тлеющий шар» и «Ледяные осколки» идут тем же
+ * каналом, что и каст, — иначе пассивка выглядит как ещё один удар руки, а их
+ * урон на ферме и в Бездне ничем не подписан.
+ */
+function procFxList(st: GameState, prev: SkillFx[], shots: ProcShot[], x: number, y: number): SkillFx[] {
+  let out = prev;
+  for (const s of shots) {
+    st.fxSeq += 1;
+    out = [{
+      id: st.fxSeq,
+      name: s.name,
+      icon: s.icon,
+      path: null,
+      effect: s.effect,
+      motion: "strike" as const,
+      skill: s.skill,
+      proc: true,
+      x: x + Math.random() * 10,
+      y: y + Math.random() * 10,
+      life: 1.0,
+    }, ...out].slice(0, 4);
+  }
+  return out;
 }
 
 /** Числа урона в забеге: тот же канал, что на ферме, иначе Портал — немой экран. */
@@ -2264,6 +2383,7 @@ function runSkillFx(st: GameState, def: SkillDef) {
     path: def.path ?? null,
     effect: def.effect,
     motion: skillMotion(def),
+    skill: def.id,
     x: 80,
     y: 46,
     life: 1.2,
@@ -2358,10 +2478,11 @@ export function shardsTarget<T extends Pick<Enemy, "armor" | "resist" | "lvl">>(
 export function procOnHit(
   s: GameState, stats: Stats, ps: ProcState, enemy: Enemy | null, vuln: number,
   castMult = autoCastMult(stats), rollCrit = true,
-): { damage: number; freeze: number } {
+): { damage: number; freeze: number; fired: ProcShot[] } {
   let damage = 0;
   let freezeSec = 0;
-  if (!enemy) return { damage, freeze: freezeSec };
+  const fired: ProcShot[] = [];
+  if (!enemy) return { damage, freeze: freezeSec, fired };
   // «Тление» крутит шанс, «Дикое пламя» — силу; горение получает силу сразу,
   // иначе узел ветки продавал бы только половину ветки.
   const procChance = 1 + stats.procChancePct / 100;
@@ -2382,8 +2503,11 @@ export function procOnHit(
     damage += Math.max(1, Math.round(damageToEnemy(raw, stats, enemy, heroDamageType(s.hero.classId))));
     if (proc.kind === "shards") ps.shardsT = proc.shardsDur ?? 5;
     if (proc.kind === "frost") freezeSec = Math.max(freezeSec, proc.freeze?.(lvl) ?? 0);
+    // Мгновенный прок — это отдельный снаряд: без него «Ледяные осколки»
+    // приходят просто ещё одной цифрой, и непонятно, что сняло полосу.
+    fired.push({ name: proc.name, icon: proc.icon, effect: proc.effect, skill: `${id}:proc` });
   }
-  return { damage, freeze: freezeSec };
+  return { damage, freeze: freezeSec, fired };
 }
 
 /** Тик проков: окно осколков тает, горение наносит урон. Дробный остаток копится. */
@@ -2449,6 +2573,7 @@ function heroHit(st: GameState, stats: Stats, mult: number, skill = false): numb
       st.battle.enemy = { ...st.battle.enemy, hp: st.battle.enemy.hp - proc.damage };
       st.totals.dmgDealt += proc.damage;
       pushFx(st, fmt(proc.damage), "skill", 58 + Math.random() * 20, 20 + Math.random() * 28);
+      st.battle.skillFx = procFxList(st, st.battle.skillFx, proc.fired, 62, 30);
     }
     if (proc.freeze > 0 && st.battle.enemy) freeze(st.battle, proc.freeze, st.battle.enemy.boss);
   }
@@ -2863,13 +2988,31 @@ export function getMetric(s: GameState, key: string): number {
     case "wgold": return s.weekly?.gold ?? 0;
     case "wcasts": return s.weekly?.casts ?? 0;
     case "wres": return s.weekly?.resources ?? 0;
+    // Метрики досок контрактов: «сегодня» и «эта неделя» по одной паре полей.
+    case "ditems": return s.daily.items ?? 0;
+    case "dduels": return s.daily.duels ?? 0;
+    case "dforge": return s.daily.forge ?? 0;
+    case "dcraft": return s.daily.craft ?? 0;
+    case "dparty": return s.daily.party ?? 0;
+    case "dportal": return s.daily.portal ?? 0;
+    case "dexp": return s.daily.expRuns ?? 0;
+    case "dzone": return (s.daily.clears ?? []).length;
+    case "dsparks": return (s.daily.sparkFarm ?? 0) + (s.daily.portalSparks ?? 0) + (s.daily.expSparks ?? 0);
+    case "dbloodfarm": return s.daily.bloodFarm ?? 0;
+    case "witems": return s.weekly?.items ?? 0;
+    case "wduels": return s.weekly?.duels ?? 0;
+    case "wforge": return s.weekly?.forge ?? 0;
+    case "wcraft": return s.weekly?.craft ?? 0;
+    case "wparty": return s.weekly?.party ?? 0;
+    case "wportal": return s.weekly?.portal ?? 0;
+    case "wexp": return s.weekly?.expRuns ?? 0;
     default: return 0;
   }
 }
 
 /* =============== state factory =============== */
 export function newGame(): GameState {
-  return {
+  const s: GameState = {
     v: 1,
     hero: { classId: "mage", name: "Бродяга", level: 1, xp: 0, skillPoints: 1, gold: 100, gems: 10, potions: 2, hp: 95 },
     equip: { weapon: null, helm: null, amulet: null, armor: null, gloves: null, boots: null, ring1: null, ring2: null },
@@ -2912,7 +3055,13 @@ export function newGame(): GameState {
     base: { unlocked: false, buildings: {}, resources: {}, lastCollectTime: 0 },
     social: { referred: [] },
     campaign: emptyCampaign(),
+    contractSeed: Math.floor(Math.random() * 2 ** 31),
   };
+  // Доска рисуется при создании: ярус первого акта ограничен, и тянуть набор
+  // заново при каждом рендере означало бы другой список после открытия акта.
+  s.daily.contracts = drawContracts(s, "daily", s.daily.date);
+  s.weekly.contracts = drawContracts(s, "weekly", s.weekly.week);
+  return s;
 }
 
 /** Общее создание забега (экспедиция/портал): стартовые HP, сгоревшая связка модов, первый враг. */
@@ -3460,6 +3609,7 @@ export function reducer(s: GameState, a: Action): GameState {
         st.runes = { inventory: runes };
         toast(st, `Высечена руна: «${runeDef.name}» тира ${tier}!`, "gem");
       }
+      tally(st, "craft");
       return st;
     }
 
@@ -3633,6 +3783,27 @@ export function reducer(s: GameState, a: Action): GameState {
       return st;
     }
 
+    case "CLAIM_CONTRACT": {
+      const period = a.period === "weekly" ? "weekly" : "daily";
+      const def = CONTRACT_POOL.find(c => c.id === a.id && c.period === period);
+      const claimed = period === "daily" ? s.daily.claimed : s.weekly.claimed;
+      if (!def || claimed.includes(a.id) || getMetric(s, def.metric) < def.target) return s;
+      const st: GameState = { ...s, hero: { ...s.hero }, duel: { ...s.duel } };
+      grantContractReward(st, def.reward);
+      const next = [...claimed, a.id];
+      // Закрытая целиком доска платит сверху: иначе четыре контракта читаются
+      // как четыре кнопки, а не как план вечера.
+      const board = boardOf(s, period);
+      const full = board.length > 1 && board.every(c => next.includes(c.id));
+      const bonus = period === "daily" ? CONTRACT_BOARD_BONUS : CONTRACT_WEEK_BONUS;
+      if (full) grantContractReward(st, bonus);
+      if (period === "daily") st.daily = { ...st.daily, claimed: next };
+      else st.weekly = { ...st.weekly, claimed: next };
+      toast(st, `Контракт: «${def.title}» +${rewardText(def.reward)}` +
+        (full ? ` · доска закрыта: +${rewardText(bonus)}` : ""), "gem");
+      return st;
+    }
+
     case "UPGRADE_SLOT": {
       const lvl = s.slotLevel[a.slot] || 0;
       const st = { ...s, hero: { ...s.hero }, slotLevel: { ...s.slotLevel }, resources: { ...s.resources } };
@@ -3650,6 +3821,7 @@ export function reducer(s: GameState, a: Action): GameState {
       const chance = sharpenChance(a.stone, lvl);
       if (Math.random() * 100 < chance) {
         st.slotLevel[a.slot] = lvl + 1;
+        tally(st, "forge");
         toast(st, `Заточка удалась: +${lvl + 1} (${SLOT_UP_BONUS * (lvl + 1)}% к базе предмета)`, "gem");
       } else {
         toast(st, `Заточка не удалась (${stoneDef.name}, шанс был ${chance}%)`, "warn");
@@ -3871,7 +4043,7 @@ export function reducer(s: GameState, a: Action): GameState {
       st.duel.placementLeft = d.placementLeft;
       st.duel.provisional = d.provisional;
       st.duel.duelsToday = (s.duel.duelsToday || 0) + 1;
-      if (d.won) st.duel.wins += 1; else st.duel.losses += 1;
+      if (d.won) { st.duel.wins += 1; tally(st, "duels"); } else st.duel.losses += 1;
       st.hero.gold += d.reward.gold;
       st.totals.goldEarned += d.reward.gold;
       if (d.reward.gems) st.hero.gems += d.reward.gems;
@@ -4748,7 +4920,11 @@ function runTick(s: GameState, dt: number): GameState {
     if (burn > 0) {
       R.enemy = { ...R.enemy, hp: R.enemy.hp - burn };
       st.totals.dmgDealt += burn;
-      if (R.enemy.hp <= 0) runKill(st);
+      // Та же граница, что на ферме: тикающее горение подписывает только добивание.
+      if (R.enemy.hp <= 0) {
+        runFx(st, fmt(burn), "skill", 66 + Math.random() * 14, 26 + Math.random() * 20);
+        runKill(st);
+      }
     }
   }
   if (R.frozenT > 0) R.frozenT = Math.max(0, R.frozenT - dt);
@@ -4806,15 +4982,21 @@ function tick(s: GameState, dt: number): GameState {
     current = { ...current, activity };
   }
   if (s.daily.date !== todayStr() || s.weekly.week !== weekKey()) {
+    const freshDay = s.daily.date !== todayStr();
+    const freshWeek = s.weekly.week !== weekKey();
+    const daily = freshDay
+      ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 }
+      : s.daily;
+    const weekly = freshWeek ? emptyWeekly() : s.weekly;
     current = {
       ...current,
-      daily: s.daily.date !== todayStr()
-        ? { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 }
-        : s.daily,
-      weekly: s.weekly.week !== weekKey() ? emptyWeekly() : s.weekly,
-      duel: { ...s.duel, tokens: s.daily.date !== todayStr() ? Math.min(DUEL_TOKENS_MAX, s.duel.tokens + 1) : s.duel.tokens, rankClaimed: s.daily.date !== todayStr() ? false : s.duel.rankClaimed },
+      // Доска рисуется один раз за период и живёт в сейве: посреди дня контракт
+      // не должен исчезать, даже если открылся новый акт или приехали параметры VK.
+      daily: { ...daily, contracts: daily.contracts?.length ? daily.contracts : drawContracts(current, "daily", todayStr()) },
+      weekly: { ...weekly, contracts: weekly.contracts?.length ? weekly.contracts : drawContracts(current, "weekly", weekKey()) },
+      duel: { ...current.duel, tokens: freshDay ? Math.min(DUEL_TOKENS_MAX, current.duel.tokens + 1) : current.duel.tokens, rankClaimed: freshDay ? false : current.duel.rankClaimed },
     };
-    if (current.daily.date !== s.daily.date) toast(current, "Новый день: +1 жетон дуэлей", "gem");
+    if (freshDay) toast(current, "Новый день: +1 жетон дуэлей", "gem");
   }
   // «Бонус за онлайн»: секунды считаются по часам, а не по dt — серверный
   // симулятор прокручивает тики пачкой, и по dt набежала бы вечная накрутка.
@@ -5057,7 +5239,12 @@ function farmTick(s: GameState, dt: number): GameState {
     if (burn > 0) {
       B.enemy = { ...B.enemy, hp: B.enemy.hp - burn };
       st.totals.dmgDealt += burn;
-      if (B.enemy.hp <= 0) killEnemy(st, stats);
+      // Горение капает каждый тик — числа от него ставим только на добивание,
+      // иначе экран тонет в цифрах, а «что убило следующую волну» так и не видно.
+      if (B.enemy.hp <= 0) {
+        pushFx(st, fmt(burn), "skill", 66 + Math.random() * 14, 26 + Math.random() * 20);
+        killEnemy(st, stats);
+      }
     }
   }
   if (B.frozenT > 0) B.frozenT = Math.max(0, B.frozenT - dt);
@@ -5183,7 +5370,9 @@ export function migrateState(input: GameState): GameState {
   if (s.hero.gold == null) s.hero.gold = 100;
   if (s.hero.gems == null) s.hero.gems = 10;
   if (s.hero.potions == null) s.hero.potions = 2;
-  s.daily = { ...ref.daily, ...(s.daily || {}), claimed: [...(s.daily?.claimed || [])] };
+  // Доску контрактов из эталона не тащим: newGame() рисует её для нового
+  // персонажа первого акта, и старый сейв без своей доски унаследовал бы детскую.
+  s.daily = { ...ref.daily, contracts: [], ...(s.daily || {}), claimed: [...(s.daily?.claimed || [])] };
   if (!s.zones || s.zones < 1) s.zones = 1;
   if (!s.bossDone) s.bossDone = ZONES.map(() => false);
   if (!s.achClaimed) s.achClaimed = [];
@@ -5472,6 +5661,10 @@ export function migrateState(input: GameState): GameState {
   if (s.campaign.reached >= ACTS.length && s.campaign.raidTop < 1) {
     s.campaign = { ...s.campaign, raidTop: 1, raid: 1 };
   }
+  // Доска контрактов рисуется после синхронизации яруса: раньше она брала
+  // campaign.reached из сейва, и ветеран шестого акта получал доску первого.
+  if (!s.daily.contracts?.length) s.daily.contracts = drawContracts(s, "daily", s.daily.date || todayStr());
+  if (!s.weekly.contracts?.length) s.weekly = { ...s.weekly, contracts: drawContracts(s, "weekly", s.weekly.week) };
   // Мёртвый выбор AFK-наград: ни одна система не заполняла options, а экран
   // обещал «x2 за рекламу» и вложенную кнопку. Работает только реальный доход за время отсутствия.
   delete (s as { afkRewards?: unknown }).afkRewards;

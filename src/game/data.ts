@@ -202,6 +202,9 @@ export interface SkillProcDef {
   shardsIgnore?: (lvl: number) => number;
   /** frost: секунды оцепенения цели. */
   freeze?: (lvl: number) => number;
+  /** Тема снаряда: у прока она своя, «Ледяной метеор» не должен лететь огнём
+      только потому, что вырос из «Метеора». */
+  effect: "fire" | "ice" | "arrow" | "nature" | "arcane";
   desc: (lvl: number) => string;
 }
 
@@ -222,13 +225,13 @@ const METEOR_CRYO = 0.48;
 export const SKILL_PROCS: Record<string, SkillProcDef[]> = {
   fireball: [
     {
-      path: "pyro", name: "Тлеющий шар", icon: "flame", kind: "hit",
+      path: "pyro", name: "Тлеющий шар", icon: "flame", kind: "hit", effect: "fire",
       chance: () => PROC_CHANCE,
       mult: l => fireballBase(l) * FIREBALL_PYRO,
       desc: l => `Каждый удар автоатаки с шансом ${PROC_CHANCE}% выпускает шар на ${Math.round(fireballBase(l) * FIREBALL_PYRO * 100)}% урона атаки. Кнопки нет — шар вылетает сам.`,
     },
     {
-      path: "cryo", name: "Ледяные осколки", icon: "crystal", kind: "shards",
+      path: "cryo", name: "Ледяные осколки", icon: "crystal", kind: "shards", effect: "ice",
       chance: () => PROC_CHANCE,
       mult: l => fireballBase(l) * FIREBALL_CRYO,
       shardsDur: SHARDS_DUR, shardsChance: () => 45, shardsIgnore: l => Math.min(70, 40 + 1.5 * skillRank(l)),
@@ -237,14 +240,14 @@ export const SKILL_PROCS: Record<string, SkillProcDef[]> = {
   ],
   meteor: [
     {
-      path: "pyro", name: "Горение", icon: "meteor", kind: "burn",
+      path: "pyro", name: "Горение", icon: "meteor", kind: "burn", effect: "fire",
       chance: () => BURN_CHANCE,
       burnPct: l => Math.round(meteorBase(l) * BURN_PYRO),
       burnDur: BURN_DUR,
       desc: l => `С шансом ${BURN_CHANCE}% удар автоатаки поджигает цель: ${Math.round(meteorBase(l) * BURN_PYRO)}% урона атаки каждую секунду, ${BURN_DUR} с подряд. Горение не обновляется слабее прежнего.`,
     },
     {
-      path: "cryo", name: "Ледяной метеор", icon: "meteor", kind: "frost",
+      path: "cryo", name: "Ледяной метеор", icon: "meteor", kind: "frost", effect: "ice",
       chance: () => BURN_CHANCE,
       mult: l => meteorBase(l) * METEOR_CRYO,
       freeze: l => 0.6 + 0.03 * skillRank(l),
@@ -1081,6 +1084,101 @@ export const WEEKLIES: QuestDef[] = [
   { id: "w3", title: "Скиллодром", desc: "Примени навыки 100 раз за неделю", metric: "wcasts", target: 100, reward: { gold: 1000, gems: 10 }, flavor: "Кнопки стёрлись до дыр. Это считается за кардио." },
   { id: "w4", title: "Кладовщик", desc: "Собери 150 ресурсов за неделю", metric: "wres", target: 150, reward: { gold: 1500, gems: 15 }, flavor: "Склад ломится. Инвентаризация отменяется на неопределённый срок." },
 ];
+
+/* ================= ДОСКА КОНТРАКТОВ =================
+ * Дейлики/недельники выше считаются тем, что герой и так делает, пока стоит на
+ * ферме: «убей 100» закрывается само, пока открыт экран. Контракты другой
+ * формы — они тянут в систему, которую игрок обычно обходит: Пати, Мастерскую,
+ * заточку, дуэли, Портал, экспедиции. Набор на день не случайный, а вытянутый
+ * из пула по дате и сиду сейва, поэтому игрок знает цель заранее и может
+ * спланировать вечер — но завтра на доске другие контракты.
+ *
+ * Нужен `need`: контракт обязан быть выполним. Кровь с Портала у игрока без
+ * четвёртого акта — не сложность, а обман.
+ */
+export interface ContractReward {
+  gold?: number; gems?: number; tokens?: number;
+  shards?: number; blood?: number; potions?: number;
+}
+export interface ContractDef {
+  id: string;
+  period: "daily" | "weekly";
+  /** Система, без которой контракт не выполняется (id фичи из UNLOCK). */
+  need?: string;
+  /** 1 — быстрый, 2 — требует режима, 3 — эндшпиль. */
+  tier: 1 | 2 | 3;
+  title: string; desc: string; metric: string; target: number;
+  reward: ContractReward; flavor: string;
+}
+
+export const CONTRACT_POOL: ContractDef[] = [
+  // — Ярус 1: доступен с первого акта, закрывается за один вечер —
+  { id: "c_boss3", period: "daily", tier: 1, title: "Три головы", desc: "Победи 3 боссов сегодня", metric: "dbosses", target: 3,
+    reward: { gold: 1500, gems: 4 }, flavor: "Боссы — единственные твари, которые приходят на зов лично." },
+  { id: "c_res80", period: "daily", tier: 1, title: "Заготовки", desc: "Собери 80 ресурсов сегодня", metric: "dres", target: 80,
+    reward: { gold: 1200, shards: 25 }, flavor: "Чулан, набитый доверху, — тоже план." },
+  { id: "c_items12", period: "daily", tier: 1, title: "Руки-лопаты", desc: "Подними 12 предметов сегодня", metric: "ditems", target: 12,
+    reward: { gold: 1000, potions: 2 }, flavor: "Каждый предмет когда-нибудь станет чьим-то легендарным." },
+  { id: "c_zone2", period: "daily", tier: 1, title: "Два прохода", desc: "Зачисти 2 зоны сегодня", metric: "dzone", target: 2,
+    reward: { gold: 1500, gems: 3 }, flavor: "Один проход — случайность. Два — уже маршрут." },
+  { id: "c_gold12k", period: "daily", tier: 1, title: "Тяжёлый день", desc: "Заработай 12 000 золота сегодня", metric: "dgold", target: 12_000,
+    reward: { gold: 2500, gems: 3 }, flavor: "Считается только то, что не ушло в лавку." },
+
+  // — Ярус 2: второй акт и его системы — Пати, Мастерская, дуэли, экспедиции —
+  { id: "c_exp5", period: "daily", tier: 2, title: "Пять экспедиций", desc: "Заверши 5 экспедиций сегодня", metric: "dexp", target: 5,
+    reward: { shards: 60, gold: 3000 }, flavor: "Двадцать волн и выход. Тренировка на характер." },
+  { id: "c_party1", period: "daily", tier: 2, need: "party", title: "Рейд втроём", desc: "Победи в 1 пати-подземелье", metric: "dparty", target: 1,
+    reward: { shards: 50, gems: 6, tokens: 1 }, flavor: "В одиночку босс не умирает, он только соглашается." },
+  { id: "c_craft2", period: "daily", tier: 2, need: "craft", title: "Мастерская", desc: "Выполни 2 заказа в Мастерской", metric: "dcraft", target: 2,
+    reward: { shards: 45, gold: 3000 }, flavor: "Крафт — это когда удача перестаёт быть единственным Plan A." },
+  { id: "c_forge3", period: "daily", tier: 2, title: "Точильня", desc: "Получи 3 уровня заточки слотов", metric: "dforge", target: 3,
+    reward: { shards: 55 }, flavor: "Кузнец берёт дорого. Кузнец прав." },
+  { id: "c_duel2", period: "daily", tier: 2, need: "duel", title: "Две дуэли", desc: "Выиграй 2 дуэли сегодня", metric: "dduels", target: 2,
+    reward: { gems: 8, tokens: 2 }, flavor: "Побеждает тот, у кого меньше зелий и больше наглости." },
+  { id: "c_gold30k", period: "daily", tier: 2, title: "Золотой день", desc: "Заработай 30 000 золота сегодня", metric: "dgold", target: 30_000,
+    reward: { gems: 5, shards: 35 }, flavor: "Ферма окупается только на второй день." },
+
+  // — Ярус 3: четвёртый акт и выше — Портал, кровь, эндшпильные счётчики —
+  { id: "c_portal1", period: "daily", tier: 3, need: "portal", title: "Глубина", desc: "Пройди 1 глубину Портала", metric: "dportal", target: 1,
+    reward: { blood: 1, shards: 80, gems: 8 }, flavor: "Лифта нет. Есть только лестница и выбор — спрыгивать или нет." },
+  { id: "c_bloodfarm", period: "daily", tier: 3, title: "Кровь на повторе", desc: "Добудь 2 крови на повторных зачистках", metric: "dbloodfarm", target: 2,
+    reward: { blood: 1, gems: 6 }, flavor: "Старая зона всё ещё платит — просто платит тише." },
+  { id: "c_zone4", period: "daily", tier: 3, title: "Четыре зачистки", desc: "Зачисти 4 зоны сегодня", metric: "dzone", target: 4,
+    reward: { shards: 90, gems: 8 }, flavor: "Маршрут дня: четыре двери, четыре ключа." },
+  { id: "c_boss6", period: "daily", tier: 3, title: "Шесть голов", desc: "Победи 6 боссов сегодня", metric: "dbosses", target: 6,
+    reward: { shards: 70, gems: 8 }, flavor: "Профсоюз боссов подал на игру в суд." },
+  { id: "c_items40", period: "daily", tier: 3, title: "Сорок кусков", desc: "Подними 40 предметов сегодня", metric: "ditems", target: 40,
+    reward: { shards: 80, potions: 3 }, flavor: "Рюкзак кончится первым. Это нормально." },
+
+  // — Недельная доска: цели в семь раз длиннее, награда тоже —
+  { id: "w_c_kill3k", period: "weekly", tier: 1, title: "Тысяча и одна", desc: "Победи 3 000 врагов за неделю", metric: "wkills", target: 3_000,
+    reward: { gold: 6000, gems: 25, shards: 120 }, flavor: "Счётчик побед просит надбавку за счётчик побед." },
+  { id: "w_c_boss15", period: "weekly", tier: 1, title: "Пятнадцать голов", desc: "Победи 15 боссов за неделю", metric: "wbosses", target: 15,
+    reward: { gems: 30, tokens: 3, shards: 150 }, flavor: "Пятнадцать трофеев — уже не охота, а расписание." },
+  { id: "w_c_gold200k", period: "weekly", tier: 1, title: "Казна", desc: "Заработай 200 000 золота за неделю", metric: "wgold", target: 200_000,
+    reward: { gems: 25, shards: 150 }, flavor: "Золото не пахнет, а лежит." },
+  { id: "w_c_items200", period: "weekly", tier: 1, title: "Двести кусков", desc: "Подними 200 предметов за неделю", metric: "witems", target: 200,
+    reward: { gold: 5000, gems: 20, shards: 130 }, flavor: "Инвентаризация перенесена на следующий век." },
+  { id: "w_c_exp40", period: "weekly", tier: 2, need: "run", title: "Сорок экспедиций", desc: "Заверши 40 экспедиций за неделю", metric: "wexp", target: 40,
+    reward: { shards: 300, gems: 20 }, flavor: "Экспедиция — это марафон, где финиш каждый раз новый." },
+  { id: "w_c_portal5", period: "weekly", tier: 3, need: "portal", title: "Пять глубин", desc: "Пройди 5 глубин Портала за неделю", metric: "wportal", target: 5,
+    reward: { blood: 2, shards: 250, gems: 30 }, flavor: "Глубина не измеряется метрами. Только кровью." },
+  { id: "w_c_party6", period: "weekly", tier: 2, need: "party", title: "Шесть рейдов", desc: "Победи в 6 пати-подземельях за неделю", metric: "wparty", target: 6,
+    reward: { shards: 200, tokens: 4 }, flavor: "Шесть раз втроём — это уже отряд, а не случайные люди." },
+  { id: "w_c_forge12", period: "weekly", tier: 2, title: "Двенадцать рангов", desc: "Подними 12 уровней заточки за неделю", metric: "wforge", target: 12,
+    reward: { shards: 220, gems: 20 }, flavor: "Искры, камень и терпение. В этом порядке." },
+  { id: "w_c_duel10", period: "weekly", tier: 2, need: "duel", title: "Десять дуэлей", desc: "Выиграй 10 дуэлей за неделю", metric: "wduels", target: 10,
+    reward: { gems: 40, tokens: 4, shards: 180 }, flavor: "Десять побед — уже репутация. Одиннадцать — привычка." },
+];
+
+/** Сколько контрактов на доске: дневная — 4, недельная — 3. */
+export const CONTRACT_DAILY_COUNT = 4;
+export const CONTRACT_WEEKLY_COUNT = 3;
+/** Досягнутый акт → максимальный ярус контракта на доске. */
+export const CONTRACT_TIER_BY_REACH: [number, 1 | 2 | 3][] = [[0, 1], [2, 2], [4, 3]];
+/** За весь закрытый дневной набор — награда сверху, чтобы доска была планом, а не списком. */
+export const CONTRACT_BOARD_BONUS: ContractReward = { gems: 10, shards: 60, tokens: 1 };
+export const CONTRACT_WEEK_BONUS: ContractReward = { gems: 40, shards: 300, potions: 5 };
 
 /* ================= ЛЕТОПИСЬ =================
  * Постоянный трек прогресса. В отличие от квестов и ачивок (золото и кристаллы)

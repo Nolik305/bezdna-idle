@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BattleScreen } from "./BattleScreen";
 import { useGame } from "../game/useGame";
-import { getStats, newGame, reducer, spawnEnemy } from "../game/logic";
+import { emptyProcs, getStats, newGame, procOnHit, reducer, spawnEnemy } from "../game/logic";
+import { skillShot } from "../game/spriteAnims";
 import { SKILLS } from "../game/data";
 import type { GameState } from "../game/types";
 
@@ -33,7 +34,7 @@ function render(s: GameState) {
 
 const cast = (id: number, over: Partial<GameState["battle"]["skillFx"][number]> = {}) => ({
   id, name: "Огненный шар", icon: "flame", path: null, effect: "fire" as const,
-  motion: "strike" as const, x: 80, y: 44, life: 1.2, ...over,
+  motion: "strike" as const, skill: "fireball", x: 80, y: 44, life: 1.2, ...over,
 });
 
 describe("визуал каста навыков", () => {
@@ -80,5 +81,54 @@ describe("визуал каста навыков", () => {
     // Атака идёт своим каналом: цифра урона скилла (синяя, kind «skill») не
     // подменяет плашку каста, но и молнии на экране быть не должно.
     expect(next.battle.fx.some(f => f.kind === "dmg" || f.kind === "crit" || f.kind === "skill")).toBe(true);
+  });
+});
+/* =========================================================================
+   Проки идут тем же каналом, что и нажатые навыки: у них своя тема, свой
+   снаряд и своё имя. Если прок остаётся только цифрой, «чем это убило»
+   игрок узнаёт по логам, а не по экрану.
+   ========================================================================= */
+
+describe("снаряды пассивных проков", () => {
+  function pyromancer(): GameState {
+    let s = newGame();
+    s = reducer(s, { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    s.hero.level = 30;
+    s.path = "pyro";
+    s.modal = null;
+    return s;
+  }
+
+  it("мгновенный прок отдаёт имя, тему и свой идентификатор", () => {
+    const s = pyromancer();
+    const ps = emptyProcs();
+    const rnd = Math.random;
+    Math.random = () => 0; // шанс 15% проходит всегда, горение (kind burn) — нет
+    let out;
+    try {
+      out = procOnHit(s, getStats(s), ps, { ...spawnEnemy(0, 3), hp: 5e5, maxHp: 5e5 }, 1);
+    } finally {
+      Math.random = rnd;
+    }
+    expect(out.fired.map(f => f.name)).toEqual(["Тлеющий шар"]);
+    expect(out.fired[0]).toMatchObject({ effect: "fire", skill: "fireball:proc" });
+    expect(ps.burnT).toBeGreaterThan(0);
+  });
+
+  it("тик фермы кладёт прок в канал кастов, а не только в цифры урона", () => {
+    let s = pyromancer();
+    s.battle = { ...s.battle, enemy: { ...spawnEnemy(0, 3), hp: 5e5, maxHp: 5e5 } };
+    const rnd = Math.random;
+    Math.random = () => 0;
+    try {
+      for (let i = 0; i < 40; i++) s = reducer(s, { type: "TICK", dt: 0.1 });
+    } finally {
+      Math.random = rnd;
+    }
+    const procs = s.battle.skillFx.filter(f => f.proc);
+    expect(procs.length).toBeGreaterThan(0);
+    expect(procs[0].skill.endsWith(":proc")).toBe(true);
+    expect(procs[0].effect).toBe("fire");
+    expect(skillShot(procs[0].effect, procs[0].icon)!.flight).toBe("arc");
   });
 });

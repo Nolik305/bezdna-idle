@@ -14,6 +14,7 @@ import { DuelScreen } from "./ui/DuelScreen";
 import { PartyScreen } from "./ui/PartyScreen";
 import { Modals } from "./ui/Modals";
 import { ChatPanel } from "./ui/ChatPanel";
+import { PlayerCardHost } from "./ui/PlayerCard";
 import { ConsentScreen, readConsent } from "./ui/ConsentScreen";
 import { useVk, VkProvider } from "./platform/vk";
 import { initAudioLifecycle, playToastSound } from "./audio/engine";
@@ -332,6 +333,8 @@ function Shell() {
       {/* Личная переписка живёт внутри чата: отдельная плавающая кнопка почты
           перекрывала арену автобоя. */}
       <ChatPanel />
+      {/* Карточка игрока — одна на всё приложение: вызвать её могут из восьми экранов. */}
+      <PlayerCardHost />
     </div>
   );
 }

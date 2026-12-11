@@ -237,6 +237,17 @@ button:disabled { cursor: default; }
   font-size: 9px; line-height: 1.1; white-space: nowrap;
   color: var(--color-dim);
 }
+/* Пассивный прок — не нажатый навык: он короче, тише и без своего свечения,
+   иначе «Тлеющий шар» на каждом ударе спорит по вниманию с настоящим кастом. */
+.skill-badge-proc {
+  padding: 2px 6px 3px 5px;
+  border-width: 1px;
+  border-style: dashed;
+  box-shadow: none;
+  opacity: .82;
+  animation-duration: .8s;
+}
+.skill-badge-proc .skill-badge-name { font-size: 10px; }
 .skill-fire { color: #ff6b3d; }
 .skill-ice { color: #4cc3ff; }
 .skill-arrow { color: #f0b429; }

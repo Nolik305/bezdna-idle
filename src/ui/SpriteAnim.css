@@ -67,14 +67,37 @@
   width: 4.5rem;
   pointer-events: none;
   background-repeat: no-repeat;
-  /* Значение по умолчанию; BattleStage перекрывает его той же константой FLIGHT,
-     из которой считается и задержка реакции цели. */
-  animation: boltFly 0.18s ease-in forwards;
+  /* Значение по умолчанию; BattleStage перекрывает его своим ключом по типу
+     полёта — той же константой, из которой считается задержка реакции цели. */
+  animation: boltArc 0.18s ease-in forwards;
 }
 
 /* Комета твари летит в другую сторону, поэтому ленту разворачиваем зеркально:
    росчерк раскрывается по ходу полёта, а не против него. */
 .bolt-foe { --bflip: -1; }
+
+/* Магия идёт дугой: середина траектории приподнята, иначе шар «едет по линейке»
+   и выглядит декорацией, а не выстрелом. Координаты — проценты высоты арены,
+   поэтому и подъём считается в процентах. */
+@keyframes boltArc {
+  0% { left: var(--bx0, 22%); top: var(--by0, 42%); opacity: 0; transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(0.7); }
+  16% { opacity: 1; }
+  50% { top: calc((var(--by0, 42%) + var(--by1, 45%)) / 2 - 9%); transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(1); }
+  86% { opacity: 1; }
+  100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(var(--bflip, 1), 1) scale(1.05); }
+}
+
+/* Камень падает на цель сверху: разгоняется, растёт в размере и гаснет о землю. */
+@keyframes boltFall {
+  0% { left: var(--bx0, 66%); top: -14%; opacity: 0; transform: translate(-50%, -50%) scale(0.6) rotate(24deg); }
+  22% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { left: var(--bx1, 66%); top: var(--by1, 45%); opacity: 0; transform: translate(-50%, -50%) scale(1.25) rotate(24deg); }
+}
+
+/* Снаряд навыка крупнее кометы редкости: у каста свой вес, и на арене 4rem
+   рядом с 3rem читается как «произошло что-то большее, чем замах». */
+.bolt-skill { width: 5.4rem; }
 
 /* ---- Фамильяр ----
    Узел .orb — точка нулевого размера в центре спрайта: она катится по эллипсу, и
@@ -134,3 +157,24 @@
   55% { transform: translateX(calc(var(--odir, 1) * -0.3rem)) scale(.93); }
   100% { transform: translateX(0) scale(1); }
 }
+
+/* ---- Смерть и горение корпуса ----
+   У статичного моба (и у боссов) покадровой ленты смерти нет, поэтому труп
+   показывается здесь: корпус оседает, выцветает и рассыпается в сторону удара.
+   Без этого кадра волна выглядит живой ровно до того момента, когда её сменит
+   следующая — то есть ровно та проблема, из-за которой номера волн «прыгали». */
+@keyframes mobDissolve {
+  0% { opacity: 1; transform: translateY(0) scale(1, 1); filter: brightness(1.6); }
+  18% { opacity: 1; transform: translateY(-6%) scale(1.05, .94); filter: brightness(2); }
+  55% { opacity: .75; transform: translateY(6%) scale(.94, .8); filter: brightness(1.1) saturate(.6); }
+  100% { opacity: 0; transform: translateY(16%) scale(.82, .58); filter: brightness(.7) saturate(0) blur(1.5px); }
+}
+.mob-dissolve { animation: mobDissolve .58s ease-in forwards; }
+
+/* Горение показывается самим корпусом: у тика горения нет своего числа урона на
+   каждый кадр, и без подсветки «чем это убило» остаётся загадкой. */
+@keyframes mobBurn {
+  0%, 100% { filter: drop-shadow(0 0 5px #ff6b3d) saturate(1.15) brightness(1.02); }
+  50% { filter: drop-shadow(0 0 11px #ffb066) saturate(1.35) brightness(1.12); }
+}
+.mob-burning { animation: mobBurn .85s ease-in-out infinite; }

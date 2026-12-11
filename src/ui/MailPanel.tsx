@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useVk, type ChatMessage, type DmMessage, type DmThread } from "../platform/vk";
+import { useVk, type DmMessage, type DmThread, type FriendRow } from "../platform/vk";
 import { Avatar, relTime } from "./bits";
+import { openPlayerCard } from "./playerCardBus";
 
 const POLL_OPEN_MS = 4000;
+/** Сколько секунд висит «Точно удалить?», прежде чем отпустить диалог обратно. */
+const CONFIRM_SEC = 4;
 
 export interface MailPeer { id: number; name: string }
 
@@ -10,6 +13,9 @@ export interface MailPeer { id: number; name: string }
  * Личный диалог — вкладка внутри чата, а не отдельное окно: список диалогов и их
  * счётчик опрашивает ChatPanel и отдаёт сюда готовым массивом, чтобы на экране с
  * автобоем не плодить вторые запросы тех же данных.
+ *
+ * Новый диалог начинается только с друзей: поле «введи VK ID» заставляло игрока
+ * искать номер в чужом профиле, а номер — это не способ найти собеседника.
  */
 export function MailPanel({ threads, peer, onPeer }: {
   threads: DmThread[] | null;
@@ -21,9 +27,14 @@ export function MailPanel({ threads, peer, onPeer }: {
   const { inVk, launchParams, canModerate } = vk;
   const [msgs, setMsgs] = useState<DmMessage[]>([]);
   const [input, setInput] = useState("");
-  const [newId, setNewId] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Выбор собеседника из друзей: отдельный вид списка, а не модальное окно —
+  // панель чата и так маленькая, поверх неё третьего слоя не места.
+  const [picking, setPicking] = useState(false);
+  const [friends, setFriends] = useState<FriendRow[] | null>(null);
+  // Удаление диалога спрашивает второй раз: стёртая переписка не возвращается.
+  const [confirmDelete, setConfirmDelete] = useState(false);
   // Жалоба — на сообщение один раз за сессию: повторные отправки только засоряют
   // очередь модерации (на сервере они и так схлопываются unique-ключом).
   const [reported, setReported] = useState<Set<number>>(() => new Set());
@@ -37,6 +48,7 @@ export function MailPanel({ threads, peer, onPeer }: {
 
   useEffect(() => {
     setMsgs([]);
+    setConfirmDelete(false);
   }, [peerId]);
 
   useEffect(() => {
@@ -50,6 +62,21 @@ export function MailPanel({ threads, peer, onPeer }: {
     const t = setInterval(() => void load(), POLL_OPEN_MS);
     return () => { alive = false; clearInterval(t); };
   }, [peerId]);
+
+  // Друзья тянутся один раз за вход в выбор: список не меняется между сообщениями.
+  useEffect(() => {
+    if (!picking) return undefined;
+    let alive = true;
+    setFriends(null);
+    void apiRef.current.gameFriends().then(list => { if (alive) setFriends(list); });
+    return () => { alive = false; };
+  }, [picking]);
+
+  useEffect(() => {
+    if (!confirmDelete) return undefined;
+    const t = setTimeout(() => setConfirmDelete(false), CONFIRM_SEC * 1000);
+    return () => clearTimeout(t);
+  }, [confirmDelete]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -86,7 +113,7 @@ export function MailPanel({ threads, peer, onPeer }: {
     } else if (res.error === "links") {
       setNotice("Ссылки запрещены.");
     } else if (res.error === "no_such_player") {
-      setNotice("Игрока с таким VK ID нет.");
+      setNotice("Игрока нет в игре.");
     } else {
       setNotice("Не удалось отправить. Проверь соединение.");
     }
@@ -104,56 +131,99 @@ export function MailPanel({ threads, peer, onPeer }: {
     setNotice(res.ok ? "Жалоба отправлена — разберём в течение 48 часов." : "Не удалось отправить жалобу.");
   };
 
-  const startDialog = () => {
-    const target = Number(newId.trim());
-    if (!Number.isInteger(target) || target <= 0) { setNotice("Введи VK ID игрока"); return; }
+  const pickFriend = (f: FriendRow) => {
+    setPicking(false);
     setNotice(null);
-    setNewId("");
-    onPeer({ id: target, name: `id${target}` });
+    onPeer({ id: f.uid, name: f.name });
+  };
+
+  const deleteDialog = async () => {
+    if (!peerId) return;
+    if (!confirmDelete) { setConfirmDelete(true); return; }
+    setConfirmDelete(false);
+    if (!await apiRef.current.dmDeleteDialog(peerId)) {
+      setNotice("Не удалось удалить диалог. Проверь соединение.");
+      return;
+    }
+    setMsgs([]);
+    setInput("");
+    onPeer(null);
   };
 
   return (
     <>
       {!peerId ? (
-        <>
-          <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-1.5">
-            {threads === null && <div className="text-center text-[11px] text-dim py-8">Загрузка…</div>}
-            {threads !== null && threads.length === 0 && (
-              <div className="text-center text-[11px] text-dim/70 py-8">
-                Диалогов пока нет. Нажми на имя игрока в чате или введи его VK ID.
-              </div>
-            )}
-            {(threads ?? []).map(t => (
-              <button key={t.peerId} onClick={() => onPeer({ id: t.peerId, name: t.name }, t.lastTs)}
-                className="flex items-center gap-2 rounded-xl border border-line/60 bg-abyss/60 px-2.5 py-2 text-left">
-                <Avatar src={t.avatar} name={t.name} />
-                <div className="flex-1 min-w-0">
-                  <div className="text-[11px] font-bold text-fog truncate">
-                    {t.name} <span className="text-[9px] font-normal text-dim">(id {t.peerId})</span>
+        picking ? (
+          <>
+            <div className="flex items-center justify-between px-3 py-1.5 border-b border-line/60">
+              <button onClick={() => setPicking(false)} className="text-[11px] font-display text-arc hover:underline">← ко всем диалогам</button>
+              <span className="text-[9px] text-dim">друзья</span>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-1.5">
+              {friends === null && <div className="text-center text-[11px] text-dim py-8">Загрузка…</div>}
+              {friends !== null && friends.length === 0 && (
+                <div className="text-center text-[11px] text-dim/70 py-8">
+                  Друзей пока нет. Добавь игрока из чата или из его карточки.
+                </div>
+              )}
+              {(friends ?? []).map(f => (
+                <button key={f.uid} onClick={() => pickFriend(f)}
+                  className="flex items-center gap-2 rounded-xl border border-line/60 bg-abyss/60 px-2.5 py-2 text-left">
+                  <Avatar src={f.avatar} name={f.name} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] font-bold text-fog truncate">{f.name}</div>
+                    <div className="text-[10px] text-dim truncate">{f.online ? "в сети" : "не в сети"} · {f.level} ур.</div>
                   </div>
-                  <div className="text-[10px] text-dim truncate">{t.lastFromMe ? "ты: " : ""}{t.lastText}</div>
+                  <span className="text-[9px] text-gold/70 shrink-0">написать ▸</span>
+                </button>
+              ))}
+            </div>
+            {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
+            <div className="px-3 pb-1.5 text-[8px] text-dim/50">переписку видят только двое · сообщения хранятся сутки после прочтения</div>
+          </>
+        ) : (
+          <>
+            <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-1.5">
+              {threads === null && <div className="text-center text-[11px] text-dim py-8">Загрузка…</div>}
+              {threads !== null && threads.length === 0 && (
+                <div className="text-center text-[11px] text-dim/70 py-8">
+                  Диалогов пока нет. Нажми на имя игрока в чате или напиши другу.
                 </div>
-                <div className="flex flex-col items-end gap-0.5 shrink-0">
-                  <span className="text-[9px] text-dim/70">{relTime(t.lastTs)}</span>
-                  {t.unread > 0 && <span className="bg-ember text-white text-[9px] px-1.5 rounded-full font-bold">{t.unread}</span>}
-                </div>
-              </button>
-            ))}
-          </div>
-          <div className="border-t border-line/60 p-2 flex gap-1.5">
-            <input value={newId} onChange={e => setNewId(e.target.value)} placeholder="VK ID игрока" inputMode="numeric"
-              onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) startDialog(); }}
-              className="flex-1 bg-black/30 border border-line/60 rounded-lg px-2.5 py-1.5 text-[12px] text-fog placeholder-dim focus:outline-none focus:border-gold/60" />
-            <button onClick={startDialog} className="btn btn-gold px-3 py-1.5 text-[11px]">Написать</button>
-          </div>
-          {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
-          <div className="px-3 pb-1.5 text-[8px] text-dim/50">переписку видят только двое · ⚑ на сообщение — жалоба за 48 ч</div>
-        </>
+              )}
+              {(threads ?? []).map(t => (
+                <button key={t.peerId} onClick={() => onPeer({ id: t.peerId, name: t.name }, t.lastTs)}
+                  className="flex items-center gap-2 rounded-xl border border-line/60 bg-abyss/60 px-2.5 py-2 text-left">
+                  <Avatar src={t.avatar} name={t.name} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] font-bold text-fog truncate">{t.name}</div>
+                    <div className="text-[10px] text-dim truncate">{t.lastFromMe ? "ты: " : ""}{t.lastText}</div>
+                  </div>
+                  <div className="flex flex-col items-end gap-0.5 shrink-0">
+                    <span className="text-[9px] text-dim/70">{relTime(t.lastTs)}</span>
+                    {t.unread > 0 && <span className="bg-ember text-white text-[9px] px-1.5 rounded-full font-bold">{t.unread}</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="border-t border-line/60 p-2">
+              <button onClick={() => { setNotice(null); setPicking(true); }}
+                className="btn btn-gold w-full py-1.5 text-[11px]">Написать другу</button>
+            </div>
+            {notice && <div className="px-3 pb-1.5 text-[10px] text-ember">{notice}</div>}
+            <div className="px-3 pb-1.5 text-[8px] text-dim/50">переписку видят только двое · сообщения хранятся сутки после прочтения</div>
+          </>
+        )
       ) : (
         <>
-          <div className="flex items-center justify-between px-3 py-1.5 border-b border-line/60">
-            <span className="text-[11px] font-display text-gold truncate">{peerName}</span>
-            <span className="text-[9px] text-dim shrink-0">id{peerId}</span>
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-line/60">
+            <button onClick={() => openPlayerCard(peerId, peerName)} title="Карточка игрока"
+              className="text-[11px] font-display text-gold truncate hover:underline text-left">{peerName}</button>
+            <button onClick={() => void deleteDialog()}
+              title={confirmDelete ? "Переписка удалится у обоих" : "Удалить диалог"}
+              className={`text-[9px] px-1.5 py-0.5 rounded-lg border shrink-0 ${
+                confirmDelete ? "text-ember border-ember/50 bg-ember/10" : "text-dim border-line/60 hover:text-ember"}`}>
+              {confirmDelete ? "Точно удалить?" : "Удалить диалог"}
+            </button>
           </div>
           <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto scroll-slim p-2.5 flex flex-col gap-2">
             {msgs.length === 0 && <div className="text-center text-[11px] text-dim/70 py-8">Сообщений пока нет. Напиши первым!</div>}

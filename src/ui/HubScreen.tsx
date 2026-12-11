@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useGame } from "../game/useGame";
 import { activeSeasonalEvent, ACTS, CLASSES, DAILIES, ONLINE_BONUS, QUESTS, WEEKLIES, ZONES } from "../game/data";
-import { actClaimable, featureLockLabel, featureUnlocked, getMetric, todayStr } from "../game/logic";
+import { actClaimable, boardOf, featureLockLabel, featureUnlocked, getMetric, todayStr } from "../game/logic";
 import { HeroArt } from "./art";
 import { Icon } from "./bits";
 import type { MoreSegment } from "./MoreScreen";
@@ -99,6 +99,8 @@ export function HubScreen({ onNavigate }: { onNavigate: (target: HubTarget, segm
     ...QUESTS.filter(q => !s.questsClaimed.includes(q.id)),
     ...DAILIES.filter(q => !s.daily.claimed.includes(q.id)),
     ...WEEKLIES.filter(q => !s.weekly.claimed.includes(q.id)),
+    ...boardOf(s, "daily").filter(c => !s.daily.claimed.includes(c.id)),
+    ...boardOf(s, "weekly").filter(c => !s.weekly.claimed.includes(c.id)),
   ].some(q => getMetric(s, q.metric) >= q.target);
   const campaignReady = ACTS.some(act => actClaimable(s, act));
   const lock = (id: string) => !featureUnlocked(s, id);

@@ -104,12 +104,20 @@ export function mobSheet(key: string, boss: boolean): SheetSet | null {
   return MOB_SHEETS[key] ?? null;
 }
 
-/** Сколько секунд держать убитую тварь на сцене: без ленты смерти — ноль, и
-    сцена меняет моба сразу. Нужен там, где hp цели не виден (ферма). */
+/**
+ * Сколько секунд держать убитую тварь на сцене: без ленты смерти — базовый
+ * роспуск (CSS mob-dissolve), и сцена всё равно меняет моба не раньше, чем
+ * тварь успела упасть на глазах. Нужен там, где hp цели не виден (ферма).
+ * Без этой паузы статичные мобы (все, кроме волка, и все боссы) исчезали в том
+ * же кадре, что и следующая волна входила: номера волн убегали на несколько
+ * вперёд, а тварь так и не появлялась на экране.
+ */
+const DEATH_MS = { mob: 560, boss: 860 };
+
 export function mobDeathMs(key: string | undefined, boss: boolean): number {
   const set = key ? MOB_SHEETS[key] : null;
   const d = set && !boss ? set.anims.death : null;
-  return d ? animDuration(d) * 1000 : 0;
+  return d ? animDuration(d) * 1000 : boss ? DEATH_MS.boss : DEATH_MS.mob;
 }
 
 /** Какую ленту реально показывать: нет удара — стойку, а не пустоту. */
@@ -163,6 +171,61 @@ export function orbSheet(rarity: number): OrbSheet {
 
 export function boltSheet(rarity: number): BoltSheet {
   return { url: `${SPRITE_BASE}sprites/anims/orb/${rarity}/bolt.png`, frames: 3, cell: BOLT_CELL, glow: orbGlow(rarity) };
+}
+
+/**
+ * Снаряд навыка и прока. От снаряда автоатаки он отличается и формой, и цветом:
+ * комета редкости — это «рука», а темный/огненный/лёдный сгусток — это то, что
+ * игрок купил прокачкой. Формы две (магия и стрела), цвета снимаются фильтром:
+ * пять лент по 270 КБ против двух — как уже сделано с палитрой мобов.
+ */
+export type Flight = "arc" | "straight" | "fall";
+
+export interface SkillShot extends BoltSheet {
+  /** Траектория: дуга от шара, прямая стрела, падение с неба. */
+  flight: Flight;
+  /** Фильтр темы поверх собственной заливки ленты. */
+  filter: string;
+}
+
+const SKILL_CELL = { w: 288, h: 144 };
+
+/** Те же цвета тем, что у вспышки каста в .skill-* (src/index.css). */
+const SKILL_THEME: Record<string, { glow: string; hue: number }> = {
+  fire: { glow: "#ff6b3d", hue: 15 },
+  ice: { glow: "#4cc3ff", hue: 200 },
+  arcane: { glow: "#c084fc", hue: 285 },
+  nature: { glow: "#4ade80", hue: 130 },
+  arrow: { glow: "#f0b429", hue: 42 },
+};
+
+/** Собственный цвет лент: лазурная комета и янтарная стрела. Тема — сдвиг от
+    него, а не от «нулевого» оттенка: hue-rotate считается от того, что нарисовано. */
+const SHOT_HUE = { magic: 200, arrow: 42 };
+
+/** Кратчайший поворот цвета: 200° → 15° это −185°, а не +175° (матрица CSS
+    доворачивает как раз на величину аргумента). */
+const hueShift = (from: number, to: number) => ((to - from + 540) % 360) - 180;
+
+/**
+ * Что выпустит навык: форма — по теме (стрелы летят стрелами), траектория — по
+ * иконке: «Метеор» и «Горение» падают сверху, всё остальное летит от шара в цель.
+ */
+export function skillShot(effect: string, icon: string): SkillShot | null {
+  const theme = SKILL_THEME[effect] ?? SKILL_THEME.arcane;
+  const family = effect === "arrow" || effect === "nature" ? "arrow" : "magic";
+  const flight: Flight = icon === "meteor" ? "fall" : family === "arrow" ? "straight" : "arc";
+  const deg = hueShift(SHOT_HUE[family], theme.hue);
+  return {
+    url: `${SPRITE_BASE}sprites/anims/skill/${family}/bolt.png`,
+    frames: 3,
+    cell: SKILL_CELL,
+    glow: theme.glow,
+    filter: deg === 0
+      ? "saturate(1.1) brightness(1.04)"
+      : `hue-rotate(${deg}deg) saturate(1.15) brightness(1.04)`,
+    flight,
+  };
 }
 
 /** Длительность анимации в секундах — нужна, чтобы тряска не ломала ритм. */

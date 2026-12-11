@@ -11,8 +11,14 @@ vi.mock("../game/useGame", () => ({ useGame: vi.fn() }));
 vi.mock("./AdButton", () => ({ AdButton: () => null }));
 vi.mock("./art", () => ({ HeroArt: () => null, MonsterArt: () => null }));
 // Плашка волны живёт внутри BattleStage, поэтому подменяем арену сквозным
-// контейнером: проверяем именно разметку экрана, а не canvас тварей.
-vi.mock("./BattleStage", () => ({ BattleStage: ({ children }: { children?: ReactNode }) => createElement("div", null, children) }));
+// контейнером: проверяем именно разметку экрана, а не canvас тварей. Номер
+// сообщает кадр сцены — в SSR эффектов нет, поэтому он приходит через стаб.
+vi.mock("./BattleStage", () => ({
+  BattleStage: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+}));
+vi.mock("./wavePlaque", () => ({
+  useWavePlaque: () => ({ id: (globalThis as any).__plaque ?? null, onPlaque: () => {} }),
+}));
 
 function inRun(spawnT: number, wave = 7, boss = false): GameState {
   const s = newGame();
@@ -38,16 +44,22 @@ function render(s: GameState) {
   return renderToStaticMarkup(<RunScreen />).replace(/<!--[^>]*-->/g, "");
 }
 
-describe("граница волны на экране забега", () => {
-  it("показывает номер волны, пока новая тварь входит, и прячет его в бою", () => {
-    const gap = render(inRun(RUN_SPAWN_GAP));
-    expect(gap).toContain("ВОЛНА 7");
-    const fight = render(inRun(0));
-    expect(fight).toContain("Волна ");
-    expect(fight).not.toContain("ВОЛНА 7");
+describe("плашка волны на экране забега", () => {
+  it("печатает номер, который сообщила сцена, а не живой счётчик", () => {
+    (globalThis as any).__plaque = 7;
+    expect(render(inRun(RUN_SPAWN_GAP))).toContain("ВОЛНА 7");
+    expect(render(inRun(0, 12))).toContain("ВОЛНА 7");
+  });
+
+  it("молчит, пока кадр не показал живую тварь", () => {
+    (globalThis as any).__plaque = null;
+    const quiet = render(inRun(RUN_SPAWN_GAP, 7));
+    expect(quiet).toContain("Волна ");
+    expect(quiet).not.toContain("ВОЛНА");
   });
 
   it("на боссе подписывает плашку", () => {
+    (globalThis as any).__plaque = 10;
     expect(render(inRun(RUN_SPAWN_GAP, 10, true))).toContain("ВОЛНА 10 · БОСС");
   });
 });

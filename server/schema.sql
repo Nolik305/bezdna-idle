@@ -255,6 +255,8 @@ CREATE TABLE IF NOT EXISTS private_messages (
 );
 CREATE INDEX IF NOT EXISTS private_messages_from_idx ON private_messages (from_vk_id, id DESC);
 CREATE INDEX IF NOT EXISTS private_messages_to_idx ON private_messages (to_vk_id, id DESC);
+-- Сутки после прочтения: чистка идёт по read_at, поэтому индекс только по прочитанным.
+CREATE INDEX IF NOT EXISTS private_messages_read_idx ON private_messages (read_at) WHERE read_at IS NOT NULL;
 
 -- Гильдейский турнир: сетка между гильдиями, внутри пары — личные «призрачные»
 -- бои. Исход считает сервер по замороженному снимку билда, поэтому шмот, снятый
@@ -318,3 +320,32 @@ CREATE TABLE IF NOT EXISTS guild_tournament_duels (
   UNIQUE (match_id, idx)
 );
 CREATE INDEX IF NOT EXISTS guild_tournament_duels_match_idx ON guild_tournament_duels (match_id);
+
+-- Друзья игры. Не VK-друзья: мини-приложение не умеет слать заявки в VK, а свой
+-- список даёт то, ради чего он нужен — видеть своих в чате, топе и карточке.
+CREATE TABLE IF NOT EXISTS player_friends (
+  owner_vk BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  friend_vk BIGINT NOT NULL REFERENCES players(vk_user_id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_vk, friend_vk),
+  CHECK (owner_vk <> friend_vk)
+);
+CREATE INDEX IF NOT EXISTS player_friends_owner_idx ON player_friends (owner_vk);
+
+-- Журнал действий админки. Пишутся только записи: чтение баланса или поиск
+-- игрока в журнале утонули бы среди боевой сводки. Без него правку конфига,
+-- выдачу предмета или бан нельзя ни разобрать, ни откатить — единственное
+-- свидетельство было бы console.warn, а его после рестарта PM2 не вернуть.
+-- Пиается асинхронно и не ждёт ответа: журнал не должен уметь блокировать
+-- админку, а пропущенная строка лучше, чем отказ в выдаче предмета.
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id BIGSERIAL PRIMARY KEY,
+  admin_id BIGINT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  detail JSONB,
+  ip TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit (created_at DESC);
+CREATE INDEX IF NOT EXISTS admin_audit_admin_idx ON admin_audit (admin_id, created_at DESC);

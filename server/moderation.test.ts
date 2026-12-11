@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   roleOf, isProtected, listReports, resolveReport, listBans, listModerators,
-  dmThreads, dmMessages, dmInsert, dmDelete, dmForReport, playerExists,
+  dmThreads, dmMessages, dmInsert, dmDelete, dmDeleteThread, dmPurgeRead, dmForReport, playerExists,
 } from "./moderation.ts";
 
 /**
@@ -147,6 +147,21 @@ describe("личная почта", () => {
     expect(mod.calls[0].params).toEqual([3]);
 
     expect(await dmDelete(fakeDb([]), 7, 3, false)).toBe(false);
+  });
+
+  it("удаление диалога бьёт в обе стороны и по обоим участникам", async () => {
+    const db = fakeDb([{ re: /DELETE FROM private_messages/, rows: [] }]);
+    await dmDeleteThread(db, 7, 42);
+    expect(db.calls[0].sql).toMatch(/from_vk_id = \$1 AND to_vk_id = \$2/);
+    expect(db.calls[0].sql).toMatch(/from_vk_id = \$2 AND to_vk_id = \$1/);
+    expect(db.calls[0].params).toEqual([7, 42]);
+  });
+
+  it("суточная чистка берёт только прочитанное", async () => {
+    const db = fakeDb([{ re: /DELETE FROM private_messages/, rows: [] }]);
+    await dmPurgeRead(db);
+    expect(db.calls[0].sql).toMatch(/read_at IS NOT NULL/);
+    expect(db.calls[0].sql).toMatch(/read_at < now\(\) - interval '24 hours'/);
   });
 
   it("отправка, жалоба на сообщение и проверка получателя", async () => {

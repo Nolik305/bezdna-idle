@@ -70,6 +70,10 @@ export interface SkillFx {
   path: string | null;
   effect: "fire" | "ice" | "arrow" | "nature" | "arcane";
   motion: "strike" | "salvo" | "barrage";
+  /** Идентичность навыка или прока: по ней подбирается снаряд и траектория. */
+  skill: string;
+  /** Прок сработал сам от руки: у него свой темп и свой снаряд, не каст из ротации. */
+  proc?: boolean;
   x: number;
   y: number;
   life: number;
@@ -198,6 +202,19 @@ export interface DailyS {
   sparkFarm?: number;
   portalSparks?: number;
   expSparks?: number;
+  /**
+   * Счётчики досок контрактов. Контракты тянут в системы, которые игрок обходит,
+   * поэтому им нужны свои «сегодняшние» метрики, а не только убийства и золото.
+   */
+  items?: number; // поднято предметов
+  duels?: number; // побед в дуэлях
+  forge?: number; // уровней заточки слотов
+  craft?: number; // скрафчено предметов
+  party?: number; // побед в пати-подземельях
+  portal?: number; // пройденных глубин Портала
+  /** Набор контрактов дня, вытянутый по дате и сиду сейва: хранится, чтобы
+   *  доска не менялась посреди дня, даже если позже приедут данные VK. */
+  contracts?: string[];
   /** Дата последнего сброса: престиж — решение не чаще одного раза в сутки. */
   prestigeDate?: string;
   /** Кровь Демона, найденная на повторных зачистках зон сегодня (BLOOD_DAILY_CAP). */
@@ -231,6 +248,16 @@ export interface WeeklyS {
   casts: number;
   resources: number;
   claimed: string[];
+  /** Те же «сегодняшние» метрики, но за неделю: недельная доска длиннее дневной. */
+  items?: number;
+  duels?: number;
+  forge?: number;
+  craft?: number;
+  party?: number;
+  portal?: number;
+  expRuns?: number;
+  /** Набор контрактов недели, вытянутый по ключу недели и сиду сейва. */
+  contracts?: string[];
 }
 
 // Прогресс сезонного ивента (ограничен по времени).
@@ -335,6 +362,8 @@ export interface PartyMate {
   level: number;
   bot: boolean;
   source: "server" | "local";
+  /** vk id серверного напарника: по нему открывается карточка. У локального бота его нет. */
+  uid?: number;
   hp: number;
   maxHp: number;
   dps: number;
@@ -342,6 +371,7 @@ export interface PartyMate {
 }
 
 export interface PartyBotProfile {
+  uid?: number;
   name: string;
   classId: ClassId;
   level: number;
@@ -633,6 +663,9 @@ export interface GameState {
   runMods: Record<string, number>; // связка модов, ждущая входа в забег
   modUses: Record<string, number>; // всего купленных модов — метрика достижений
   metaRefunded?: boolean; // возврат осколков за старые ранги Алтаря: ровно один раз
+  /** Сид доски контрактов: задаётся один раз на аккаунт, дальше только читается,
+   *  чтобы набор дня не перетасовывался при каждом входе в игру. */
+  contractSeed?: number;
   // Зеркало рекламного бюджета: день выдачи и счётчик по слотам. Нужна только
   // кнопке, чтобы не дразнить роликом там, где сервер уже ответил 429.
   adClaims?: { day: string; kinds: Record<string, number> };
@@ -769,6 +802,7 @@ export type Action =
   | { type: "SET_RAID"; tier: number }
   | { type: "CLAIM_DAILY"; id: string }
   | { type: "CLAIM_WEEKLY"; id: string }
+  | { type: "CLAIM_CONTRACT"; id: string; period: "daily" | "weekly" }
   | { type: "CLAIM_ACH"; id: string }
   | { type: "JOURNAL_CLAIM"; id: string }
   | { type: "UPGRADE_SLOT"; slot: Slot; stone: number }

@@ -245,6 +245,31 @@ export async function dmDelete(db: Db, id: number, messageId: number, canModerat
   return countOf(res) > 0;
 }
 
+/**
+ * Удалить диалог целиком. Строки уходят у обеих сторон — так же, как и удаление
+ * одного сообщения выше: переписка хранится одной строкой на сообщение, и «свою
+ * копию» без отдельной таблицы на владельца не отделить.
+ */
+export async function dmDeleteThread(db: Db, id: number, peer: number): Promise<number> {
+  const res = await db.query(
+    `DELETE FROM private_messages
+      WHERE (from_vk_id = $1 AND to_vk_id = $2) OR (from_vk_id = $2 AND to_vk_id = $1)`,
+    [id, peer],
+  );
+  return countOf(res);
+}
+
+/**
+ * Стирает прочитанное, старше суток. Непрочитанные не трогает: для игрока, который
+ * не открыл диалог, сообщение — новости, а не архив, и срок там ещё не пошёл.
+ */
+export async function dmPurgeRead(db: Db): Promise<number> {
+  const res = await db.query(
+    "DELETE FROM private_messages WHERE read_at IS NOT NULL AND read_at < now() - interval '24 hours'",
+  );
+  return countOf(res);
+}
+
 /** Сообщение для жалобы: жаловаться на чужую переписку могут только её участники. */
 export async function dmForReport(db: Db, messageId: number): Promise<{ fromId: number; toId: number; text: string } | null> {
   const res = await db.query("SELECT from_vk_id, to_vk_id, text FROM private_messages WHERE id = $1", [messageId]);

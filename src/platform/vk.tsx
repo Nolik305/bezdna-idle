@@ -4,7 +4,7 @@ import type { ClassId, GameState, InboxReward, Item, PartyBotProfile, RatedDuel 
 import type { SimFighter, SimResult } from "../game/duelSim";
 import { AD_UNLOCK_MS } from "../game/data";
 import { readSkillAttempt, skillAttemptKey, SkillMutationBarrier, type PendingSkillAttempt } from "./skill-transaction";
-import { guildMineDev, tournamentFightDev, tournamentRegisterDev, tournamentStartDev, tournamentStateDev } from "./devGuildWorld";
+import { addFriendDev, friendsDev, guildMineDev, playerCardDev, removeFriendDev, tournamentFightDev, tournamentRegisterDev, tournamentStartDev, tournamentStateDev } from "./devGuildWorld";
 
 export interface SkillEnhancementResult {
   state?: GameState | null;
@@ -134,6 +134,28 @@ export interface AdminContent {
   updated_at?: string;
 }
 
+/** Строка журнала действий админки (пишет server/audit.ts). */
+export interface AdminAuditRow {
+  id: number;
+  admin_id: number;
+  action: string;
+  target: string;
+  detail: unknown;
+  ip: string;
+  created_at: string;
+}
+
+/** Игрок из поиска админки: ровно то, по чему его находят и выбирают целью. */
+export interface AdminPlayerRow {
+  vk_user_id: number;
+  first_name: string;
+  last_name: string;
+  avatar_url: string | null;
+  mmr: number;
+  wins: number;
+  losses: number;
+}
+
 interface VkContextValue {
   ready: boolean;
   inVk: boolean;
@@ -193,6 +215,18 @@ interface VkContextValue {
   adminGetBalance: () => Promise<Record<string, unknown> | null>;
   adminSaveBalance: (config: Record<string, unknown>) => Promise<boolean>;
   adminAdsStats: () => Promise<AdStats | null>;
+  // ---- Админка: игроки, выдача, контент, журнал ----
+  // Везде null = «запрос не удался», пустой массив = «строк нет». Панель по
+  // этому различию рисует ошибку, а не пустой список: иначе на сетевом сбое
+  // админ видит «игроков нет» и вместо повтора запроса уходит выдавать предмет
+  // не туда.
+  adminAudit: (limit?: number) => Promise<AdminAuditRow[] | null>;
+  adminPlayers: (q: string) => Promise<AdminPlayerRow[] | null>;
+  adminGrantItem: (vkUserId: number, item: Record<string, unknown>) => Promise<boolean>;
+  adminRevokeSessions: (vkUserId: number) => Promise<boolean>;
+  adminContentList: () => Promise<AdminContent[] | null>;
+  adminContentSave: (entry: AdminContent) => Promise<boolean>;
+  adminContentDelete: (id: string) => Promise<boolean>;
   // null — запрос не удался (пустой массив — что сообщений действительно нет).
   // Без этого различия панель на сетевой ошибке чистила историю.
   fetchChatMessages: () => Promise<ChatMessage[] | null>;
@@ -240,6 +274,8 @@ interface VkContextValue {
   dmMessages: (peer: number) => Promise<DmMessage[] | null>;
   dmSend: (to: number, text: string) => Promise<DmSendResult>;
   dmDelete: (id: number) => Promise<boolean>;
+  /** Удалить диалог целиком: переписка обеих сторон стирается. */
+  dmDeleteDialog: (peer: number) => Promise<boolean>;
   // Модерация: удаление сообщений из любого чата и из личной почты
   adminDeleteChatMessage: (id: number) => Promise<boolean>;
   adminDeleteGuildChatMessage: (id: number) => Promise<boolean>;
@@ -254,6 +290,47 @@ interface VkContextValue {
   adminModerators: () => Promise<Moderator[]>;
   adminAddModerator: (vkUserId: number) => Promise<{ ok: boolean; error?: string }>;
   adminRemoveModerator: (vkUserId: number) => Promise<boolean>;
+  // Карточка игрока: то, что сервер считает публичным, и свой список друзей.
+  playerCard: (uid: number) => Promise<PlayerCardData | null>;
+  gameFriends: () => Promise<FriendRow[]>;
+  addFriend: (uid: number) => Promise<{ ok: boolean; error?: string }>;
+  removeFriend: (uid: number) => Promise<boolean>;
+}
+
+/** Надетая вещь в чужой карточке — только те поля, что сервер пускает наружу. */
+export interface PlayerGearRow {
+  slot: string;
+  name: string;
+  rarity: number;
+  ilvl: number;
+  uniqueId: string | null;
+}
+
+/** Ответ GET /api/player: анкета, гильдия, онлайн и экипировка. */
+export interface PlayerCardData {
+  uid: number;
+  name: string;
+  avatar: string | null;
+  level: number;
+  classId: "mage" | "archer" | null;
+  power: number;
+  online: boolean;
+  lastSeen: number;
+  guild: { name: string; tag: string; role: string } | null;
+  mmr: number;
+  wins: number;
+  losses: number;
+  gear: PlayerGearRow[];
+  isFriend: boolean;
+}
+
+/** Строка GET /api/friends — компактно, для подсветки своих и списка. */
+export interface FriendRow {
+  uid: number;
+  name: string;
+  avatar: string | null;
+  level: number;
+  online: boolean;
 }
 
 /** Обращение игрока на неприемлемый контент (жалоба в чате или в личной почте). */
@@ -1254,9 +1331,10 @@ export function VkProvider({ children }: { children: ReactNode }) {
   };
 
   /* Полное удаление персонажа на сервере. Отличие от RESET в том, что RESET —
-     это локальная жизнь без облака, а здесь сервер сам вычищает гильдию, почту
-     и прогресс, чтобы «начать заново» не означало «остаться владельцем гильдии
-     с пустым составом». Бан и бюджет рекламы при этом не трогаются. */
+     это локальная жизнь без облака, а здесь сервер сам вычищает гильдию, почту,
+     прогресс и персональные данные (имя, фото, сообщения), чтобы «начать заново»
+     не означало «остаться владельцем гильдии с пустым составом» или «оставить в
+     чате своё имя». Бан и бюджет рекламы при этом не трогаются. */
   const deleteAccount = async (expectedLevel: number): Promise<{ ok: boolean; error?: string; retryAfterSec?: number }> => {
     if (!inVk || !launchParams) return { ok: false, error: "vk_unavailable" };
     if (skillBarrier.locked) return { ok: false, error: "skill_transaction_pending" };
@@ -1482,6 +1560,45 @@ export function VkProvider({ children }: { children: ReactNode }) {
 
   const dmDelete = async (id: number): Promise<boolean> => {
     const response = await guildReq(`/api/dm/message?id=${id}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
+  const dmDeleteDialog = async (peer: number): Promise<boolean> => {
+    const response = await guildReq(`/api/dm/dialog?with=${peer}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
+  // ---- Карточка игрока и свои друзья ----
+  // Чужой сейв наружу отдаёт только сервер своей проекцией. Клиент не собирает
+  // уровень или шмот из кэшей: там лежат чужие строки топа, где этих данных нет.
+  const playerCard = async (uid: number): Promise<PlayerCardData | null> => {
+    if (devGuild) return playerCardDev(uid);
+    const response = await guildReq(`/api/player?uid=${uid}`);
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { card?: PlayerCardData } | null;
+    return payload?.card ?? null;
+  };
+
+  const gameFriends = async (): Promise<FriendRow[]> => {
+    if (devGuild) return friendsDev();
+    const response = await guildReq("/api/friends");
+    if (!response?.ok) return [];
+    const payload = await response.json().catch(() => null) as { friends?: FriendRow[] } | null;
+    return payload?.friends ?? [];
+  };
+
+  const addFriend = async (uid: number): Promise<{ ok: boolean; error?: string }> => {
+    if (devGuild) return addFriendDev(uid);
+    const response = await guildReq("/api/friends", { method: "POST", body: JSON.stringify({ uid }) });
+    if (!response) return { ok: false, error: "network_error" };
+    if (response.ok) return { ok: true };
+    const payload = await response.json().catch(() => null) as { error?: string } | null;
+    return { ok: false, error: payload?.error ?? "error" };
+  };
+
+  const removeFriend = async (uid: number): Promise<boolean> => {
+    if (devGuild) return removeFriendDev(uid);
+    const response = await guildReq(`/api/friends?uid=${uid}`, { method: "DELETE" });
     return Boolean(response?.ok);
   };
 
@@ -1713,6 +1830,57 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return Boolean(response?.ok);
   };
 
+  // ---- Админ-консоль: игроки, выдача, контент, журнал ----
+  // null здесь означает «запрос не удался», пустой массив — «строк нет». Панель
+  // по этому различию рисует ошибку, а не пустой список: иначе на сетевом сбое
+  // админ видит «игроков не найдено» и вместо повтора поиска уходит выдавать
+  // предмет по чужому или пустому vk_user_id.
+  const adminItems = async <T,>(path: string): Promise<T[] | null> => {
+    const response = await guildReq(path);
+    if (!response?.ok) return null;
+    const payload = await response.json().catch(() => null) as { items?: T[] } | null;
+    return Array.isArray(payload?.items) ? payload!.items! : [];
+  };
+
+  const adminAudit = (limit = 100): Promise<AdminAuditRow[] | null> =>
+    adminItems<AdminAuditRow>(`/api/admin/audit?limit=${Math.max(1, Math.min(500, Math.trunc(limit) || 100))}`);
+
+  // Короче двух символов сервер не ищет и сразу отдаёт пустой список, поэтому
+  // запрос не уходит: поиск по обрывку имени только тратил бы лимит 10 строк.
+  const adminPlayers = (q: string): Promise<AdminPlayerRow[] | null> => {
+    const needle = q.trim();
+    if (needle.length < 2) return Promise.resolve([]);
+    return adminItems<AdminPlayerRow>(`/api/admin/players?q=${encodeURIComponent(needle)}`);
+  };
+
+  const adminContentList = (): Promise<AdminContent[] | null> => adminItems<AdminContent>("/api/admin/content");
+
+  const adminGrantItem = async (vkUserId: number, item: Record<string, unknown>): Promise<boolean> => {
+    const response = await guildReq("/api/admin/grant", {
+      method: "POST",
+      body: JSON.stringify({ vk_user_id: vkUserId, item }),
+    });
+    return Boolean(response?.ok);
+  };
+
+  const adminRevokeSessions = async (vkUserId: number): Promise<boolean> => {
+    const response = await guildReq("/api/admin/sessions/revoke", {
+      method: "POST",
+      body: JSON.stringify({ vk_user_id: vkUserId }),
+    });
+    return Boolean(response?.ok);
+  };
+
+  const adminContentSave = async (entry: AdminContent): Promise<boolean> => {
+    const response = await guildReq("/api/admin/content", { method: "POST", body: JSON.stringify(entry) });
+    return Boolean(response?.ok);
+  };
+
+  const adminContentDelete = async (id: string): Promise<boolean> => {
+    const response = await guildReq(`/api/admin/content?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    return Boolean(response?.ok);
+  };
+
   /**
    * VK отдаёт друзей только через нативный диалог выбора по явному тапу игрока,
    * поэтому не зовём их при старте: молчаливый запрос без жеста в клиенте висит.
@@ -1736,7 +1904,7 @@ export function VkProvider({ children }: { children: ReactNode }) {
     return { ok: true, gems: payload?.gems ?? 0 };
   };
 
-  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, drawDuel, arenaSummary, fetchLeaderboard, share, copyText, loadFriends, claimInvite, isAdmin, isModerator, canModerate, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, dmThreads, dmMessages, dmSend, dmDelete, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, tournamentState, tournamentRegister, tournamentStart, tournamentFight, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport, adminDeleteChatMessage, adminDeleteGuildChatMessage, adminDeleteDmMessage, adminModerators, adminAddModerator, adminRemoveModerator }}>{children}</VkContext.Provider>;
+  return <VkContext.Provider value={{ ready, inVk, launchParams, user, friends, serverMmr, serverProfile, leaderboard, cloudStatus, cloudDetail, cloudConflict, pullCloudState, pushLocalOverCloud, diag, initStage, showRewardedAd, adReady, checkRewardedAds, bootAt, adMutedUntil, syncProfile, loadGameState, saveGameState, deleteAccount, claimActivity, enhancementPending, enhancementBusy, pendingSkillId, isEnhancementLocked, canStartEnhancement, enhanceSkill, abandonEnhancementAttempt, getPartyBots, drawDuel, arenaSummary, fetchLeaderboard, share, copyText, loadFriends, claimInvite, isAdmin, isModerator, canModerate, fetchCustomItems, fetchInbox, claimInbox, fetchBalance, adminGetBalance, adminSaveBalance, adminAdsStats, fetchChatMessages, sendChatMessage, deleteChatMessage, reportMessage, dmThreads, dmMessages, dmSend, dmDelete, dmDeleteDialog, playerCard, gameFriends, addFriend, removeFriend, guildMine, guildSearch, guildCreate, guildJoin, guildLeave, guildKick, guildProgress, guildGoalSet, guildGoalClaim, fetchGuildChat, sendGuildChat, deleteGuildChatMessage, tournamentState, tournamentRegister, tournamentStart, tournamentFight, duelSeasonCheck, duelRankReward, adminListBans, adminBanUser, adminUnbanUser, adminReports, adminResolveReport, adminDeleteChatMessage, adminDeleteGuildChatMessage, adminDeleteDmMessage, adminModerators, adminAddModerator, adminRemoveModerator, adminAudit, adminPlayers, adminGrantItem, adminRevokeSessions, adminContentList, adminContentSave, adminContentDelete }}>{children}</VkContext.Provider>;
 }
 
 export function useVk() {

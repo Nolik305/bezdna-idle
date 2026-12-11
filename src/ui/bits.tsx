@@ -135,7 +135,7 @@ export function relTime(ts: number): string {
 export function MsgRow({ m, isAdmin, reported, maxW = "max-w-[85%]", onRemove, onReport, onUser }: {
   m: ChatMessage; isAdmin: boolean; reported: boolean; maxW?: string;
   onRemove: () => void; onReport: () => void;
-  /** Нажатие на имя игрока — открыть с ним личный диалог. */
+  /** Нажатие на имя игрока — открыть его анкету. */
   onUser?: (userId: number, userName: string) => void;
 }) {
   const name = (m.me ? "ты" : (m.admin ? "👑 " : "") + m.userName) + (!m.me && m.mod ? " 🛡" : "");
@@ -145,7 +145,7 @@ export function MsgRow({ m, isAdmin, reported, maxW = "max-w-[85%]", onRemove, o
         <div className="flex items-center gap-1.5 mb-0.5">
           <Avatar src={m.avatar} name={m.me ? "ты" : m.userName} size="w-4 h-4" text="text-[8px]" />
           {onUser && !m.me ? (
-            <button onClick={() => onUser(m.userId, m.userName)} title="Написать лично"
+            <button onClick={() => onUser(m.userId, m.userName)} title="Карточка игрока"
               className="text-[10px] font-bold text-gold hover:underline">{name}</button>
           ) : (
             <span className={`text-[10px] font-bold ${m.me ? "text-arc" : "text-gold"}`}>{name}</span>

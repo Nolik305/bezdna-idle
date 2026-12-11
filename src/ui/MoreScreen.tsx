@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
-import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, type QuestDef } from "../game/data";
-import { fmt, getMetric, saveGame, currentShopOffers } from "../game/logic";
+import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, type QuestDef, type ContractReward } from "../game/data";
+import { fmt, getMetric, saveGame, currentShopOffers, boardOf, rewardText } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { AdButton } from "./AdButton";
 import { useVk, API_URL } from "../platform/vk";
@@ -11,6 +11,7 @@ import { AdminPanel } from "./AdminPanel";
 import { ModerationPanel } from "./ModerationPanel";
 import { CraftSeg } from "./CraftScreen";
 import { HelpSeg } from "./HelpScreen";
+import { openPlayerCard } from "./playerCardBus";
 import { EventSeg } from "./EventScreen";
 import { GuildSeg } from "./GuildScreen";
 
@@ -33,7 +34,13 @@ export type MoreSegment = "quests" | "shop" | "ach" | "craft" | "event" | "guild
 /** Иконки витрины: часть — имена спрайтов, часть — готовые эмодзи ресурсов. */
 const isEmoji = (icon: string) => /\p{Extended_Pictographic}/u.test(icon);
 
-function QuestRow({ def, done, progress, onClaim }: { def: QuestDef; done: boolean; progress: number; onClaim: () => void }) {
+/** Награда квеста и контракта в одном типе: контракты платят ещё и осколками. */
+type RewardLike = QuestDef["reward"] & Partial<ContractReward>;
+
+function QuestRow({ def, done, progress, onClaim }: {
+  def: { id: string; title: string; desc: string; metric: string; target: number; flavor: string; reward: RewardLike };
+  done: boolean; progress: number; onClaim: () => void;
+}) {
   if (done) return null; // забранные — скрываем, чтобы не мешали
   const ready = progress >= def.target;
   return (
@@ -52,6 +59,9 @@ function QuestRow({ def, done, progress, onClaim }: { def: QuestDef; done: boole
             {def.reward.gold && <span className="text-gold flex items-center gap-0.5"><Icon n="coin" className="w-3.5 h-3.5" filled />{fmt(def.reward.gold)}</span>}
             {def.reward.gems && <span className="text-mana flex items-center gap-0.5"><Icon n="gem" className="w-3.5 h-3.5" filled />{def.reward.gems}</span>}
             {def.reward.tokens && <span className="text-arc flex items-center gap-0.5"><Icon n="ticket" className="w-3.5 h-3.5" />{def.reward.tokens}</span>}
+            {def.reward.shards && <span className="text-mana flex items-center gap-0.5"><Icon n="shard" className="w-3.5 h-3.5" filled />{def.reward.shards}</span>}
+            {def.reward.blood && <span className="text-ember flex items-center gap-0.5"><Icon n="drop" className="w-3.5 h-3.5" filled />{def.reward.blood}</span>}
+            {def.reward.potions && <span className="text-purple-300 flex items-center gap-0.5"><Icon n="flask" className="w-3.5 h-3.5" />{def.reward.potions}</span>}
           </div>
           <button disabled={!ready} onClick={onClaim} className="btn btn-gold px-3 py-1.5 text-[11px] mt-1">Забрать</button>
         </div>
@@ -60,6 +70,46 @@ function QuestRow({ def, done, progress, onClaim }: { def: QuestDef; done: boole
         <Bar v={progress} max={def.target} color={ready ? "#f0b429" : "#3fd0b6"} h="h-1.5" className="flex-1" />
         <span className="text-[10px] text-dim tabular-nums">{fmt(Math.min(progress, def.target))}/{fmt(def.target)}</span>
       </div>
+    </div>
+  );
+}
+
+function ContractBoard({ period }: { period: "daily" | "weekly" }) {
+  const { s, d } = useGame();
+  const board = boardOf(s, period);
+  const claimed = period === "daily" ? s.daily.claimed : s.weekly.claimed;
+  const left = board.filter(c => !claimed.includes(c.id));
+  const ready = left.filter(c => getMetric(s, c.metric) >= c.target).length;
+  const bonus = period === "daily" ? CONTRACT_BOARD_BONUS : CONTRACT_WEEK_BONUS;
+  return (
+    <div className="panel p-3">
+      <SectionTitle icon="scroll" right={
+        <span className="text-[10px] text-dim">
+          {board.length ? `${board.length - left.length}/${board.length} · ` : ""}
+          {period === "daily" ? "набор меняется в полночь" : "набор меняется в понедельник"}
+        </span>
+      }>
+        КОНТРАКТЫ {period === "daily" ? "ДНЯ" : "НЕДЕЛИ"}
+      </SectionTitle>
+      {!board.length ? (
+        <p className="text-[11px] text-dim">Контракты появятся, когда откроются нужные системы.</p>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2">
+            {left.map(c => (
+              <QuestRow key={c.id} def={c} done={false} progress={getMetric(s, c.metric)}
+                onClaim={() => d({ type: "CLAIM_CONTRACT", id: c.id, period })} />
+            ))}
+          </div>
+          {left.length ? (
+            <p className="text-[10px] text-dim mt-2">
+              Закрыть всю доску — сверху {rewardText(bonus)}{ready ? ` · готово к забору: ${ready}` : ""}
+            </p>
+          ) : (
+            <p className="text-[10px] text-gold">Доска закрыта — бонус забран.</p>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -87,6 +137,8 @@ function QuestsSeg() {
           ))}
         </div>
       </div>
+      <ContractBoard period="daily" />
+      <ContractBoard period="weekly" />
       <div className="panel p-3">
         <SectionTitle icon="refresh" right={<span className="text-[10px] text-dim">обновляются ежедневно</span>}>ЕЖЕДНЕВКИ</SectionTitle>
         <div className="flex flex-col gap-2">
@@ -430,7 +482,8 @@ function OptSeg() {
                 <div key={player.vk_user_id} className="flex items-center gap-2 rounded-lg bg-panel2/60 px-2 py-1.5">
                   <span className="w-4 text-center font-display text-[10px] text-gold">{index + 1}</span>
                   {player.avatar_url ? <img src={player.avatar_url} alt="" className="h-6 w-6 rounded-full object-cover" /> : <span className="h-6 w-6 rounded-full bg-panel grid place-items-center text-[9px] text-dim">?</span>}
-                  <span className="min-w-0 flex-1 truncate text-[10px] text-fog">{player.first_name} {player.last_name}</span>
+                  <button onClick={() => openPlayerCard(Number(player.vk_user_id), `${player.first_name} ${player.last_name}`.trim())}
+                    className="min-w-0 flex-1 truncate text-left text-[10px] text-fog hover:text-gold">{player.first_name} {player.last_name}</button>
                   <span className="font-display text-[10px] text-mana">{player.mmr}</span>
                 </div>
               ))}
@@ -453,7 +506,9 @@ function OptSeg() {
             <p className="text-[11px] text-dim leading-relaxed">
               Сжечь героя целиком и начать как в первый раз: уровень, свершения,
               квесты, ивенты и Летопись обнулятся, гильдия потеряет тебя (своя
-              распадется или перейдет составу). Аккаунт, бан и суточный лимит
+              распадется или перейдет составу). Вместе с героем удалим твои
+              персональные данные: имя и фото из VK, сообщения чата и гильдии,
+              личную переписку, друзей и жалобы. Аккаунт, бан и суточный лимит
               рекламы при этом не сбрасываются.
             </p>
             <button onClick={() => {
@@ -476,6 +531,7 @@ function OptSeg() {
               <div>· Уровень {fmt(s.hero.level)} · осколков {fmt(s.shards)} · кристаллов {fmt(s.hero.gems)}</div>
               <div>· Убийств {fmt(s.totals.kills)} · боссов {fmt(s.totals.bosses)} · престижей {fmt(s.prestige.count)}</div>
               {guildNote && <div>· {guildNote}</div>}
+              <div>· Имя и фото из VK, сообщения и переписка будут стёрты.</div>
               <div className="text-dim">Отменить нельзя: сейв на устройстве и в облаке стираются вместе.</div>
             </div>
             {deleteError && <div className="text-[10px] text-ember leading-snug">{deleteError}</div>}

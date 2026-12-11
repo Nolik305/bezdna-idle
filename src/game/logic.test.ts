@@ -2356,6 +2356,25 @@ describe("ферма: фиксированный контент и польза 
     expect(boss.hp).toBeGreaterThan(normal.hp);
   });
 
+  it("кривая основного контента: хп ×2 и урон ×1.25, точки замера 11.12 и откат", () => {
+    // Жалоба игрока: на 25-м уровне мобы третьей зоны (13-го уровня) имеют ~76 хп,
+    // при ~114 дпс героя тварь уходила за полсекунды — бой не читался. Удвоены
+    // enemyHpBase и enemyHpPerZone, поэтому те же точки держат 152 и 717 (главарь),
+    // а первая зона — 47. Откат правки: вернуть в DEFAULT_BALANCE 22 и 6, поднять
+    // BALANCE_VERSION обратно на 2 и понизить числа здесь до 23/76/358.
+    expect(Math.round(spawnEnemy(0, 1).hp)).toBe(47);
+    expect(Math.round(spawnEnemy(2, 1).hp)).toBe(152);
+    expect(Math.round(spawnEnemy(2, 10).hp)).toBe(717);
+    // Урон поднят следом, но всего в ×1.25 (enemyDmgBase 4→5, enemyDmgPerZone
+    // 1.8→2.25): удвоенное хп уже удвоило время в бою, а с ним и весь полученный
+    // урон, поэтому дальше росла именно смертность — ×2 стоило 414 смертей в
+    // сутки против 53 у ×1.25. Откат: вернуть 4 и 1.8 и понизить числа здесь до
+    // 4/10/25. Смертность считает симулятор, этот тест держит только арифметику.
+    expect(Math.round(spawnEnemy(0, 1).dmg)).toBe(5);
+    expect(Math.round(spawnEnemy(2, 1).dmg)).toBe(13);
+    expect(Math.round(spawnEnemy(2, 10).dmg)).toBe(25);
+  });
+
   it("после края кольца здоровье и урон не растут бесконечно", () => {
     for (const zone of [0, ABYSS_ZONE, ZONES.length - 1]) {
       const entry = spawnEnemy(zone, FARM_LOOP_START);

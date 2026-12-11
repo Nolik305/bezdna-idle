@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useVk, type ChatMessage, type DmThread } from "../platform/vk";
 import { Icon, MsgRow } from "./bits";
 import { MailPanel, type MailPeer } from "./MailPanel";
+import { openPlayerCard, useDmRequest } from "./playerCardBus";
 
 // Открытая панель опрашивается часто, закрытая — редко: раньше список тянулся
 // каждые 5 секунд всегда, и на экране с включённым автобоем это лишний запрос
@@ -153,6 +154,24 @@ export function ChatPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, tab, peer]);
 
+  /** Открыть диалог: lastTs known ⇒ его весточка больше не нужна в ленте. */
+  const openPeer = (next: MailPeer | null, lastTs?: number) => {
+    if (next && lastTs) dmSeen.current.set(next.id, lastTs);
+    setNotice(null);
+    setPeer(next);
+    if (next) setTab("dm");
+  };
+
+  // «Написать» из карточки игрока: карточка висит над всеми экранами, а личная
+  // переписка живёт здесь. nonce нужен, чтобы повторный клик по тому же игроку
+  // открыл диалог снова, а не совпал с прошлым запросом.
+  const dmReq = useDmRequest();
+  useEffect(() => {
+    if (!dmReq) return;
+    openPeer({ id: dmReq.id, name: dmReq.name });
+    setOpen(true);
+  }, [dmReq?.nonce]);
+
   if (!inVk && !launchParams) return null;
 
   const openPanel = () => {
@@ -161,14 +180,6 @@ export function ChatPanel() {
     setNotice(null);
     stickRef.current = true;
     seenTs.current = msgsRef.current.reduce((acc, m) => Math.max(acc, m.ts), seenTs.current);
-  };
-
-  /** Открыть диалог: lastTs known ⇒ его весточка больше не нужна в ленте. */
-  const openPeer = (next: MailPeer | null, lastTs?: number) => {
-    if (next && lastTs) dmSeen.current.set(next.id, lastTs);
-    setNotice(null);
-    setPeer(next);
-    if (next) setTab("dm");
   };
 
   const send = async () => {
@@ -281,10 +292,7 @@ export function ChatPanel() {
                 ) : (
                   <MsgRow key={row.m.id} m={row.m} isAdmin={canModerate} reported={reported.has(row.m.id)}
                     onRemove={() => remove(row.m.id)} onReport={() => report(row.m.id)}
-                    onUser={(id, name) => {
-                      const t = (threads ?? []).find(x => x.peerId === id);
-                      openPeer({ id, name }, t?.lastTs);
-                    }} />
+                    onUser={openPlayerCard} />
                 ))}
               </div>
 

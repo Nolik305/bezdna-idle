@@ -7,6 +7,7 @@ import { Icon, Bar, SectionTitle, AutoAttackTile } from "./bits";
 import { HeroArt } from "./art";
 import { BattleStage } from "./BattleStage";
 import { useVk, type ArenaSummary, type VkLeaderboardItem } from "../platform/vk";
+import { openPlayerCard } from "./playerCardBus";
 
 function Leaderboard({ leaderboard, myMmr }: { leaderboard: VkLeaderboardItem[]; myMmr: number }) {
   const { user } = useVk();
@@ -21,10 +22,12 @@ function Leaderboard({ leaderboard, myMmr }: { leaderboard: VkLeaderboardItem[];
             <div key={p.vk_user_id} className={`flex items-center gap-2 rounded-lg px-2 py-1 ${isMe ? "bg-gold/12 border border-gold/40" : "bg-panel2/40"}`}>
               <span className={`w-5 text-center font-display text-[10px] ${i < 3 ? "text-gold" : "text-dim"}`}>{i + 1}</span>
               {p.avatar_url ? <img src={p.avatar_url} alt="" className="h-5 w-5 rounded-full object-cover" /> : <span className="h-5 w-5 rounded-full bg-panel grid place-items-center text-[8px] text-dim">?</span>}
-              <span className="min-w-0 flex-1 truncate text-[10px] text-fog">
+              <button onClick={() => openPlayerCard(Number(p.vk_user_id), (p.name ?? `${p.first_name ?? ""} ${p.last_name ?? ""}`).trim())}
+                title="Карточка игрока"
+                className="min-w-0 flex-1 truncate text-left text-[10px] text-fog hover:text-gold">
                 <span className="inline-block h-1.5 w-1.5 rounded-full mr-1 align-middle" style={{ background: p.rank_color ?? "#8b98a9" }} />
                 {(p.name ?? `${p.first_name ?? ""} ${p.last_name ?? ""}`).trim() || "Герой"}{isMe ? " (ты)" : ""}
-              </span>
+              </button>
               {p.delta_day ? (
                 <span className={`font-display text-[9px] ${p.delta_day > 0 ? "text-good" : "text-blood"}`}>
                   {p.delta_day > 0 ? `+${p.delta_day}` : p.delta_day}

@@ -62,6 +62,17 @@ export function ConsentScreen({ onAccept }: { onAccept: () => void }) {
         </div>
 
         <div className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col gap-1.5">
+          <div className="font-display text-[11px] tracking-wide text-ember mb-0.5">КАК УДАЛИТЬ СВОИ ДАННЫЕ</div>
+          <div className="text-[11.5px] leading-snug">
+            В любой момент: «Ещё» → «Удалить персонажа». Игра стирает имя, аватар,
+            сообщения чата и гильдии, личную переписку, друзей и жалобы. Стертое
+            не возвращается. Убрать только переписку без потери прогресса или
+            спросить, что именно хранится — напиши поддержке ниже: ответим в
+            течение 7 дней.
+          </div>
+        </div>
+
+        <div className="bg-abyss/60 border border-line/60 rounded-xl p-3 flex flex-col gap-1.5">
           <div className="font-display text-[11px] tracking-wide text-ember mb-0.5">НЕПРИЕМЛЕМЫЙ КОНТЕНТ</div>
           <div className="text-[11.5px] leading-snug">В чате, личной почте и названиях гильдий запрещены:</div>
           <Row>мат, оскорбления и травля других игроков;</Row>

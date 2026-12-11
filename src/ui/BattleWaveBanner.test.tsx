@@ -11,7 +11,13 @@ vi.mock("../game/useGame", () => ({ useGame: vi.fn() }));
 vi.mock("./AdButton", () => ({ AdButton: () => null }));
 vi.mock("./art", () => ({ HeroArt: () => null, MonsterArt: () => null }));
 // Плашка живёт внутри BattleStage: арена сквозным контейнером, проверяем разметку экрана.
-vi.mock("./BattleStage", () => ({ BattleStage: ({ children }: { children?: ReactNode }) => createElement("div", null, children) }));
+// Номер даёт кадр сцены (в SSR эффектов нет, поэтому он приходит через глобальный стаб).
+vi.mock("./BattleStage", () => ({
+  BattleStage: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+}));
+vi.mock("./wavePlaque", () => ({
+  useWavePlaque: () => ({ id: (globalThis as any).__plaque ?? null, onPlaque: () => {} }),
+}));
 
 function onFarm(spawnT: number, wave = 5, boss = false): GameState {
   const s = newGame();
@@ -36,15 +42,22 @@ function render(s: GameState) {
   return renderToStaticMarkup(<BattleScreen />).replace(/<!--[^>]*-->/g, "");
 }
 
-describe("граница волны на ферме", () => {
-  it("показывает номер волны, пока новая тварь входит, и прячет её в бою", () => {
+describe("плашка волны на ферме", () => {
+  it("печатает номер, который сообщила сцена, а не живой счётчик", () => {
+    (globalThis as any).__plaque = 5;
     expect(render(onFarm(FARM_SPAWN_GAP))).toContain("ВОЛНА 5");
-    const fight = render(onFarm(0));
-    expect(fight).toContain("Волна ");
-    expect(fight).not.toContain("ВОЛНА 5");
+    expect(render(onFarm(0, 9))).toContain("ВОЛНА 5");
+  });
+
+  it("молчит, пока кадр не показал живую тварь", () => {
+    (globalThis as any).__plaque = null;
+    const quiet = render(onFarm(FARM_SPAWN_GAP, 5));
+    expect(quiet).toContain("Волна ");
+    expect(quiet).not.toContain("ВОЛНА");
   });
 
   it("на боссе подписывает плашку", () => {
+    (globalThis as any).__plaque = 10;
     expect(render(onFarm(FARM_SPAWN_GAP, 10, true))).toContain("ВОЛНА 10 · БОСС");
   });
 });

@@ -6,19 +6,22 @@ import { Pool } from "pg";
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
 import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { clientIpOf } from "./client-ip.ts";
+import { audit, listAudit } from "./audit.ts";
 import { checkMessage, checkGuildName, hasBadWords, hasLink } from "./text-filter.ts";
 import { transactSkillEnhancement } from "./skill-enhancement.ts";
 import { tournamentState, registerGuild, closeRegistration, fightDuel, guildLevel as tournamentGuildLevel, ensurePhase } from "./tournament.ts";
 import {
   applyDecay, arenaSummary, ensureSeason, fightRated, livePlace, pickOpponents, duelsToday, loadArena,
 } from "./arena.ts";
+import { buildCard } from "./player-card.ts";
+import { erasePersonalData } from "./account-erase.ts";
 import { duelPower } from "../src/game/duelSim.ts";
 import {
   DUEL_DAILY_LIMIT, MMR_BASE, PLACEMENT_MATCHES, pairingBand, rankOf, seasonDaysLeft, seasonId,
 } from "../src/game/rating.ts";
 import {
   isModerator, roleOf, isProtected, listReports, resolveReport, listBans, listModerators,
-  dmThreads, dmMessages, dmInsert, dmDelete, dmForReport, playerExists,
+  dmThreads, dmMessages, dmInsert, dmDelete, dmDeleteThread, dmPurgeRead, dmForReport, playerExists,
 } from "./moderation.ts";
 import { OFFLINE_CAP_SEC, OFFLINE_MIN_SEC } from "../src/game/data.ts";
 import { nextGuildGoal } from "../src/game/guildGoalRules.ts";
@@ -688,15 +691,17 @@ const server = http.createServer(async (req, res) => {
        принадлежит герою, и выживает всё, что защищает экономику и модерацию:
 
        сгорает — игровой блоб (уровень, достижения, квесты, ивенты, Летопись,
-       гильдейский вклад), членство в гильдии (своя гильдия распадается),
-       незабранные письма, личная почта, MMR/победы/сезонный лучший результат;
+       гильдейский вклад), имя/фамилия/аватар из VK, чат и гильдейский чат,
+       личная почта, письма, друзья, модераторская роль, свои жалобы, имя в
+       турнирной сетке, MMR/победы/сезонный лучший результат;
        остаётся — баны (chat_bans), реестр рекламных наград (reward_events),
-       реферальные выплаты (referrals), написанные сообщения, created_at.
+       реферальные выплаты (referrals), created_at.
 
        Бан оставляем намеренно: уезжая вместе с персонажем, он сделал бы из
        удаления кнопку обхода модерации. reward_events тоже оставляем: это
        суточный бюджет удвоений за рекламу, и его обнуление превратило бы
-       удаление в конвейер валюты. */
+       удаление в конвейер валюты. Поэтому строка players не удаляется, а
+       обезличивается — см. account-erase.ts. */
     if (req.method === "POST" && req.url === "/api/account/delete") {
       const body = await readBody(req);
       if (await chatBanUntil(pool, id) > 0) return json(res, 403, { error: "banned" });
@@ -720,40 +725,10 @@ const server = http.createServer(async (req, res) => {
         return json(res, 409, { error: "state_changed", level: actual });
       }
       const client = await pool.connect();
+      let erased;
       try {
         await client.query("BEGIN");
-        // Те же правила, что при уходе из гильдии: состав получает старейшего
-        // владельцем, и только одиночка уносит гильдию с собой. Иначе удаление
-        // персонажа стало бы кнопкой «растворить чужую гильдию».
-        const owned = await client.query("SELECT id FROM guilds WHERE owner_id = $1", [id]);
-        for (const guild of owned.rows) {
-          const next = await client.query(
-            `SELECT vk_user_id FROM guild_members WHERE guild_id = $1 AND vk_user_id <> $2 ORDER BY joined_at ASC LIMIT 1`,
-            [guild.id, id]
-          );
-          if (next.rows.length) {
-            await client.query(`UPDATE guild_members SET role = 'owner' WHERE guild_id = $1 AND vk_user_id = $2`, [guild.id, next.rows[0].vk_user_id]);
-            await client.query(`UPDATE guilds SET owner_id = $1 WHERE id = $2`, [next.rows[0].vk_user_id, guild.id]);
-          } else {
-            await client.query(`DELETE FROM guilds WHERE id = $1`, [guild.id]);
-          }
-        }
-        await client.query("DELETE FROM guild_members WHERE vk_user_id = $1", [id]);
-        await client.query("DELETE FROM inbox WHERE vk_user_id = $1", [id]);
-        // Личную почту уносим вместе с персонажем: это переписка, а не архив чата.
-        await client.query("DELETE FROM private_messages WHERE from_vk_id = $1 OR to_vk_id = $1", [id]);
-        await client.query(`
-          UPDATE players
-          SET state = '{}'::jsonb,
-              mmr = 1000, wins = 0, losses = 0,
-              rank_reward_date = NULL, mmr_season = '', season_best_mmr = 0,
-              activity_claim_date = NULL, activity_claim_day = 0,
-              reset_nonce = NULL, reset_expires_at = NULL,
-              state_revision = state_revision + 1,
-              last_delete_at = now(),
-              updated_at = now()
-          WHERE vk_user_id = $1
-        `, [id]);
+        erased = await erasePersonalData(client, id);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
@@ -765,7 +740,10 @@ const server = http.createServer(async (req, res) => {
       // бы «разреши откат», которого больше нет.
       healGranted.delete(id);
       healConsumed.delete(id);
-      console.warn(`[account] delete user=${id} level=${actual}: гильдия/письма/прогресс сожжены, бан и бюджет рекламы сохранены`);
+      console.warn(
+        `[account] delete user=${id} level=${actual}: персональные данные стёрты`,
+        JSON.stringify({ ...erased.wiped, handed: erased.guildsHanded, dissolved: erased.guildsDissolved })
+      );
       return json(res, 200, { ok: true, level: actual });
     }
 
@@ -784,6 +762,80 @@ const server = http.createServer(async (req, res) => {
       const result = await pool.query("SELECT state->'profile' AS profile FROM players WHERE vk_user_id = $1", [id]);
       const profile = result.rows[0]?.profile;
       return result.rowCount ? json(res, 200, { profile: profile || null }) : json(res, 404, { error: "player_not_found" });
+    }
+
+    /* ---- Карточка игрока ---- */
+    // Единственное место, где наружу уходит кусок чужого сейва. Поля перечислены
+    // списком РАЗРЕШЁННЫХ в server/player-card.ts, поэтому кошелёк, сумка,
+    // ресурсы и Портал не утекают ни при каких ключах в jsonb.
+    if (req.method === "GET" && req.url?.startsWith("/api/player")) {
+      if (!allowedRequest(`player:${id}`, 120)) return json(res, 429, { error: "too_many" });
+      const url = new URL(req.url, "http://localhost");
+      const target = Number(url.searchParams.get("uid"));
+      if (!Number.isInteger(target) || target <= 0) return json(res, 400, { error: "bad_request" });
+      const row = await pool.query(`
+        SELECT p.vk_user_id, p.first_name, p.last_name, p.avatar_url, p.mmr, p.wins, p.losses,
+               EXTRACT(EPOCH FROM p.updated_at) * 1000 AS updated_epoch,
+               p.state->'profile' AS profile,
+               p.state->'game'->'equip' AS gear,
+               g.name AS guild_name, g.tag AS guild_tag, gm.role AS guild_role,
+               (pf.friend_vk IS NOT NULL) AS is_friend
+          FROM players p
+          LEFT JOIN guild_members gm ON gm.vk_user_id = p.vk_user_id
+          LEFT JOIN guilds g ON g.id = gm.guild_id
+          LEFT JOIN player_friends pf ON pf.owner_vk = $2 AND pf.friend_vk = p.vk_user_id
+         WHERE p.vk_user_id = $1
+      `, [target, id]);
+      if (!row.rowCount) return json(res, 404, { error: "player_not_found" });
+      const raw = row.rows[0];
+      return json(res, 200, { card: buildCard(raw, { isFriend: raw.is_friend === true, nowMs: Date.now() }) });
+    }
+
+    /* ---- Друзья игры ---- */
+    // Свои, не vk-овские: мини-приложение не умеет слать заявки в VK, а список
+    // «своих» нужен, чтобы видеть их в чате и в карточке.
+    if (req.method === "GET" && req.url === "/api/friends") {
+      const rows = await pool.query(`
+        SELECT pf.friend_vk AS vk_user_id, p.first_name, p.last_name, p.avatar_url,
+               (p.state->'profile'->>'level')::int AS level,
+               (p.updated_at > now() - interval '5 minutes') AS online
+          FROM player_friends pf JOIN players p ON p.vk_user_id = pf.friend_vk
+         WHERE pf.owner_vk = $1
+         ORDER BY pf.created_at DESC
+      `, [id]);
+      return json(res, 200, {
+        friends: rows.rows.map(r => ({
+          uid: Number(r.vk_user_id),
+          name: safeText(`${r.first_name} ${r.last_name}`, 40) || "Бродяга",
+          avatar: safeAvatar(r.avatar_url),
+          level: Number.isFinite(Number(r.level)) ? Number(r.level) : 1,
+          online: r.online === true,
+        })),
+      });
+    }
+
+    if (req.method === "POST" && req.url === "/api/friends") {
+      if (!allowedRequest(`friends:${id}`, 30)) return json(res, 429, { error: "too_many" });
+      const body = await readBody(req);
+      const target = Number(body?.uid);
+      if (!Number.isInteger(target) || target <= 0 || target === id) return json(res, 400, { error: "bad_request" });
+      if (!(await playerExists(pool, target))) return json(res, 404, { error: "player_not_found" });
+      const owned = await pool.query("SELECT count(*)::int AS n FROM player_friends WHERE owner_vk = $1", [id]);
+      // Потолок нужен, чтобы список не превращался в способ набить себе вес:
+      // 100 перекрывает живое общение и остаётся заметно меньше друзей VK.
+      if (Number(owned.rows[0].n) >= 100) return json(res, 409, { error: "friend_limit" });
+      await pool.query(
+        "INSERT INTO player_friends (owner_vk, friend_vk) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, target],
+      );
+      return json(res, 200, { ok: true });
+    }
+
+    if (req.method === "DELETE" && req.url?.startsWith("/api/friends")) {
+      const url = new URL(req.url, "http://localhost");
+      const target = Number(url.searchParams.get("uid"));
+      if (!Number.isInteger(target) || target <= 0) return json(res, 400, { error: "bad_request" });
+      await pool.query("DELETE FROM player_friends WHERE owner_vk = $1 AND friend_vk = $2", [id, target]);
+      return json(res, 200, { ok: true });
     }
 
     if (req.method === "GET" && req.url === "/api/state") {
@@ -1185,7 +1237,7 @@ const server = http.createServer(async (req, res) => {
       const tier = Math.max(1, Math.min(5, Number(url.searchParams.get("tier") || 1)));
       const minLevel = [12, 18, 25, 32, 40][tier - 1];
       const result = await pool.query(`
-        SELECT first_name, last_name, state->'profile' AS profile
+        SELECT vk_user_id, first_name, last_name, state->'profile' AS profile
         FROM players
         WHERE vk_user_id <> $1
           AND updated_at > now() - interval '30 days'
@@ -1195,6 +1247,7 @@ const server = http.createServer(async (req, res) => {
         LIMIT 3
       `, [id, minLevel]);
       const bots = result.rows.map(row => ({
+        uid: Number(row.vk_user_id),
         name: safeText(`${row.first_name} ${row.last_name}`, 40) || "Герой",
         classId: row.profile?.classId === "archer" ? "archer" : "mage",
         level: Number(row.profile?.level) || minLevel,
@@ -2021,6 +2074,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { messages: await dmMessages(pool, id, peer) });
     }
 
+    // Удалить диалог целиком: трогать чужую переписку может только её участник.
+    if (req.method === "DELETE" && req.url?.startsWith("/api/dm/dialog")) {
+      const url = new URL(req.url, "http://localhost");
+      const peer = Number(url.searchParams.get("with"));
+      if (!Number.isInteger(peer) || peer <= 0) return json(res, 400, { error: "bad_request" });
+      return json(res, 200, { ok: true, removed: await dmDeleteThread(pool, id, peer) });
+    }
+
     if (req.method === "POST" && req.url === "/api/dm/send") {
       const banUntil = await chatBanUntil(pool, id);
       if (banUntil > 0) {
@@ -2059,6 +2120,17 @@ const server = http.createServer(async (req, res) => {
           || req.url?.startsWith("/api/admin/dm")));
       const admin = isAdmin(id);
       if (!admin && !(moderationRoute && await isModerator(pool, id))) return json(res, 403, { error: "forbidden" });
+
+      // Журнал закрывает централизованно все записи админки: новый роут попадает в
+      // него сам, не забывая вызов audit(), поэтому «забыть записать» нельзя.
+      // Чтение не пишется — иначе журнал утонул бы в запросах баланса и поиска.
+      // Тело здесь ещё не прочитано (маршруты читают его сами, а поток readBody
+      // вычитывается один раз), поэтому в запись уходят метод, путь, цель из
+      // query и инициатор; «что именно изменилось» дают точечные audit() ниже.
+      if (req.method !== "GET") {
+        const [path, query = ""] = (req.url || "").split("?");
+        audit(pool, req, id, `${req.method} ${path}`, new URLSearchParams(query).get("id") || "");
+      }
 
       // Снять все сессионные токены игрока (например, после жалобы на угнанный
       // аккаунт). Пока REQUIRE_SESSION_TOKEN=0 это снимает только токены: клиент
@@ -2129,6 +2201,10 @@ const server = http.createServer(async (req, res) => {
           VALUES (1, $1::jsonb, now())
           ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config, updated_at = now()
         `, [JSON.stringify(config)]);
+        // Строка перезаписывается целиком и без истории, поэтому в журнал уходит
+        // итоговый конфиг: предыдущее состояние — это запись предыдущей правки,
+        // из неё числа и откатываются.
+        audit(pool, req, id, "balance.write", "game_config:1", config);
         return json(res, 200, { ok: true });
       }
 
@@ -2312,7 +2388,18 @@ const server = http.createServer(async (req, res) => {
           ON CONFLICT (vk_user_id) DO NOTHING
         `, [targetId]);
         await pool.query("INSERT INTO inbox (vk_user_id, item) VALUES ($1, $2::jsonb)", [targetId, JSON.stringify(item)]);
+        // Цель выдачи лежит в теле, а не в query, поэтому централизованная запись
+        // выше осталась бы без адреса: «кто кому выдал» нужно для отката.
+        audit(pool, req, id, "grant.item", String(targetId), item);
         return json(res, 200, { ok: true });
+      }
+
+      // Журнал действий админки, новые сверху. Только владелец: в whitelist
+      // модератора маршрута нет, поэтому проверка выше его не пустит. limit
+      // режется, чтобы журнал нельзя было выкачать целиком одним запросом.
+      if (req.method === "GET" && (req.url === "/api/admin/audit" || req.url?.startsWith("/api/admin/audit?"))) {
+        const url = new URL(req.url, "http://localhost");
+        return json(res, 200, { items: await listAudit(pool, Number(url.searchParams.get("limit"))) });
       }
     }
 
@@ -2365,6 +2452,12 @@ setInterval(() => {
 setInterval(() => {
   ensurePhase(pool).catch((e) => console.error("[tournament] ensurePhase failed:", e?.message || e));
 }, 60_000).unref();
+
+// Личная переписка хранится сутки после прочтения: раз в десять минут стираем
+// прочитанное старше суток, чтобы таблица не превращалась в бесконечный архив.
+setInterval(() => {
+  dmPurgeRead(pool).catch((e) => console.error("[dm] purge failed:", e?.message || e));
+}, 600_000).unref();
 
 // Graceful shutdown
 function shutdown(signal) {

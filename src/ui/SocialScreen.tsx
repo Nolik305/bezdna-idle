@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
-import { useVk } from "../platform/vk";
+import { useVk, type FriendRow } from "../platform/vk";
 import { Icon } from "./bits";
 import { INVITE_REWARD_GEMS, INVITE_MAX_PER_DAY } from "../game/data";
+import { openPlayerCard, useFriendsVersion } from "./playerCardBus";
 
 export function SocialScreen() {
   const { s } = useGame();
@@ -52,6 +53,8 @@ export function SocialScreen() {
         </div>
       </div>
 
+      <GameFriendsPanel />
+
       <InvitePanel idText={inviteId} setIdText={setInviteId} />
 
       <div className="panel p-4">
@@ -86,7 +89,13 @@ export function SocialScreen() {
                     : <Icon n="user" className="w-4 h-4 text-dim" />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[10px] text-fog truncate">{friend.first_name} {friend.last_name}</div>
+                  {score ? (
+                    <button onClick={() => openPlayerCard(Number(friend.id), `${friend.first_name} ${friend.last_name}`.trim())}
+                      title="Карточка игрока"
+                      className="block max-w-full truncate text-left text-[10px] text-fog hover:text-gold">{friend.first_name} {friend.last_name}</button>
+                  ) : (
+                    <div className="text-[10px] text-fog truncate">{friend.first_name} {friend.last_name}</div>
+                  )}
                   <div className="text-[8px] text-dim">
                     {score ? `${score.wins} побед · ${score.losses} поражений` : "ещё не заходил в Бездну"}
                   </div>
@@ -195,6 +204,51 @@ function InvitePanel({ idText, setIdText }: { idText: string; setIdText: (v: str
           Поделиться приглашением
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Свои друзья в игре: VK-список показывает тех, кто ещё даже не заходил, а здесь
+ * те, кого ты сам добавил из чужой анкеты. Клик по имени возвращает в карточку.
+ */
+function GameFriendsPanel() {
+  const { gameFriends } = useVk();
+  const version = useFriendsVersion();
+  const [rows, setRows] = useState<FriendRow[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void gameFriends().then(list => { if (alive) setRows(list); });
+    return () => { alive = false; };
+    // version — счётчик карточки: друг добавлен или снят, не выходя с экрана.
+  }, [version]);
+
+  return (
+    <div className="panel p-4">
+      <h3 className="text-sm font-display text-fog mb-3 flex items-center gap-2">
+        <Icon n="shield" className="w-4 h-4 text-gold" />
+        Свои в Бездне
+        {rows !== null && <span className="text-[9px] text-dim">{rows.length}</span>}
+      </h3>
+      {rows === null ? (
+        <p className="text-[10px] text-dim text-center py-3">Считаем…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-[10px] text-dim text-center py-3">
+          Нажми на имя игрока в чате, топе или анкету и добавь его — он появится здесь.
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-1.5">
+          {rows.map(f => (
+            <button key={f.uid} onClick={() => openPlayerCard(f.uid, f.name)}
+              className="flex items-center gap-2 rounded-lg border border-white/5 bg-black/20 px-2 py-1.5 text-left hover:border-gold/40">
+              <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${f.online ? "bg-green-400" : "bg-dim/50"}`} />
+              <span className="min-w-0 flex-1 truncate text-[10px] text-fog">{f.name}</span>
+              <span className="shrink-0 text-[9px] text-dim tabular-nums">ур. {f.level}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

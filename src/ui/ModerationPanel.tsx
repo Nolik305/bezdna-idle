@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useVk, type ChatBan, type ContentReport, type Moderator } from "../platform/vk";
 import { Avatar, SectionTitle } from "./bits";
+import { openPlayerCard } from "./playerCardBus";
 
 const KIND_LABEL: Record<string, string> = {
   chat: "общий чат",
@@ -51,7 +52,8 @@ function ReportsBlock({ onBan }: { onBan: (vkId: number) => void }) {
         <div key={r.id} className="rounded-lg border border-ember/40 bg-ember/5 px-2.5 py-2 text-[11px]">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[9px] uppercase text-dim">{KIND_LABEL[r.kind] ?? r.kind}</span>
-            <span className="text-fog font-bold">{r.authorName || `id${r.authorId}`}</span>
+            <button onClick={() => openPlayerCard(r.authorId, r.authorName)} title="Карточка игрока"
+              className="text-fog font-bold hover:text-gold">{r.authorName || `id${r.authorId}`}</button>
             {r.authorIsModerator && <span className="text-[9px] text-arc">🛡 модератор</span>}
             <span className="text-[9px] text-dim">{when(r.createdAt)}</span>
             <span className="text-[9px] text-dim">· от id{r.reporterId}</span>
@@ -122,7 +124,11 @@ function BansBlock({ banId, setBanId }: { banId: string; setBanId: (v: string) =
         <div key={b.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${b.active ? "border-line/60 bg-panel2/40" : "border-line/40 bg-panel2/20 opacity-70"}`}>
           <Avatar src={b.avatar_url} name={b.name} />
           <div className="flex-1 min-w-0">
-            <div className="text-fog truncate">{b.name} <span className="text-dim text-[9px]">(id {b.vk_user_id})</span></div>
+            <div className="truncate">
+              <button onClick={() => openPlayerCard(b.vk_user_id, b.name)} title="Карточка игрока"
+                className="text-fog hover:text-gold">{b.name}</button>
+              <span className="text-dim text-[9px]"> (id {b.vk_user_id})</span>
+            </div>
             <div className="text-[9px] text-dim">
               {b.until == null ? "вечно" : `до ${when(b.until)}`}
               {!b.active && " · истёк"}
@@ -181,7 +187,11 @@ function ModeratorsBlock() {
         <div key={m.vk_user_id} className="flex items-center gap-2 rounded-lg border border-line/60 bg-panel2/40 px-2.5 py-1.5 text-[11px]">
           <Avatar src={m.avatar_url} name={m.name} />
           <div className="flex-1 min-w-0">
-            <div className="text-fog truncate">{m.name} <span className="text-dim text-[9px]">(id {m.vk_user_id})</span></div>
+            <div className="truncate">
+              <button onClick={() => openPlayerCard(Number(m.vk_user_id), m.name)} title="Карточка игрока"
+                className="text-fog hover:text-gold">{m.name}</button>
+              <span className="text-dim text-[9px]"> (id {m.vk_user_id})</span>
+            </div>
             <div className="text-[9px] text-dim">с {when(m.created_at)}</div>
           </div>
           <button onClick={() => void remove(m.vk_user_id)} className="btn btn-dark px-2 py-1 text-[10px]">Снять</button>

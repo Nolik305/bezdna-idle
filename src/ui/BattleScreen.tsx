@@ -5,6 +5,7 @@ import { Icon, AutoAttackTile } from "./bits";
 import "./HeroAnimations.css";
 import { HeroArt, MonsterArt } from "./art";
 import { BattleStage } from "./BattleStage";
+import { useWavePlaque } from "./wavePlaque";
 import { AdButton } from "./AdButton";
 
 export function BattleScreen() {
@@ -12,6 +13,9 @@ export function BattleScreen() {
   const B = s.battle;
   const zone = ZONES[B.zone];
   const e = B.enemy;
+  // Номер волны рисует кадр сцены: на сильном билде тварь успевает пасть раньше,
+  // чем её вообще покажут, и счётчик состояния показывал «11 · 12 · 13» подряд.
+  const plaque = useWavePlaque();
 
   const skills = skillsFor(s.hero.classId, s.path, s.hero.level);
   const toBoss = B.wave % 10 === 0 ? 0 : 10 - (B.wave % 10);
@@ -119,6 +123,8 @@ export function BattleScreen() {
         foe={{ node: e ? <MonsterArt k={e.key} boss={e.boss} zone={B.zone} /> : null, className: e?.boss ? "w-36 h-36" : "w-32 h-32", mobKey: e?.key, boss: e?.boss, elite: e?.elite, id: B.wave }}
         fx={B.fx}
         skillFx={B.skillFx}
+        burning={!!s.procs && (s.procs.burnT ?? 0) > 0}
+        onPlaque={plaque.onPlaque}
       >
         {/* Оба статуса лежат на твари, поэтому и висят над ней, а не надо мной:
             раньше плашка в левом углу читалась как «меня отравили». Живёт всегда,
@@ -139,12 +145,14 @@ export function BattleScreen() {
             <Icon n="snow" className="w-3 h-3" />ЛЁД {Math.ceil(B.frozenT || 0)}с
           </div>
         </div>
-        {/* Граница волны, как в забеге: новая тварь входит с паузой, и на неё плашка с номером. */}
-        {B.spawnT > 0 && (
-          <div key={B.wave} className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center pointer-events-none">
+        {/* Граница волны, как в забеге: новая тварь входит с паузой, и на неё плашка
+            с номером. Номер берётся у кадра: тварь появляется на сцене позже, чем её
+            подставляет редьюсер, и по живому счётчику плашка убегала вперёд. */}
+        {plaque.id !== null && (
+          <div key={plaque.id} className="absolute inset-x-0 top-1/2 -translate-y-1/2 grid place-items-center pointer-events-none">
             <span className="anim-pop font-display text-[13px] tracking-[0.22em] px-3 py-1 rounded-lg bg-black/60 border tabular-nums"
               style={{ color: zone.tint, borderColor: zone.tint + "66" }}>
-              ВОЛНА {B.wave}{e?.boss ? " · БОСС" : ""}
+              ВОЛНА {plaque.id}{e?.boss ? " · БОСС" : ""}
             </span>
           </div>
         )}

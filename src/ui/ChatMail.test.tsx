@@ -18,6 +18,8 @@ vi.mock("react-dom", () => ({
 const vkMock = vi.hoisted(() => ({
   inVk: true, launchParams: {}, canModerate: false, cloudStatus: "ok",
   dmMessages: async () => [], dmSend: async () => ({ ok: false }),
+  dmDelete: async () => true, dmDeleteDialog: async () => true,
+  gameFriends: async () => [], reportMessage: async () => ({ ok: true }),
 }));
 vi.mock("../platform/vk", () => ({ useVk: () => vkMock, API_URL: "", DEV_VK_ID: 0 }));
 
@@ -55,5 +57,30 @@ describe("личная переписка внутри общего чата", (
     expect(html).not.toContain("✉");
     expect(html).not.toContain("fixed");
     expect(html).not.toContain("z-40");
+  });
+
+  it("новый диалог начинается с друзей, а не с ввода VK ID", () => {
+    const html = renderToStaticMarkup(<MailPanel threads={[]} peer={null} onPeer={vi.fn()} />);
+    expect(html).not.toContain("VK ID");
+    expect(html).toContain("Написать другу");
+    expect(html).toContain("сутки после прочтения");
+  });
+
+  it("собеседника узнают по имени: номеров в списке и в шапке нет", () => {
+    const list = renderToStaticMarkup(<MailPanel threads={[thread({})]} peer={null} onPeer={vi.fn()} />);
+    expect(list).not.toContain("(id 77)");
+    const dialog = renderToStaticMarkup(
+      <MailPanel threads={[thread({})]} peer={{ id: 77, name: "Марфа" }} onPeer={vi.fn()} />,
+    );
+    expect(dialog).not.toContain("id77");
+  });
+
+  it("диалог удаляется целиком и только после подтверждения", () => {
+    const dialog = renderToStaticMarkup(
+      <MailPanel threads={[thread({})]} peer={{ id: 77, name: "Марфа" }} onPeer={vi.fn()} />,
+    );
+    expect(dialog).toContain("Удалить диалог");
+    // Первого нажатия мало: стёртая переписка не возвращается.
+    expect(dialog).not.toContain("Точно удалить?");
   });
 });

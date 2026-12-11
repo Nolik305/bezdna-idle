@@ -9,6 +9,7 @@ import { SkillsScreen } from "./ui/SkillsScreen";
 import { MoreScreen, type MoreSegment } from "./ui/MoreScreen";
 import { HubScreen } from "./ui/HubScreen";
 import { BUILD_VERSION, BUILD_DATE } from "./buildInfo";
+import { startUpdateCheck } from "./updateCheck";
 import { RunScreen } from "./ui/RunScreen";
 import { DuelScreen } from "./ui/DuelScreen";
 import { PartyScreen } from "./ui/PartyScreen";
@@ -387,6 +388,7 @@ function AppContent() {
   // Звук разблокируется по первому касанию (политика автоплея браузеров),
   // музыка ставится на паузу в свёрнутой вкладке.
   useEffect(() => initAudioLifecycle(), []);
+  useEffect(() => startUpdateCheck(), []);
 
   if (!consented) return <ConsentScreen onAccept={() => setConsented(true)} />;
   if (!ready || !minimumReady) return <LoadingScreen stage={initStage} />;

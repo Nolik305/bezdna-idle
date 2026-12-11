@@ -164,13 +164,22 @@ describe("Глобальная перезарядка навыка", () => {
   });
 
   it("первые четверть секунды рука стоит, чтобы каст не сливался с замахом", () => {
-    const s = farm(hero("mage", "pyro"));
-    const cast = reducer(s, { type: "CAST", id: skillsFor("mage", "pyro", 40)[0].id });
-    const quiet: GameState = { ...cast, battle: { ...cast.battle, gcdT: SKILL_GCD,
-      heroT: 0.5, cds: Object.fromEntries(SKILLS.map(k => [k.id, 999])) } };
-    const next = reducer(quiet, { type: "TICK", dt: 0.1 });
-    expect(next.battle.heroT).toBe(0.5);
-    expect(next.battle.fx.filter(f => f.kind === "dmg" || f.kind === "crit")).toHaveLength(0);
+    // Сид обязателен: в соседних сверках он есть, а здесь броски шли вслепую, и
+    // примерно один прогон из трёх ронял ассерт — canary срабатывал на исправном
+    // коде и вместе с ним останавливал сборку бандла. 0.99, как выше: без крита,
+    // чтобы в fx оставался только настоящий удар, который тест и ловит.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+    try {
+      const s = farm(hero("mage", "pyro"));
+      const cast = reducer(s, { type: "CAST", id: skillsFor("mage", "pyro", 40)[0].id });
+      const quiet: GameState = { ...cast, battle: { ...cast.battle, gcdT: SKILL_GCD,
+        heroT: 0.5, cds: Object.fromEntries(SKILLS.map(k => [k.id, 999])) } };
+      const next = reducer(quiet, { type: "TICK", dt: 0.1 });
+      expect(next.battle.heroT).toBe(0.5);
+      expect(next.battle.fx.filter(f => f.kind === "dmg" || f.kind === "crit")).toHaveLength(0);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it("проки перезарядки не знают: горение жрёт, пока руки стоят", () => {

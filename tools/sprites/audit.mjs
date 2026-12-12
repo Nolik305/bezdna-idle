@@ -1,5 +1,6 @@
-// Аудит спрайтов мобов и боссов: влезает ли арт в свой бокс на арене, сколько
-// воздуха остаётся, размер относительно героя и остаток пурпура от keyOut.
+// Аудит спрайтов мобов и боссов: во сколько пикселей арт выходит на экран,
+// влезает ли в свой бокс на арене, сколько воздуха остаётся, размер относительно
+// героя и остаток пурпура от keyOut.
 //
 // Герметичность build.mjs ловит только на тех листах, которые сам собирает.
 // Статика мобов (public/sprites/mobs/mob_NNN.png) приходит из intake напрямую,
@@ -15,6 +16,13 @@ const BOX = { mob: 128, boss: 144, hero: 128 };
 // Рендер: art.tsx — img без явных размеров, min-w-0/min-h-0 + max-w-full + max-h-[92%] у босса.
 // То есть contain без апскейла, а ширина остаётся до 100% бокса.
 const BOSS_FILL = 0.92;
+// Надбавка статики на арене (art.tsx, MOB_ARENA_SCALE): арт мобов приходит из
+// интейка не выше 92 px, без неё тварь читается мельче героини, которая
+// рисуется лентой на весь слот.
+const MOB_SCALE = 1.2;
+// Паддинг арены (px-5 в BattleStage): вбок статика выступать может — это не
+// обрезка, панель резает только сверху.
+const ARENA_PAD = 20;
 
 const used = new Map();
 const bossBlock = SRC.match(/const BOSS_ELEM[^}]*}/s)[0];
@@ -44,26 +52,33 @@ for (const [n, info] of [...used].sort((a, b) => a[0] - b[0])) {
   const img = decode(file);
   const slot = info.boss ? BOX.boss : BOX.mob;
   const k = Math.min(1, slot * (info.boss ? BOSS_FILL : 1) / img.h, slot / img.w);
+  // Надбавка живёт на обёртке (transform-origin bottom center), поэтому ноги
+  // остаются на полу, а корпус растёт вверх и вбок от центра слота.
+  const s = info.boss ? 1 : MOB_SCALE;
   const { hidden, fringe } = residue(img.data);
+  const pw = Math.round(img.w * k * s), ph = Math.round(img.h * k * s);
   rows.push({
-    n, ...info, w: img.w, h: img.h, slot,
-    pw: Math.round(img.w * k), ph: Math.round(img.h * k),
+    n, ...info, w: img.w, h: img.h, slot, s, pw, ph,
     // Что рисовалось до min-w-0/min-h-0: max-width связывал, а высота уходила за бокс.
     oldH: Math.round(img.h * Math.min(1, slot / img.w)),
-    air: Math.round(slot - img.h * k),
-    fits: img.h * k <= slot + 0.5 && img.w * k <= slot + 0.5,
+    air: Math.round(slot - ph),
+    spillW: Math.max(0, pw - slot),
+    fits: ph <= slot + 0.5 && pw <= slot + ARENA_PAD * 2 + 0.5,
     hidden, fringe,
   });
 }
 
 const fmt = r => `mob_${String(r.n).padStart(3, "0")} ${r.key.padEnd(13)}${r.boss ? "БОСС " : "     "}`
-  + `исход ${String(r.w).padStart(3)}x${String(r.h).padStart(3)} → рисуется ${String(r.pw).padStart(3)}x${String(r.ph).padStart(3)}`
-  + ` в боксе ${r.slot} (воздух ${String(r.air).padStart(3)}px)`
+  + `исход ${String(r.w).padStart(3)}x${String(r.h).padStart(3)} → на экране ${String(r.pw).padStart(3)}x${String(r.ph).padStart(3)}`
+  + (r.s > 1 ? ` x${r.s}` : "")
+  + ` в боксе ${r.slot} (воздух ${String(r.air).padStart(4)}px)`
+  + (r.spillW ? `  вбок +${r.spillW}px` : "")
   + (r.oldH > r.slot ? `  [без min-h-0 лез на ${r.oldH}px]` : "")
   + (r.fringe ? `  видимый пурпур: ${r.fringe}` : "") + (r.hidden ? `  под alpha≤8: ${r.hidden}` : "");
 
 const overflow = rows.filter(r => !r.missing && !r.fits);
 const spill = rows.filter(r => r.oldH > r.slot);
+const side = rows.filter(r => r.spillW > 0);
 const fringe = rows.filter(r => r.fringe > 0);
 const hidden = rows.filter(r => r.hidden > 0);
 
@@ -71,6 +86,8 @@ console.log(`\n### не влезает в бокс даже с clamp: ${overflow
 for (const r of overflow) console.log("  " + fmt(r));
 console.log(`\n### лез за бокс без min-w-0/min-h-0 (этим и лечится): ${spill.length}`);
 for (const r of spill) console.log("  " + fmt(r));
+console.log(`\n### выступает вбок за слот (норма до +${ARENA_PAD * 2}px, это паддинг арены): ${side.length}`);
+for (const r of side.slice(0, 8)) console.log("  " + fmt(r));
 console.log(`\n### видимый пурпурный ореол (alpha 9-200): ${fringe.length}`);
 for (const r of fringe) console.log("  " + fmt(r));
 console.log(`\n### пурпур под почти нулевой альфой (чистка, не видно): ${hidden.length}`);
@@ -84,7 +101,7 @@ for (const role of [false, true]) {
   const med = g[Math.floor(g.length / 2)]?.ph ?? 0;
   console.log(`\n### ${role ? "боссы" : "мобы"}: медиана высоты ${med}px, герой ${BOX.hero}px, топ-5 и дно-3`);
   for (const r of [...g.slice(0, 5), ...g.slice(-3)]) {
-    console.log(`  ${fmt(r)}  ×${(med ? r.ph / med : 0).toFixed(2)} от медианы, ${r.ph >= BOX.hero ? "не ниже героя" : "мельче героя"}`);
+    console.log(`  ${fmt(r)}  ×${(med ? r.ph / med : 0).toFixed(2)} от медианы, ${(r.ph / BOX.hero).toFixed(2)} от героя`);
   }
 }
 console.log(`\nвсего проверено ${rows.filter(r => !r.missing).length} спрайтов (мобы ${rows.filter(r => !r.boss && !r.missing).length}, боссы ${rows.filter(r => r.boss && !r.missing).length})`);

@@ -172,10 +172,18 @@ function Art({ k, c1, c2 }: { k: string; c1: string; c2: string }) {
   }
 }
 
-export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full", side = "foe" }: {
+/* Статичный арт мобов приходит из интейка не выше 92 px и рисуется в натуральную
+   величину, а лента героини занимает весь слот (128 px в бою, 144 px в походе):
+   рядом с ней мелкая тварь читается потерянной. Надбавку берёт только статика —
+   у боссов корпус и так под свой слот, а масштаб выбил бы его за рамку панели. */
+export const MOB_ARENA_SCALE = 1.2;
+
+export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full", side = "foe", scale = MOB_ARENA_SCALE }: {
   k: string; boss?: boolean; zone?: number; className?: string;
   /** Сторона сцены: анимация берётся из того, что сейчас играет у этой стороны. */
   side?: "hero" | "foe";
+  /** Надбавка размера; в карточке бестиария передача 1 оставляет арт в слоте. */
+  scale?: number;
 }) {
   const m = MOBS[k] ?? MOBS.slime;
   const sheet = mobSheet(k, !!boss);
@@ -196,7 +204,8 @@ export function MonsterArt({ k, boss, zone = 0, className = "w-full h-full", sid
     // босс 159x203 рисовался 144x184 в боксе 144). items-end держит ноги на полу,
     // а 92% у босса оставляют место короне, свечению и покачиванию.
     return (
-      <div className={`relative grid items-end justify-center ${className}`}>
+      <div className={`relative grid items-end justify-center ${className}`}
+        style={!boss && scale !== 1 ? { transform: `scale(${scale})`, transformOrigin: "bottom center" } : undefined}>
         {boss && (
           <span className="absolute top-0 left-1/2 -translate-x-1/2 anim-float" aria-hidden>
             <svg viewBox="0 0 100 20" className="w-10 h-4"><path d="M32 13 L36 2 L43 9 L50 0 L57 9 L64 2 L68 13 Z" fill="#f0b429" stroke="#8a5f22" strokeWidth="2" /></svg>

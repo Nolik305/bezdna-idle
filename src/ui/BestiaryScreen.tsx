@@ -98,7 +98,7 @@ export function BestiaryScreen() {
               >
                 <div className="relative w-12 h-12 shrink-0">
                   {seen ? (
-                    <MonsterArt k={key} boss={isBoss} zone={FIRST_ZONE[key] ?? 0} className="w-full h-full" />
+                    <MonsterArt k={key} boss={isBoss} zone={FIRST_ZONE[key] ?? 0} className="w-full h-full" scale={1} />
                   ) : (
                     <div className="w-full h-full grid place-items-center text-dim">
                       <Icon n="question" className="w-6 h-6" />

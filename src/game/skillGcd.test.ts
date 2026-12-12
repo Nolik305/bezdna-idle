@@ -99,6 +99,10 @@ describe("Глобальная перезарядка навыка", () => {
   });
 
   it("ручной каст ставит блок и не проходит, пока блок держит", () => {
+    // Без зафиксированного броска тест падает примерно раз в три прогона: удар
+    // руки пишет kind "crit" вместо "skill", и в battle.fx не остаётся ни одного
+    // «синего» числа (heroHit выбирает kind по криту, а не по признаку навыка).
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
     const s = farm(hero("mage", null));
     const id = skillsFor("mage", null, 40)[0].id;
     const cast = reducer(s, { type: "CAST", id });

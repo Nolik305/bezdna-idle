@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CONTRACT_BOARD_BONUS, CONTRACT_DAILY_COUNT, CONTRACT_POOL, CONTRACT_WEEK_BONUS,
-  CONTRACT_WEEKLY_COUNT, DAILIES, FEATURE_NAMES, ZONES,
+  CHAIN, CHAIN_ACT_STEPS, CONTRACT_BOARD_BONUS, CONTRACT_DAILY_COUNT, CONTRACT_POOL, CONTRACT_WEEK_BONUS,
+  CONTRACT_WEEKLY_COUNT, DAILIES, FEATURE_NAMES,
 } from "./data";
 import {
-  boardOf, campaignReach, drawContracts, emptyCampaign, getMetric, migrateState,
+  boardOf, campaignReach, chainStep, drawContracts, emptyCampaign, getMetric, migrateState,
   newGame, reducer, todayStr, weekKey,
 } from "./logic";
 import type { GameState } from "./types";
@@ -129,19 +129,28 @@ describe("доска контрактов: стабильность внутри
     expect(m.weekly.contracts?.length).toBeGreaterThan(0);
   });
 
-  it("доска старого сейва рисуется по догнанному яруса, а не по записьному", () => {
-    // Сейв помнит reached = 0, но четвёртый акт зачищен: syncCampaignReach поднимает
-    // ярус уже в миграции. Если доска тянулась бы раньше — все наборы подряд
-    // остались бы первого яруса, и ветеран получил бы детскую доску на день.
+  it("доска старого сейва рисуется по догнанному ярусу, а не по записьному", () => {
+    // Сейв помнит reached = 0, но герой давно перерос первый акт: миграция ставит
+    // шаг цепочки по уровню (chainStartStep), и syncCampaignReach поднимает ярус
+    // уже в миграции. Если доска тянулась бы раньше — все наборы подряд остались
+    // бы первого яруса, и ветеран получил бы детскую доску на день.
+    const act5 = CHAIN.findIndex(q => q.act === 5);
     let sawUpper = false;
     for (let seed = 1; seed <= 30 && !sawUpper; seed++) {
       const s = newGame();
       s.contractSeed = seed;
+      // Уровень — пол первого шага пятого акта: цепочка встаёт на него, четвёртый
+      // акт закрыт, пятый ещё нет.
+      s.hero.level = CHAIN[act5].level;
       s.campaign = emptyCampaign({ ...s.campaign, reached: 0 });
-      s.bossDone = ZONES.map((_, i) => i === 4 || i === 5);
-      s.zoneClears = { 4: 2, 5: 2 };
+      // Поля цепочки в сейве того времени не было вовсе: миграция ставит шаг по
+      // уровню героя, а не по записи.
+      delete (s as unknown as Partial<GameState>).chain;
       delete s.daily.contracts;
       const m = migrateState(s);
+      const step = chainStep(m);
+      expect(step).toBeGreaterThanOrEqual(CHAIN_ACT_STEPS[4]);
+      expect(step).toBeLessThan(CHAIN_ACT_STEPS[5]);
       expect(campaignReach(m)).toBe(4);
       sawUpper = boardOf(m, "daily").some(c => c.tier >= 2);
     }

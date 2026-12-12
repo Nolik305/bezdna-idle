@@ -603,6 +603,13 @@ export interface SocialS {
  * открытые системы (Атлас, Бездна, Портал, ветвления престижа) заперлись бы
  * обратно ровно в тот момент, когда игрок решил сброситься.
  */
+export interface ChainS {
+  /** Сколько квестов цепочки уже сдано: индекс активного квеста в CHAIN. */
+  step: number;
+  /** Счётчики убийств по целям активного квеста: ключ — индекс цели. */
+  kills: Record<string, number>;
+}
+
 export interface CampaignS {
   claimed: number[]; // id акт, чья награда забрана
   reached: number; // акт-максимум: гейты вкладок считаются от него
@@ -647,7 +654,8 @@ export interface GameState {
   bossDone: boolean[];
   totals: TotalsS;
   achClaimed: string[];
-  questsClaimed: string[];
+  /** Цепочка квестов: шаг (сколько уже сдано) и счётчики убийств активного квеста. */
+  chain: ChainS;
   resources: Record<string, number>; // ресурсы крафта (wood, ore, leather...)
   buffs: Buff[];
   toasts: Toast[];
@@ -796,7 +804,7 @@ export type Action =
   | { type: "LEVEL_SKILL"; id: string }
   | { type: "LEVEL_PASSIVE"; id: string }
   | { type: "RESET_PASSIVES" }
-  | { type: "CLAIM_QUEST"; id: string }
+  | { type: "CLAIM_CHAIN" }
   | { type: "CLAIM_ACT"; id: number }
   /** Выбрать тир похода (0 = обычная ферма без модификаторов). */
   | { type: "SET_RAID"; tier: number }

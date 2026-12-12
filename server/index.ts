@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { Pool } from "pg";
 
 // Серверный симулятор (tsx loader нужен для импорта .ts файлов)
-import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
+import { isProgressSafe, getOfflineIncome, maxGains, chainGrant, sanitizeRaid, auditProgress, saveWindowSec } from "./state-simulator.ts";
 import { clientIpOf } from "./client-ip.ts";
 import { audit, listAudit } from "./audit.ts";
 import { checkMessage, checkGuildName, hasBadWords, hasLink } from "./text-filter.ts";
@@ -940,9 +940,10 @@ const server = http.createServer(async (req, res) => {
       // чистит auditProgress, так что «заякорить» можно максимум прокачанного, но
       // честного персонажа, и только один раз.
       const anchor = basis ? 1 : Math.min(120, Math.max(1, Math.ceil(windowSec / 86400)));
-      // Уровень: честный опыт по часам сервера ИЛИ авторизованный пол акта похода
-      // (сданный впервые и подтверждённый возрастом аккаунта). Без второй части
-      // кламп срезал бы сдачу «Трона Пустоты» до +10 уровней.
+      // Уровень: честный опыт по часам сервера ИЛИ авторизованный пол шага цепочки
+      // (шаг платят убийствами, а убийства сверяет аудит). Без второй части кламп
+      // резал бы цепочку до +10 уровней за сейв: до верха кривой ~98М опыта, а
+      // сутки честной фермы дают ~0.25М.
       const prevLevel = Number(basis?.hero?.level) || 1;
       // Уровни в maxGains считаются ОТ состояния-опоры. При первом сейве опоры нет,
       // и потолок превращался бы в «1 + сколько уровней даётся выше 30-го» —
@@ -952,7 +953,8 @@ const server = http.createServer(async (req, res) => {
       const levelBudget = basis
         ? caps.levels
         : maxGains(game, windowSec, { ...game, hero: { ...game.hero, level: 1 } }).levels;
-      const levelMax = Math.max(prevLevel + levelBudget * anchor, campaignLevelGrant(basis, game, ageSec));
+      const chain = chainGrant(basis, game);
+      const levelMax = Math.max(prevLevel + levelBudget * anchor, chain.level);
       // Уровень — единственное поле, которое кламп опускает НИЖЕ того, что клиент
       // честным образом пришлёт и в следующий раз: опыт капает на каждом автосейве.
       // Отсекать сейв с «лишним» уровнем нельзя — устройство раз за разом ловило бы
@@ -998,9 +1000,11 @@ const server = http.createServer(async (req, res) => {
       }
       {
         const over = (value: unknown, max: number) => Number.isFinite(Number(value)) && Number(value) > max;
-        const prevGold = (Number(basis?.hero?.gold) || 0) + caps.gold * anchor;
-        const prevGems = (Number(basis?.hero?.gems) || 0) + caps.gems * anchor;
-        const prevEarned = (Number(basis?.totals?.goldEarned) || 0) + caps.gold * anchor;
+        // Золото и гемы цепочки — разовые награды признанных шагов, а не ставка
+        // фермы: anchor переноса их не множит.
+        const prevGold = (Number(basis?.hero?.gold) || 0) + caps.gold * anchor + chain.gold;
+        const prevGems = (Number(basis?.hero?.gems) || 0) + caps.gems * anchor + chain.gems;
+        const prevEarned = (Number(basis?.totals?.goldEarned) || 0) + caps.gold * anchor + chain.gold;
         if (over(game.hero.gold, prevGold)) { corrections.push(`gold ${Math.round(game.hero.gold)}→${Math.round(prevGold)}`); game.hero.gold = Math.floor(prevGold); }
         if (over(game.hero.gems, prevGems)) { corrections.push(`gems ${Math.round(game.hero.gems)}→${Math.round(prevGems)}`); game.hero.gems = Math.floor(prevGems); }
         if (over(game.totals?.goldEarned, prevEarned)) { corrections.push(`goldEarned→${Math.round(prevEarned)}`); game.totals.goldEarned = Math.floor(prevEarned); }

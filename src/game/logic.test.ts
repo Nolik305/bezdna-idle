@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PORTAL_ENCOUNTERS, ARMOR_REDUCTION_CAP, MAGIC_RESIST_CAP, PENETRATION_CAP } from "./combatBalance";
 import { GEAR_VERSION, itemStatRange } from "./equipment";
-import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_DEF_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
+import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_ABYSS_PASS_STEP, chainZones, ACT_POINTS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_DEF_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
   FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
-import { newGame, reducer, emptyCampaign, getStats, godstoneBonus, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, actLevelGain, campaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, combatDps, portalEntryCost, portalBloodChance, portalFocusDepth, currentShopOffers } from "./logic";
+import { newGame, reducer, emptyCampaign, getStats, godstoneBonus, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, campaignReach, chainStep, chainQuest, chainReady, chainLevelGain, syncCampaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, combatDps, portalEntryCost, portalBloodChance, portalFocusDepth, currentShopOffers } from "./logic";
 import type { BaseSlot, ClassId, GameState, Item } from "./types";
 
 afterEach(() => vi.restoreAllMocks());
@@ -2261,7 +2261,7 @@ describe("Летопись: вечная линия прогрессии", () =>
   });
 });
 
-describe("кампания: зона открывается зачистками, а не первым трупом босса", () => {
+describe("кампания: зачётный проход зоны считается раз в сутки", () => {
   // Убийство зонного босса с одного удара: хп 1, редьюсер сам досчитает смерть
   // и применит гейт открытия следующей зоны. Перед каждым тиком герой здоров и
   // бой не на паузе: главарь фермы снимает половину здоровья, и без этого он
@@ -2298,16 +2298,20 @@ describe("кампания: зона открывается зачистками
     expect(s.zones).toBe(1);
   });
 
-  it("после ZONE_UNLOCK_CLEARS зачисток следующая зона открывается", () => {
+  it("даже полный зачёт зоны не открывает следующую: ступени маршрута даёт цепочка", () => {
+    // Раньше следующая зона открывалась за ZONE_UNLOCK_CLEARS зачисток. Единственная
+    // ступень маршрута теперь openZone шага цепочки (блок «цепочка квестов» ниже),
+    // поэтому ZONE_FULL_CLEARS дней в первой зоне не двигают карту: герой идёт по
+    // квестам, а не по счётчику зачисток.
     let s = hero();
-    for (let i = 0; i < ZONE_UNLOCK_CLEARS; i++) {
+    for (let i = 0; i < ZONE_FULL_CLEARS; i++) {
       // Каждый зачётный проход — отдельный сутки: засчитанная сегодня зона
       // повторно очко зачистки не даёт.
-      s = { ...s, zoneClears: { ...s.zoneClears, 0: i }, daily: { ...s.daily, date: `день-${i}`, clears: [] }, battle: { ...s.battle, wave: 1, bossLocked: false } };
+      s = { ...s, daily: { ...s.daily, date: `день-${i}`, clears: [] }, battle: { ...s.battle, wave: 1, bossLocked: false } };
       s = killBoss(s);
     }
-    expect(s.zoneClears[0]).toBe(ZONE_UNLOCK_CLEARS);
-    expect(s.zones).toBe(2);
+    expect(s.zoneClears[0]).toBe(ZONE_FULL_CLEARS);
+    expect(s.zones).toBe(1);
   });
 
   it("зачётный проход зоны один на сутки", () => {
@@ -3135,21 +3139,17 @@ describe("поход: акты, награды и гейты вкладок", ()
     const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
     return { ...s, hero: { ...s.hero, level } };
   };
-  // «Пройден» = босс снят и зона зачищена ACT_DONE_CLEARS раз.
-  const clearZones = (s: GameState, zones: number[]): GameState => {
-    const bossDone = [...s.bossDone];
-    const zoneClears = { ...s.zoneClears };
-    for (const z of zones) {
-      bossDone[z] = true;
-      zoneClears[z] = Math.max(zoneClears[z] || 0, ACT_DONE_CLEARS);
-    }
-    return { ...s, bossDone, zoneClears, zones: Math.max(s.zones, Math.max(...zones) + 2) };
+  // «Пройден» акт = сданы все его шаги цепочки (actCleared смотрит на chain.step).
+  // Шаги сдаём напрямую: цели шага — твари и метрики аккаунта — проверяет блок
+  // «цепочка квестов» ниже, а тестам наград актов нужен только факт сдачи, иначе
+  // каждый из них тонул в ферме на несколько тысяч убийств.
+  const skipChain = (s: GameState, steps: number): GameState => {
+    const next: GameState = { ...s, chain: { step: Math.min(steps, CHAIN.length), kills: {} } };
+    next.zones = Math.max(s.zones, chainZones(chainStep(next)));
+    syncCampaignReach(next);
+    return next;
   };
-  const walkCampaign = (s: GameState): GameState => {
-    let st = s;
-    for (const act of ACTS) st = clearZones(st, act.zones);
-    return st;
-  };
+  const walkCampaign = (s: GameState): GameState => skipChain(s, CHAIN.length);
 
   it("на старте открыт только первый акт и вечные вкладки", () => {
     const s = hero();
@@ -3161,33 +3161,28 @@ describe("поход: акты, награды и гейты вкладок", ()
     expect(featureUnlocked(s, "prestige")).toBe(false);
   });
 
-  it("закрытый акт сдаётся один раз и выдаёт награду с уровнем-полом", () => {
-    const base = clearZones(hero(), ACTS[0].zones);
+  it("закрытый акт сдаётся один раз и выдаёт награду", () => {
+    const base = skipChain(hero(), CHAIN_ACT_STEPS[ACTS[0].id]);
     expect(actClaimable(base, ACTS[0])).toBe(true);
     const gold = base.hero.gold;
     const after = reducer(base, { type: "CLAIM_ACT", id: ACTS[0].id });
     expect(after.hero.gold).toBe(gold + ACTS[0].reward.gold!);
     expect(after.totals.goldEarned).toBe(base.totals.goldEarned + ACTS[0].reward.gold!);
     expect(after.hero.gems).toBe(base.hero.gems + ACTS[0].reward.gems!);
-    expect(after.hero.level).toBe(ACTS[0].levelFloor);
-    expect(after.hero.skillPoints).toBe(base.hero.skillPoints + actLevelGain(base, ACTS[0]));
+    expect(after.campaign.points).toBe((base.campaign.points ?? 0) + ACT_POINTS);
     expect(after.campaign.claimed).toEqual([ACTS[0].id]);
-    // Повторная сдача не печатает ни валюту, ни уровни.
+    // Уровень и очки навыков даёт цепочка, а не поход: награда акта их не трогает.
+    expect(after.hero.level).toBe(base.hero.level);
+    expect(after.hero.skillPoints).toBe(base.hero.skillPoints);
+    // Повторная сдача не печатает ни валюту, ни очки.
     const twice = reducer(after, { type: "CLAIM_ACT", id: ACTS[0].id });
     expect(twice.hero.gold).toBe(after.hero.gold);
-    expect(twice.hero.level).toBe(after.hero.level);
+    expect(twice.campaign.points).toBe(after.campaign.points);
     expect(twice.campaign.claimed).toEqual([ACTS[0].id]);
   });
 
-  it("награда не снимает уровень ветерана: пол работает как пол", () => {
-    const veteran = clearZones(hero(MAX_HERO_LEVEL), ACTS[0].zones);
-    expect(actLevelGain(veteran, ACTS[0])).toBe(0);
-    const after = reducer(veteran, { type: "CLAIM_ACT", id: ACTS[0].id });
-    expect(after.hero.level).toBe(MAX_HERO_LEVEL);
-  });
-
   it("несданный, но закрытый акт уже открывает вкладки", () => {
-    const s = clearZones(clearZones(hero(), ACTS[0].zones), ACTS[1].zones);
+    const s = skipChain(hero(), CHAIN_ACT_STEPS[ACTS[1].id]);
     expect(currentAct(s)).toBe(3);
     expect(featureUnlocked(s, "pet")).toBe(true);
     expect(featureUnlocked(s, "atlas")).toBe(false);
@@ -3259,22 +3254,124 @@ describe("поход: акты, награды и гейты вкладок", ()
       return seed / 4294967296;
     })(7)) as unknown as () => number;
     try {
+      // Шаг c4 (openZone: 1) готов к сдаче: три твари зоны и три надетых предмета.
+      // Раньше зону открывал зачистковый счётчик, теперь — сдача шага цепочки.
       let s = hero(MAX_HERO_LEVEL);
-      s = {
-        ...s,
-        zones: 1,
-        zoneClears: { 0: ZONE_UNLOCK_CLEARS - 1 },
-        daily: { ...s.daily, clears: [] },
-        battle: { ...s.battle, zone: 0, wave: 10, bossLocked: false },
-      };
-      for (let i = 0; i < 6000 && s.zones < 2; i++) s = reducer(s, { type: "TICK", dt: 0.1 } as any);
-      expect(s.bossDone[0]).toBe(true);
+      s = { ...s, zones: 1, chain: { step: 3, kills: { 0: 3 } } };
+      for (const [uid, base] of [[8000, "weapon"], [8001, "helm"], [8002, "armor"]] as const) {
+        const it = genItem(1, 0, s.hero.classId, 0, uid, base, 1);
+        s = reducer({ ...s, inv: [...s.inv, it] }, { type: "EQUIP", uid });
+      }
+      expect(getMetric(s, "equippedCount")).toBe(3);
+      expect(chainReady(s)).toBe(true);
+      s = reducer(s, { type: "CLAIM_CHAIN" });
       expect(s.zones).toBe(2);
       // Уровень 80 над mob level 7 — героя пускает вперёд без ручного SET_ZONE.
       expect(s.battle.zone).toBe(1);
+      expect(s.battle.wave).toBe(1);
     } finally {
       Math.random = real;
     }
+  });
+});
+
+describe("цепочка квестов: шаг, пол уровня и ступени маршрута", () => {
+  const hero = (level = 1): GameState => {
+    const s = reducer(newGame(), { type: "CHOOSE_CLASS", classId: "mage", name: "Тест" });
+    return { ...s, hero: { ...s.hero, level } };
+  };
+  /** Шаг, у которого все цели — твари: счётчики закрываем прямо в сейве. */
+  const ready = (step: number, level = CHAIN[step].level): GameState => {
+    const q = CHAIN[step];
+    const kills: Record<string, number> = {};
+    q.goals.forEach((g, i) => { if (g.mobs) kills[String(i)] = g.target; });
+    return { ...hero(level), chain: { step, kills } };
+  };
+  // Убийство одной твари: хп 1, редьюсер сам досчитает смерть и засчитает её.
+  const killOnce = (s: GameState, zone: number, key: string): GameState => {
+    const st: GameState = {
+      ...s,
+      hero: { ...s.hero, hp: getStats(s).maxHp },
+      battle: {
+        ...s.battle, zone, wave: 1, bossLocked: false, paused: false, respawnT: 0,
+        enemy: { ...spawnEnemy(zone, 1, false), key, hp: 1, maxHp: 1 },
+      },
+    };
+    let cur = st;
+    for (let i = 0; i < 20 && cur.totals.kills === st.totals.kills; i++) cur = reducer(cur, { type: "TICK", dt: 0.5 });
+    return cur;
+  };
+
+  it("шаг не сдаётся, пока цели не закрыты", () => {
+    const s = hero(1);
+    expect(chainReady(s)).toBe(false);
+    const after = reducer(s, { type: "CLAIM_CHAIN" });
+    expect(chainStep(after)).toBe(0);
+    expect(after.hero.gold).toBe(s.hero.gold);
+    expect(after.hero.level).toBe(1);
+    expect(chainReady(ready(0))).toBe(true);
+  });
+
+  it("сдача шага платит пол уровня, очки и награду", () => {
+    const base = ready(0, 1);
+    const after = reducer(base, { type: "CLAIM_CHAIN" });
+    const q = CHAIN[0];
+    expect(chainLevelGain(base, q)).toBe(q.level - 1);
+    expect(after.hero.level).toBe(q.level);
+    expect(after.hero.skillPoints).toBe(base.hero.skillPoints + chainLevelGain(base, q));
+    expect(after.hero.gold).toBe(base.hero.gold + q.reward.gold!);
+    expect(after.hero.potions).toBe(base.hero.potions + q.reward.potions!);
+    expect(after.totals.questsDone).toBe(base.totals.questsDone + 1);
+    expect(chainStep(after)).toBe(1);
+    // Счётчики живут только внутри активного шага: следующий начинается с нуля.
+    expect(after.chain.kills).toEqual({});
+  });
+
+  it("пол не откатывает переросшего героя", () => {
+    const veteran = ready(0, MAX_HERO_LEVEL);
+    expect(chainLevelGain(veteran, CHAIN[0])).toBe(0);
+    const after = reducer(veteran, { type: "CLAIM_CHAIN" });
+    expect(after.hero.level).toBe(MAX_HERO_LEVEL);
+    expect(after.hero.skillPoints).toBe(veteran.hero.skillPoints);
+    expect(chainStep(after)).toBe(1);
+  });
+
+  it("метрика аккаунта закрывается не убийствами", () => {
+    const step = CHAIN.findIndex(q => q.goals.some(g => g.metric));
+    const q = CHAIN[step];
+    const kills: Record<string, number> = {};
+    q.goals.forEach((g, i) => { if (g.mobs) kills[String(i)] = g.target; });
+    const s = { ...hero(q.level), chain: { step, kills } };
+    expect(chainReady(s)).toBe(false);
+  });
+
+  it("убийство засчитывается шагу только в его зоне и только его видам", () => {
+    const s = hero(MAX_HERO_LEVEL);
+    expect(killOnce(s, CHAIN[0].zone, "slime").chain.kills?.["0"] || 0).toBe(1);
+    expect(killOnce(s, CHAIN[0].zone + 1, "slime").chain.kills?.["0"] || 0).toBe(0);
+    expect(killOnce(s, CHAIN[0].zone, "wolf").chain.kills?.["0"] || 0).toBe(0);
+  });
+
+  it("старый сейв встаёт на шаг по уровню, а зоны догоняют маршрут", () => {
+    const legacy = hero(12);
+    delete (legacy as unknown as Partial<GameState>).chain;
+    const m = migrateState(legacy)!;
+    const step = CHAIN.findIndex(q => q.level > 12);
+    expect(chainStep(m)).toBe(step);
+    expect(chainQuest(m)?.id).toBe(CHAIN[step].id);
+    // Ветеран не должен упираться в квест зоны, которой у него ещё нет.
+    expect(m.zones).toBe(chainZones(step));
+  });
+
+  it("престиж запускает цепочку заново, уровень герой не теряет", () => {
+    const openStep = CHAIN.findIndex(q => q.openZone !== undefined && q.goals.every(g => g.mobs));
+    // Карта в полный маршрут: престиж без неё не готов (PRESTIGE_CONFIG.minZone).
+    const claimed = reducer({ ...ready(openStep, MAX_HERO_LEVEL), zones: ZONES.length }, { type: "CLAIM_CHAIN" });
+    expect(chainStep(claimed)).toBe(openStep + 1);
+    const reset = reducer(openAll(claimed), { type: "PRESTIGE_DO" });
+    expect(chainStep(reset)).toBe(0);
+    expect(reset.hero.level).toBe(claimed.hero.level);
+    expect(reset.zones).toBe(Math.max(1, Math.min(PRESTIGE_CONFIG.zonesAfterReset, ZONES.length)));
   });
 });
 
@@ -3355,11 +3452,11 @@ describe("эндгейм: тир похода, проходка в Бездну 
   });
 
   it("Бездна после маршрута стоит проходку и сжигает её на входе", () => {
-    const gated = base(1, 1, {
-      zones: ZONES.length,
-      zoneClears: { [ABYSS_ZONE]: ZONE_UNLOCK_CLEARS },
-    });
-    expect(abyssNeedsPass({ ...gated, zoneClears: {} })).toBe(false);
+    // Маршрут «через Бездну» заканчивается на шаге CHAIN_ABYSS_PASS_STEP: пока
+    // цепочка идёт через неё, спуск свободный, дальше вход покупается проходкой.
+    const route = { step: CHAIN_ABYSS_PASS_STEP, kills: {} };
+    const gated = base(1, 1, { zones: ZONES.length, chain: route });
+    expect(abyssNeedsPass({ ...gated, chain: { ...route, step: route.step - 1 } })).toBe(false);
     expect(abyssNeedsPass(gated)).toBe(true);
     const withPass = { ...gated, campaign: { ...gated.campaign, passes: 1 } };
     const entered = reducer(withPass, { type: "SET_ZONE", zone: ABYSS_ZONE });
@@ -3408,10 +3505,11 @@ describe("уровень-полюс: вкладки «Ещё» открываю�
   it("уровень открывает систему без похода, а поход — без уровня", () => {
     expect(featureUnlocked(hero(FEATURE_LEVELS.guild), "guild")).toBe(true);
     expect(featureUnlocked(hero(FEATURE_LEVELS.shop), "shop")).toBe(true);
-    // Рогалик привязан к акту II, чей пол — 15: на 12-м уровне он ещё закрыт.
+    // Рогалик привязан к акту II: на 12-м уровне он ещё закрыт, а открывают его
+    // шаги цепочки этого акта — ни уровень, ни зачистки зон больше не гейт.
     const early = hero(12);
     expect(featureUnlocked(early, "run")).toBe(false);
-    const cleared = { ...early, bossDone: [true, true, true], zoneClears: { 0: ACT_DONE_CLEARS, 1: ACT_DONE_CLEARS, 2: ACT_DONE_CLEARS } };
+    const cleared = { ...early, chain: { step: CHAIN_ACT_STEPS[2], kills: {} } };
     expect(featureUnlocked(cleared, "run")).toBe(true);
   });
 

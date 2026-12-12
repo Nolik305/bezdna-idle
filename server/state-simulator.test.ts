@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isProgressSafe, getOfflineIncome, maxGains, campaignLevelGrant, sanitizeRaid, auditProgress, saveWindowSec, HEAL_CATCHUP_SEC } from "./state-simulator.ts";
+import { isProgressSafe, getOfflineIncome, maxGains, chainGrant, chainStepsForKills, confirmedActClaims, sanitizeRaid, auditProgress, saveWindowSec, HEAL_CATCHUP_SEC } from "./state-simulator.ts";
 import { newGame, reducer, getStats, farmRates } from "../src/game/logic.ts";
-import { ACTS, ACT_DONE_CLEARS, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
+import { ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
 import type { GameState } from "../src/game/types.ts";
 
 function tick(s: GameState, dt = 0.1): GameState {
@@ -265,72 +265,94 @@ describe("maxGains: серверные секунды задают потоло�
   });
 });
 
-describe("campaignLevelGrant: уровень похода выдаёт сервер, а не сейв", () => {
-  const DAY = 86400;
-  const first = ACTS[0];
-  // Пройденный акт I: боссы сняты, по ACT_DONE_CLEARS зачётных проходов в зоне.
-  const clearedPrev = (clears = ACT_DONE_CLEARS, claimed: number[] = []): GameState => {
+describe("chainGrant: пол уровня выдаёт сервер, а не сейв", () => {
+  // Прошлый принятый сейв: N сданных шагов цепочки и банк убийств. Шаг платят
+  // убийствами, а убийства сверяет аудит, поэтому банк — единственное, чем сервер
+  // может подтвердить пол уровня.
+  const steppedPrev = (step: number, kills: number): GameState => {
     const s = initState();
-    for (const z of first.zones) s.bossDone[z] = true;
-    s.zoneClears = Object.fromEntries(first.zones.map(z => [z, clears]));
-    s.campaign = { ...s.campaign, claimed, reached: 1 };
+    s.chain = { step, kills: {} };
+    s.totals = { ...s.totals, kills };
     return s;
   };
-  const claimedIncoming = (prev: GameState, level: number): GameState => ({
+  const claimed = (prev: GameState, step: number, level: number): GameState => ({
     ...structuredClone(prev),
+    chain: { step, kills: {} },
     hero: { ...prev.hero, level },
-    campaign: { ...prev.campaign, claimed: [...prev.campaign.claimed, first.id], reached: 1 },
+  });
+  const goldOf = (steps: number): number =>
+    CHAIN.slice(0, steps).reduce((n, q) => n + (q.reward.gold ?? 0), 0);
+
+  it("бюджет убийств покрывает шаг: пол уровня и награда признаются", () => {
+    const prev = steppedPrev(0, CHAIN_KILLS_PER_STEP);
+    const incoming = claimed(prev, 1, CHAIN[0].level);
+    expect(chainGrant(prev, incoming)).toEqual({
+      level: CHAIN[0].level,
+      gold: CHAIN[0].reward.gold ?? 0,
+      gems: CHAIN[0].reward.gems ?? 0,
+    });
+    expect(goldOf(1)).toBe(CHAIN[0].reward.gold ?? 0);
   });
 
-  it("сданный впервые и закрытый по серверной копии акт поднимает потолок", () => {
-    const prev = clearedPrev();
-    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), 5 * DAY)).toBe(first.levelFloor);
+  it("убийств в прошлом сейве не лежало — пола нет", () => {
+    const prev = steppedPrev(0, 0);
+    expect(chainGrant(prev, claimed(prev, 1, CHAIN[0].level)).level).toBe(0);
   });
 
-  it("несданное в прошлый раз не даёт уровня, если акт не был закрыт на сервере", () => {
-    const prev = initState();
-    const incoming = {
-      ...structuredClone(prev),
-      hero: { ...prev.hero, level: 80 },
-      bossDone: prev.bossDone.map((_, i) => i < 9),
-      zoneClears: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [i, 20])),
-      campaign: { ...prev.campaign, claimed: ACTS.map(a => a.id), reached: 6 },
-    };
-    expect(campaignLevelGrant(prev, incoming, 400 * DAY)).toBe(0);
+  it("один PUT не меняет бюджет убийств и не задваивает пол", () => {
+    // Нафальшивить убийства и тут же обменять их на пол в одном запросе нельзя:
+    // банк берётся из ПРОШЛОГО принятого сейва, поэтому за PUT признаётся только
+    // floor(kills / CHAIN_KILLS_PER_STEP) шагов — даже если сейв принёс весь хвост.
+    const prev = steppedPrev(0, CHAIN_KILLS_PER_STEP * 3);
+    const grant = chainGrant(prev, claimed(prev, CHAIN.length, MAX_HERO_LEVEL));
+    expect(grant.level).toBe(CHAIN[2].level);
+    expect(grant.gold).toBe(goldOf(3));
   });
 
-  it("забранная ранее награда не превращается в бесконечный левел-ап", () => {
-    const prev = clearedPrev(ACT_DONE_CLEARS, [first.id]);
-    const incoming = { ...structuredClone(prev), hero: { ...prev.hero, level: 80 } };
-    expect(campaignLevelGrant(prev, incoming, 400 * DAY)).toBe(0);
+  it("престиж не откатывает потолок: уровень герой не теряет", () => {
+    const prev = steppedPrev(CHAIN.length, CHAIN_KILLS_PER_STEP * CHAIN.length);
+    expect(chainGrant(prev, claimed(prev, 0, 1))).toEqual({ level: 0, gold: 0, gems: 0 });
   });
 
-  it("зачистки, не влезющие в возраст аккаунта, награды не получают", () => {
-    const prev = clearedPrev(30);
-    // 30 зачётных проходов при аккаунте возрастом в сутки — подделка.
-    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), DAY)).toBe(0);
-    // А за 40 суток те же зачистки честные.
-    expect(campaignLevelGrant(prev, claimedIncoming(prev, first.levelFloor), 40 * DAY)).toBe(first.levelFloor);
+  it("chainStepsForKills растёт с банком убийств и упирается в конец цепочки", () => {
+    expect(chainStepsForKills(0)).toBe(0);
+    expect(chainStepsForKills(-5)).toBe(0);
+    expect(chainStepsForKills(CHAIN_KILLS_PER_STEP - 1)).toBe(0);
+    expect(chainStepsForKills(CHAIN_KILLS_PER_STEP)).toBe(1);
+    expect(chainStepsForKills(CHAIN_KILLS_PER_STEP * CHAIN.length * 2)).toBe(CHAIN.length);
   });
 
-  it("isProgressSafe с потолком похода пропускает скачок, без него — нет", () => {
-    const prev = clearedPrev();
-    const incoming = claimedIncoming(prev, first.levelFloor);
-    expect(isProgressSafe(incoming, prev, first.levelFloor)).toBe(true);
-    expect(isProgressSafe({ ...incoming, hero: { ...incoming.hero, level: 80 } }, prev, first.levelFloor)).toBe(false);
-    expect(isProgressSafe({ ...incoming }, prev)).toBe(true);
+  it("confirmedActClaims подтверждает только акт, закрытый по серверной копии", () => {
+    const steps = CHAIN_ACT_STEPS[ACTS[0].id];
+    const prev = steppedPrev(steps, CHAIN_KILLS_PER_STEP * steps);
+    const fresh = { ...structuredClone(prev), campaign: { ...prev.campaign, claimed: [ACTS[0].id] } };
+    expect(confirmedActClaims(prev, fresh).map(a => a.id)).toEqual([ACTS[0].id]);
+    // Акт не закрыт по прошлому сейву — награда не подтверждается, даже если
+    // убийств в банке хватит: иначе один PUT закрывал бы акт и забирал очки.
+    expect(confirmedActClaims(steppedPrev(0, 1e9), fresh)).toEqual([]);
+    // Забрано раньше — повторной выдачи нет.
+    expect(confirmedActClaims(prev, prev)).toEqual([]);
+  });
+
+  it("isProgressSafe с потолком цепочки пропускает скачок, без него — нет", () => {
+    const prev = steppedPrev(0, CHAIN_KILLS_PER_STEP);
+    const incoming = claimed(prev, 1, CHAIN[0].level);
+    const ceiling = chainGrant(prev, incoming).level;
+    expect(isProgressSafe(incoming, prev, ceiling)).toBe(true);
+    expect(isProgressSafe({ ...incoming, hero: { ...incoming.hero, level: 80 } }, prev, ceiling)).toBe(false);
+    expect(isProgressSafe(incoming, prev)).toBe(true);
   });
 });
 
 describe("sanitizeRaid: тиры, очки и проходки подтверждает сервер", () => {
   const DAY = 86400;
-  // Прошлый принятый сейв: поход окончен и сдан, открыт первый тир.
+  // Прошлый принятый сейв: поход окончен — цепочка сдана до конца и банк убийств
+  // покрывает все шаги, — награды актов забраны, открыт первый тир.
   const finishedPrev = (): GameState => {
     const s = initState();
-    for (const act of ACTS) for (const z of act.zones) {
-      s.bossDone[z] = true;
-      s.zoneClears = { ...s.zoneClears, [z]: ACT_DONE_CLEARS };
-    }
+    s.chain = { step: CHAIN.length, kills: {} };
+    s.totals = { ...s.totals, kills: CHAIN_KILLS_PER_STEP * CHAIN.length };
+    for (const act of ACTS) for (const z of act.zones) s.bossDone[z] = true;
     s.campaign = { ...s.campaign, claimed: ACTS.map(a => a.id), reached: ACTS.length, raidTop: 1, raid: 1 };
     return s;
   };
@@ -417,6 +439,28 @@ describe("auditProgress: сервер пересчитывает персона�
     cheat.battle.zone = 9999;
     expect(auditProgress(cheat, base, 60)).toContain("battle.zone 9999→8");
     expect(maxGains(cheat, 60, cheat)).toEqual(honest);
+  });
+
+  it("шаг цепочки и счётчики целей режутся до списка", () => {
+    const base = prev();
+    // Шаг вне списка открыл бы все акты сразу (campaignReach считает actCleared
+    // по chainStep), а счётчик цели важнее самой цели — пол уровня пошёл бы мимо
+    // бюджета убийств.
+    const over = clone(base);
+    over.chain = { step: 9999, kills: {} };
+    expect(auditProgress(over, base, 60)).toContain(`chain.step 9999→${CHAIN.length}`);
+    expect(over.chain.step).toBe(CHAIN.length);
+
+    const target = CHAIN[10].goals[0].target;
+    const cheat = clone(base);
+    cheat.chain = { step: 10, kills: { 0: 1e9, 7: 3 } };
+    const fix = auditProgress(cheat, base, 60);
+    expect(cheat.chain.step).toBe(10);
+    expect(fix).not.toContain("chain.step");
+    expect(cheat.chain.kills["0"]).toBe(target);
+    expect(fix).toContain(`chain.kills.0→${target}`);
+    // Индекса 7 у шага нет: цель закрыта быть не может.
+    expect(cheat.chain.kills["7"]).toBe(0);
   });
 
   it("ранг пассивки не выше PASSIVES[].max", () => {

@@ -1,5 +1,5 @@
 import {
-  CLASSES, classOpen, SKILLS, PASSIVES, PASSIVE_EXCLUDES, passiveResetCost, skillsFor, skillAllowed, procFor, procsFor, type SkillDef, type SkillProcDef, ZONES, MOBS, KILL_PHRASES, QUESTS, DAILIES, WEEKLIES, ACHS,
+  CLASSES, classOpen, SKILLS, PASSIVES, PASSIVE_EXCLUDES, passiveResetCost, skillsFor, skillAllowed, procFor, procsFor, type SkillDef, type SkillProcDef, ZONES, MOBS, KILL_PHRASES, DAILIES, WEEKLIES, ACHS,
   genItem, INV_CAP, skillCost, SHOP, VIP_LEVELS, SLOT_UP_BONUS, SLOT_UP_MAX,
   ITEM_PLUS_MAX, plusMult, itemPlusSparks, itemPlusGold, fixItemName,
   SPARK_KEY, FARM_SPARK_CHANCE, FARM_SPARK_BOSS_CHANCE, FARM_SPARK_ABYSS_MULT, FARM_SPARK_DAILY_CAP,
@@ -15,8 +15,10 @@ import {
   GODSTONE, DUEL_NAMES, DUEL_TOKENS_START, DUEL_TOKENS_MAX,
   SETS, SET_PIECE_NAMES, setPoolForTier, RARITY, SLOT_INFO, RARITY_SOURCE_CAP, pityLimit,
   ASCENDANCIES, ATLAS_NODES, PATH_LEVEL_CAP, pathXpNeed, ARCHETYPE_LABEL,
-  JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, ZONE_UNLOCK_CLEARS, journalModLabel,
-  ACTS, ACT_DONE_CLEARS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
+  JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, journalModLabel,
+  ACTS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
+  CHAIN, CHAIN_ACT_STEPS, CHAIN_ABYSS_PASS_STEP, CHAIN_METRIC_LABELS, chainZones, chainStartStep,
+  type ChainQuestDef, type ChainGoal,
   RAID_MAX_TIER, RAID_ZONE_CLEARS, RAID_POINTS, ACT_POINTS, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, raidMods, abyssPassChance,
   FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, VULN_T, CDR_MIN_CD,
   AUTO_CAST_MULT, autoCastMult, BOSS_FREEZE_MULT, ATLAS_SWITCH_COST, SKILL_GCD, SKILL_TAP_LOCK,
@@ -872,11 +874,95 @@ export const atlasPoints = (s: GameState): number =>
 export const atlasPointsSpent = (atlas: Record<string, number>): number =>
   Object.values(atlas).reduce((a, b) => a + b, 0);
 
+/* ================= ЦЕПОЧКА КВЕСТОВ ================= */
+
+/** Сколько шагов цепочки уже сдано: индекс активного квеста в CHAIN. */
+export function chainStep(s: GameState): number {
+  return Math.max(0, Math.min(CHAIN.length, Math.floor(s.chain?.step) || 0));
+}
+
+/** Активный шаг (null — цепочка сдана до конца, дальше только ферма и походы). */
+export function chainQuest(s: GameState): ChainQuestDef | null {
+  const step = chainStep(s);
+  return step < CHAIN.length ? CHAIN[step] : null;
+}
+
+/** Прогресс цели шага: метрика аккаунта или счётчик убийств этого шага. */
+export function chainGoalDone(s: GameState, goal: ChainGoal, index: number): number {
+  if (goal.metric) return Math.min(goal.target, getMetric(s, goal.metric));
+  return Math.min(goal.target, s.chain?.kills?.[String(index)] || 0);
+}
+
+/** Цели шага подписаны для интерфейса: виды тварей или название метрики. */
+export function chainGoalLabel(goal: ChainGoal): string {
+  if (goal.mobs) return goal.mobs.map(k => MOBS[k]?.n ?? k).join(", ");
+  return CHAIN_METRIC_LABELS[goal.metric ?? ""] ?? goal.metric ?? "";
+}
+
+/** Шаг можно сдавать: все его цели закрыты. */
+export function chainReady(s: GameState): boolean {
+  const q = chainQuest(s);
+  return !!q && q.goals.every((g, i) => chainGoalDone(s, g, i) >= g.target);
+}
+
+/** Сколько уровней даст шаг: пол, а не «+N» — переросший герой не теряет уровень. */
+export function chainLevelGain(s: GameState, q: ChainQuestDef): number {
+  return Math.max(0, Math.min(MAX_HERO_LEVEL, q.level) - s.hero.level);
+}
+
+/**
+ * Убийство засчитывается активному шагу — и только в его зоне: цепочка ведёт
+ * героя по маршруту, а не поощряет сидеть на старой ферме. farmTick копирует
+ * состояние лишь наверх (hero, battle, totals), поэтому chain записан заново.
+ */
+function noteChainKill(st: GameState, key: string): void {
+  const q = chainQuest(st);
+  if (!q || st.battle.zone !== q.zone) return;
+  const kills = { ...(st.chain?.kills || {}) };
+  let touched = false;
+  q.goals.forEach((g, i) => {
+    if (!g.mobs || !g.mobs.includes(key)) return;
+    const cur = kills[String(i)] || 0;
+    if (cur >= g.target) return;
+    kills[String(i)] = cur + 1;
+    touched = true;
+  });
+  if (!touched) return;
+  st.chain = { step: chainStep(st), kills };
+  if (chainReady(st)) {
+    toast(st, `Цепочка: «${q.title}» готов — заберите награду`, "gem");
+    pushLog(st, `Цепочка: «${q.title}» можно сдавать`);
+  }
+}
+
+/** Открытые цепочкой зоны: следующая всегда на шаг впереди героя. */
+function chainOpenZone(st: GameState, zone: number): void {
+  const open = Math.min(ZONES.length, zone + 1);
+  if (st.zones >= open) return;
+  st.zones = open;
+  toast(st, `Открыта зона: ${ZONES[zone].name}!`, "gem");
+  // Ритм похода: герой сам шагает вперёд, но только туда, где ещё может драться
+  // (тот же запас, что и в cut по уровням). Иначе он уводился бы с рабочей фермы
+  // в стену, а игрок возвращался бы к разбитому доходу.
+  if (st.battle.zone + 1 !== zone) return;
+  if (mobLevel(zone, 1, raidTier(st)) > st.hero.level + XP_LEVEL_GAP) return;
+  if (zone === ABYSS_ZONE && abyssNeedsPass(st)) return;
+  st.wall = { deaths: 0, bestSeen: 0 };
+  st.battle = { ...st.battle, cds: { ...st.battle.cds }, fx: [...st.battle.fx], statuses: [], log: [...st.battle.log] };
+  st.battle.zone = zone;
+  st.battle.wave = 1;
+  st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.vulnT = 0; st.battle.vulnPct = 0;
+  st.battle.frozenT = 0; st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
+  st.battle.deathStreak = 0; st.battle.deathWave = 0;
+  st.battle.enemy = spawnEnemy(zone, 1, false, raidTier(st));
+  pushLog(st, `Поход продолжается: ${ZONES[zone].name}`);
+}
+
 /* ================= КАМПАНИЯ: ПОХОД ================= */
 
-/** Акт закрыт, когда каждая его зона зачищена ACT_DONE_CLEARS раз и босс в ней был. */
+/** Акт закрыт, когда сданы все его шаги цепочки. */
 export function actCleared(s: GameState, act: ActDef): boolean {
-  return act.zones.every(z => s.bossDone?.[z] && (s.zoneClears?.[z] || 0) >= ACT_DONE_CLEARS);
+  return chainStep(s) >= (CHAIN_ACT_STEPS[act.id] ?? CHAIN.length);
 }
 
 /** Номера закрытых акт. */
@@ -947,11 +1033,6 @@ export function newFeatureUnlocks(fromLevel: number, toLevel: number): string[] 
     .map(([id]) => id);
 }
 
-/** Сколько уровней обещает кампания сверх текущего — без этого UI не покажет «+N». */
-export function actLevelGain(s: GameState, act: ActDef): number {
-  return Math.max(0, Math.min(MAX_HERO_LEVEL, act.levelFloor) - s.hero.level);
-}
-
 /* ---- эндгейм: тир похода ---- */
 
 /** Компактный поход-объект: одни и те же поля для нового сейва, миграции и апдейтов. */
@@ -991,12 +1072,13 @@ export function raidZonesDone(s: GameState): number {
 }
 
 /**
- * Нужна ли проходка, чтобы войти в Бездну. Пока кампания ещё идёт через неё
- * (зона нужна для открытия следующей), вход свободный: иначе маршрут в тупик.
- * Как только зачисток довольно, Бездна становится отдельным спуском за проходку.
+ * Нужна ли проходка, чтобы войти в Бездну. Пока цепочка идёт через неё (следующий
+ * шаг открывается за ней), вход свободный: иначе маршрут в тупик — проходки падают
+ * только с боссов рейдов шестого акта, а они требуют уровня из этой же цепочки.
+ * Как только шаг 24 сдан, Бездна становится отдельным спуском за проходку.
  */
 export function abyssNeedsPass(s: GameState): boolean {
-  return (s.zoneClears?.[ABYSS_ZONE] || 0) >= ZONE_UNLOCK_CLEARS;
+  return chainStep(s) >= CHAIN_ABYSS_PASS_STEP;
 }
 
 /** Сколько проходок уже упало в текущие сутки (просроченная дата обнуляет счёт). */
@@ -2725,6 +2807,7 @@ function killEnemy(st: GameState, stats: Stats) {
   gainSeasonal(st, "kills", 1);
   gainBattlePass(st, e.boss ? BP_XP_PER_BOSS : BP_XP_PER_KILL);
   noteBestiaryKill(st, e.key, e.name);
+  noteChainKill(st, e.key);
   if (e.boss) { st.totals.bosses += 1; st.daily.bosses += 1; st.weekly.bosses += 1; gainSeasonal(st, "bosses", 1); }
 
   const gold = Math.round(e.gold * (1 + stats.goldPct / 100));
@@ -2846,36 +2929,6 @@ function killEnemy(st: GameState, stats: Stats) {
         toast(st, `Кровь Демона со стражи зоны (${st.daily.bloodFarm}/${BLOOD_DAILY_CAP} за сутки)`, "gem");
       }
     }
-    if (st.battle.zone + 1 < ZONES.length && st.zones < st.battle.zone + 2) {
-      // Следующая зона открывается не с первого трупа босса, а после
-      // ZONE_UNLOCK_CLEARS зачисток: иначе кампания кончается за двадцать минут.
-      const clears = st.zoneClears?.[st.battle.zone] || 0;
-      if (clears >= ZONE_UNLOCK_CLEARS) {
-        st.zones = st.battle.zone + 2;
-        const next = ZONES[st.battle.zone + 1];
-        toast(st, `Открыта зона: ${next.name}!`, "gem");
-        // Ритм похода: герой сам шагает вперёд, но только туда, где он ещё может
-        // драться (тот же запас, что и в cut по уровням). Иначе автобой уводил бы
-        // с рабочей фермы в стену, а игрок возвращался бы к разбитому доход.
-        if (mobLevel(st.battle.zone + 1, 1, raidTier(st)) <= st.hero.level + XP_LEVEL_GAP
-          && !(st.battle.zone + 1 === ABYSS_ZONE && abyssNeedsPass(st))) {
-          st.battle.zone += 1;
-          // Волна ставится в 0, а не в 1: хвост killEnemy сам делает +1 и спавнит
-          // противника уже новой зоны.
-          st.battle.wave = 0;
-          st.battle.heroT = 0; st.battle.enemyT = 0; st.battle.vulnT = 0; st.battle.vulnPct = 0; st.battle.frozenT = 0;
-          st.battle.paused = false; st.battle.respawnT = 0; st.battle.combo = 0;
-          st.battle.statuses = [];
-          st.battle.deathStreak = 0;
-          st.battle.deathWave = 0;
-          st.wall = { deaths: 0, bestSeen: 0 };
-          pushLog(st, `Поход продолжается: ${next.name}`);
-        }
-        syncCampaignReach(st);
-      } else {
-        toast(st, `Зона зачищена ${clears}/${ZONE_UNLOCK_CLEARS} — зачётный проход один в сутки`, "warn");
-      }
-    }
     syncCampaignReach(st);
     raidBossKill(st, stats.luck);
   }
@@ -2976,6 +3029,7 @@ export function getMetric(s: GameState, key: string): number {
     case "blood": return Math.floor(s.totals.blood ?? s.blood ?? 0);
     case "shards": return Math.floor(s.shards ?? 0);
     case "slotLevels": return Object.values(s.slotLevel || {}).reduce((a: number, n) => a + (n || 0), 0);
+    case "itemPlus": return SLOTS.reduce((m, sl) => Math.max(m, s.equip[sl]?.plus ?? 0), 0);
     case "bestiary": return Object.values(s.bestiary?.entries || {}).filter(x => x?.discovered).length;
     case "boss1": return s.bossDone[0] ? 1 : 0;
     case "boss2": return s.bossDone[1] ? 1 : 0;
@@ -3023,7 +3077,7 @@ export function newGame(): GameState {
     journal: { claimed: [] },
     zoneClears: {},
     trophies: [],
-    achClaimed: [], questsClaimed: [], resources: {}, buffs: [], toasts: [],
+    achClaimed: [], chain: { step: 0, kills: {} }, resources: {}, buffs: [], toasts: [],
     modal: { t: "class" },
     daily: { date: todayStr(), kills: 0, bosses: 0, gold: 0, resources: 0, claimed: [], tickets: PARTY_TICKETS_DAILY, expRuns: 0 },
     activity: { day: 1, claimed: [], lastClaimDate: "" },
@@ -3679,20 +3733,12 @@ export function reducer(s: GameState, a: Action): GameState {
       // Очки Бездны за акт: валюта эндгейма начинается не с нуля, иначе игрок
       // доходит до Алтаря и Атласа с пустым кошельком.
       st.campaign = { ...st.campaign, points: (st.campaign?.points ?? 0) + ACT_POINTS };
-      // Пол, а не «+N»: и ветеран на 60-м, и новичок на 18-м приходят к одному
-      // числу, и повторный CLAIM ничего не добавит (id уже в claimed).
-      const gained = actLevelGain(st, def);
-      if (gained > 0) {
-        st.hero.level += gained;
-        st.hero.skillPoints += gained;
-        st.hero.hp = getStats(st).maxHp;
-      }
       // Акт, который открывает «Базу», включает и саму систему: флаг
       // base.unlocked не выставлялся ниоткуда, и вкладка была мёртвой.
       if (def.unlock.includes("base") && !st.base.unlocked) {
         st.base = { ...st.base, unlocked: true, lastCollectTime: Date.now() };
       }
-      toast(st, `Поход окончен: «${def.name}»` + (gained > 0 ? ` · уровень ${st.hero.level} (+${gained})` : ""), "gem");
+      toast(st, `Поход окончен: «${def.name}»`, "gem");
       // Сдача акта двигает вечный след: открытые походу системы остаются
       // открытыми и после того, как престиж обнулит зачистки зон.
       syncCampaignReach(st);
@@ -3721,15 +3767,34 @@ export function reducer(s: GameState, a: Action): GameState {
       return st;
     }
 
-    case "CLAIM_QUEST": {
-      const def = QUESTS.find(q => q.id === a.id);
-      if (!def || s.questsClaimed.includes(a.id)) return s;
-      if (getMetric(s, def.metric) < def.target) return s;
-      const st = { ...s, hero: { ...s.hero }, questsClaimed: [...s.questsClaimed, a.id], totals: { ...s.totals, questsDone: s.totals.questsDone + 1 }, duel: { ...s.duel } };
-      if (def.reward.gold) st.hero.gold += def.reward.gold;
-      if (def.reward.gems) st.hero.gems += def.reward.gems;
-      if (def.reward.tokens) st.duel.tokens = Math.min(DUEL_TOKENS_MAX, st.duel.tokens + def.reward.tokens);
-      toast(st, `Квест выполнен: «${def.title}»`, "gem");
+    case "CLAIM_CHAIN": {
+      const q = chainQuest(s);
+      if (!q || !chainReady(s)) return s;
+      const step = chainStep(s);
+      const st = { ...s, hero: { ...s.hero }, totals: { ...s.totals }, resources: { ...s.resources } };
+      const r = q.reward;
+      const notes: string[] = [];
+      if (r.gold) { st.hero.gold += r.gold; st.totals.goldEarned += r.gold; notes.push(`+${fmt(r.gold)} золота`); }
+      if (r.gems) { st.hero.gems += r.gems; notes.push(`+${r.gems} крист.`); }
+      if (r.potions) { st.hero.potions = Math.min(POTION_CAP, st.hero.potions + r.potions); notes.push(`+${r.potions} зелья`); }
+      if (r.sparks) { st.resources[SPARK_KEY] = (st.resources[SPARK_KEY] || 0) + r.sparks; notes.push(`+${r.sparks} искр`); }
+      for (const [k, v] of Object.entries(r.stones ?? {})) st.resources[k] = (st.resources[k] || 0) + (v ?? 0);
+      st.totals = { ...st.totals, questsDone: st.totals.questsDone + 1 };
+      // Опыт цепочки — это пол уровня, а не сырой опыт: кривая на 80 уровней стоит
+      // 97.9M XP, а честный доход с убийств — около 0.25M в сутки. Шаг выдаёт
+      // уровень и никогда не откатывает переросшего героя.
+      const gained = chainLevelGain(st, q);
+      if (gained > 0) {
+        st.hero.level += gained;
+        st.hero.skillPoints += gained;
+        st.hero.hp = getStats(st).maxHp;
+        notes.push(`уровень ${st.hero.level} (+${gained})`);
+      }
+      st.chain = { step: step + 1, kills: {} };
+      if (q.openZone !== undefined) chainOpenZone(st, q.openZone);
+      syncCampaignReach(st);
+      toast(st, `Цепочка: «${q.title}» — ${notes.join(", ") || "принято"}`, "gem");
+      pushLog(st, `Цепочка: шаг ${step + 1} из ${CHAIN.length} сдан`);
       return st;
     }
 
@@ -4444,6 +4509,11 @@ export function reducer(s: GameState, a: Action): GameState {
         bossDone: newGame().bossDone,
         daily: { ...s.daily, prestigeDate: todayStr() },
         zoneClears: {},
+        // Цепочка играется заново: уровни и шмот герой не теряет, поэтому второй
+        // круг короче первого — замер balance.sim: все 48 шагов закрываются меньше
+        // чем за два часа. Награды актов остаются разовыми (campaign.claimed
+        // переживает сброс).
+        chain: { step: 0, kills: {} },
         expeditionDepth: 1,
         portalDepth: 1,
         passives: {},
@@ -5376,7 +5446,16 @@ export function migrateState(input: GameState): GameState {
   if (!s.zones || s.zones < 1) s.zones = 1;
   if (!s.bossDone) s.bossDone = ZONES.map(() => false);
   if (!s.achClaimed) s.achClaimed = [];
-  if (!s.questsClaimed) s.questsClaimed = [];
+  let legacyChain = false;
+  if (!s.chain || !Number.isFinite(s.chain.step)) {
+    // Сейв до цепочки: уровни ему уже дали акты, поэтому шаг берётся по уровню
+    // героя (первый, который он не перерос), а зоны догоняют маршрут — иначе
+    // ветеран застревал бы на квесте в закрытой зоне и терял пол уровня.
+    const step = chainStartStep(s.hero.level);
+    s.chain = { step, kills: {} };
+    s.zones = Math.max(s.zones, chainZones(step));
+    legacyChain = true;
+  }
   if (!s.buffs) s.buffs = [];
   s.battle = {
     ...ref.battle,
@@ -5652,9 +5731,10 @@ export function migrateState(input: GameState): GameState {
   // зачисткам, иначе ветерану пришлось бы проходить акт заново, чтобы вернуть
   // уже открытые вкладки.
   syncCampaignReach(s);
-  // Эндгейма в старых сейвах не было. Кто уже зачищал Бездну глубже, чем нужно
-  // для маршрута, тот не должен терять к ней доступ: гейт появился позже прогресса.
-  if ((s.zoneClears?.[ABYSS_ZONE] || 0) > ZONE_UNLOCK_CLEARS && s.campaign.passes < 1) {
+  // Эндгейма в старых сейвах не было. Кто уже дошёл цепочкой дальше Бездны, тот
+  // не должен терять к ней доступ: гейт появился позже его прогресса. Дам раз и
+  // только при первой миграции — иначе проходка капала бы на каждой загрузке.
+  if (legacyChain && chainStep(s) >= CHAIN_ABYSS_PASS_STEP && s.campaign.passes < 1) {
     s.campaign = { ...s.campaign, passes: 1 };
   }
   // Кто прошёл кампанию до появления тиров — встаёт в начало лестницы, а не в ноль.

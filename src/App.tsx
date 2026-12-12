@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { GameProvider, useGame } from "./game/useGame";
-import { fmt, xpNeed, actClaimable, featureLockLabel, featureUnlocked } from "./game/logic";
+import { fmt, xpNeed, actClaimable, chainReady, featureLockLabel, featureUnlocked } from "./game/logic";
 import { ACTS, CLASSES, VIP_LEVELS } from "./game/data";
 import { Icon } from "./ui/bits";
 import { BattleScreen } from "./ui/BattleScreen";
@@ -181,7 +181,8 @@ function Toasts() {
 
 function Nav({ tab, setTab }: { tab: ActiveScreen; setTab: (t: ActiveScreen) => void }) {
   const { s } = useGame();
-  const claimReady = ACTS.some(a => actClaimable(s, a));
+  // Готовый шаг цепочки — тоже «есть что забрать»: уровни даёт она, а не поход.
+  const claimReady = chainReady(s) || ACTS.some(a => actClaimable(s, a));
   const items: { id: ActiveScreen; n: string; i: string; badge?: boolean }[] = [
     { id: "hub", n: "База", i: "home", badge: claimReady },
     { id: "battle", n: "Бой", i: "sword" },

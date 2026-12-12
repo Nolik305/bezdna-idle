@@ -3,8 +3,8 @@
  * Импортирует общую логику из shared-пакета (симлинк на src/game/).
  * Сервер — единственный авторитетный источник истины для финальных статов.
  */
-import { getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach } from "../src/game/logic.ts";
-import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, PASSIVE_EXCLUDES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
+import { getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach, chainStep } from "../src/game/logic.ts";
+import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, PASSIVE_EXCLUDES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
 import type { GameState, Item } from "../src/game/types.ts";
 import { getBalance } from "../src/game/balanceConfig.ts";
 
@@ -109,39 +109,56 @@ export function maxGains(state: GameState, elapsedSec: number, rateSource?: Game
 }
 
 /**
- * Акты, сдача которых подтверждается серверными данными: акт закрыт по ПРОШЛОМУ
- * принятому сейву (нельзя в одном PUT придумать зачистки и тут же забрать
- * награду), сдан впервые и число зачётных проходов не превышает возраст
- * аккаунта в сутках (зачёт — один в сутки на зону).
+ * Сколько шагов цепочки покрывает бюджет убийств.
+ *
+ * Темп берётся ожидаемый (CHAIN_KILLS_PER_STEP), а не сумма целей: цель одна на
+ * весь список видов, поэтому реально тварей падает втрое-впятеро больше. Убийства
+ * — единственная валюта цепочки, которую аудит уже считает честной
+ * (DAILY_ALLOWANCE["totals.kills"]), так что потолок шагов следует за тем же
+ * доверием, что и весь остальной лут.
  */
-export function confirmedActClaims(prev: GameState | null, incoming: GameState, accountAgeSec: number): ActDef[] {
+export function chainStepsForKills(kills: number): number {
+  return Math.max(0, Math.min(CHAIN.length, Math.floor(Math.max(0, kills) / CHAIN_KILLS_PER_STEP)));
+}
+
+/**
+ * Акты, сдача которых подтверждается серверными данными: акт закрыт по ПРОШЛОМУ
+ * принятому сейву (нельзя в одном PUT придумать шаги и тут же забрать награду),
+ * сдан впервые и покрыт бюджетом убийств того же сейва. Акт закрывается шагами
+ * цепочки, а шаг платят убийствами.
+ */
+export function confirmedActClaims(prev: GameState | null, incoming: GameState): ActDef[] {
   // Прошлого принятого сейва нет (первый PUT / после cloudReset) — подтверждать нечем.
   if (!prev) return [];
   const prevClaimed: number[] = prev?.campaign?.claimed || [];
   const fresh = new Set((incoming?.campaign?.claimed || []).filter(id => !prevClaimed.includes(id)));
   if (!fresh.size) return [];
-  const days = 1 + Math.floor(Math.max(0, accountAgeSec) / 86400);
-  return ACTS.filter(act => fresh.has(act.id)
-    && actCleared(prev, act)
-    && !act.zones.some(z => (prev.zoneClears?.[z] || 0) > days));
+  const steps = chainStepsForKills(Number(prev.totals?.kills) || 0);
+  return ACTS.filter(act => fresh.has(act.id) && actCleared(prev, act) && CHAIN_ACT_STEPS[act.id] <= steps);
 }
 
 /**
- * Уровень, который «Поход» имеет право выдать сверх честного опыта.
+ * Что цепочка имеет право выдать сверх честной фермы: пол уровня, золото и гемы
+ * шагов между прошлым и новым шагом.
  *
- * Кампания авторизованно поднимает героя до floor'а акта (иначе 80-й уровень
- * недостижим: до верха кривой ~98М опыта, а сутки фермы дают ~0.25М). Клиент
- * пишет `campaign.claimed` сам, поэтому выдача признаётся только по данным
- * прошлого принятого сейва (см. confirmedActClaims).
+ * Уровни даёт цепочка: кривая на 80 уровней стоит ~98М XP, а сутки честной фермы
+ * — около 0.25М, поэтому без этой выдачи кламп резал бы героя до +10 уровней за
+ * сейв. Шаг признаётся, если убийства на него уже лежали в ПРОШЛОМ принятом
+ * сейве: в одном PUT нельзя и нафальшивить убийств, и тут же обменять их на пол.
  *
- * Возвращает абсолютный потолок уровня, 0 — если выдавать нечего.
+ * Возвращает абсолютный потолок уровня и надбавки к золоту/гемам, 0 — если
+ * выдавать нечего (например, после престижа цепочка пошла заново, а уровень герой
+ * не потерял — тогда потолок держит прошлый уровень).
  */
-export function campaignLevelGrant(prev: GameState | null, incoming: GameState, accountAgeSec: number): number {
-  let grant = 0;
-  for (const act of confirmedActClaims(prev, incoming, accountAgeSec)) {
-    grant = Math.max(grant, Math.min(MAX_HERO_LEVEL, act.levelFloor));
-  }
-  return grant;
+export function chainGrant(prev: GameState | null, incoming: GameState): { level: number; gold: number; gems: number } {
+  const from = prev ? chainStep(prev) : 0;
+  const bank = prev ? Number(prev.totals?.kills) || 0 : Number(incoming?.totals?.kills) || 0;
+  const to = Math.min(chainStep(incoming), chainStepsForKills(bank));
+  if (to <= from) return { level: 0, gold: 0, gems: 0 };
+  let gold = 0;
+  let gems = 0;
+  for (let i = from; i < to; i++) { gold += CHAIN[i].reward.gold ?? 0; gems += CHAIN[i].reward.gems ?? 0; }
+  return { level: Math.min(MAX_HERO_LEVEL, CHAIN[to - 1].level), gold, gems };
 }
 
 /**
@@ -215,7 +232,7 @@ export function sanitizeRaid(prev: GameState | null, incoming: GameState, accoun
   const lifetimePoints = ACT_POINTS * ACTS.length + RAID_POINTS * Math.min(RAID_MAX_TIER, ageDays * RAID_TIERS_PER_DAY);
   const prevPoints = prev ? Math.floor(prev.campaign?.points) || 0 : Math.min(Math.floor(c.points) || 0, lifetimePoints);
   const pointsMax = prevPoints
-    + ACT_POINTS * confirmedActClaims(prev, incoming, accountAgeSec).length
+    + ACT_POINTS * confirmedActClaims(prev, incoming).length
     + RAID_POINTS * paid.filter(t => !prevPaid.includes(t)).length;
   const points = Math.max(0, Math.floor(c.points) || 0);
   if (points > pointsMax) { fix.push(`points ${points}→${pointsMax}`); c.points = pointsMax; }
@@ -298,6 +315,24 @@ export function auditProgress(incoming: GameState, prev: GameState | null, windo
     if (Number(b.zone) !== zone) { fix.push(`battle.zone ${String(b.zone)}→${zone}`); b.zone = zone; }
     const wave = Math.min(FARM_LOOP_END_ABYSS, Math.max(1, Math.floor(Number(b.wave) || 1)));
     if (Number(b.wave) !== wave) { fix.push(`battle.wave ${String(b.wave)}→${wave}`); b.wave = wave; }
+  }
+
+  // Цепочка: шаг — индекс в CHAIN, и по нему кампания считает закрытые акты
+  // (campaignReach открывает вкладки). Подделанный step открыл бы всё сразу.
+  const chain = incoming.chain as unknown as Record<string, unknown> | undefined;
+  if (chain) {
+    const step = Math.min(CHAIN.length, Math.max(0, Math.floor(Number(chain.step) || 0)));
+    if (Number(chain.step) !== step) { fix.push(`chain.step ${String(chain.step)}→${step}`); chain.step = step; }
+    // Счётчики убийств живут только внутри целей активного шага.
+    const goals = CHAIN[step]?.goals ?? [];
+    const kills = chain.kills as unknown as Record<string, unknown> | undefined;
+    if (kills && typeof kills === "object") {
+      for (const key of Object.keys(kills)) {
+        const target = goals[Number(key)]?.target ?? 0;
+        const n = Math.max(0, Math.min(target, Math.floor(Number(kills[key]) || 0)));
+        if (Number(kills[key]) !== n) { fix.push(`chain.kills.${key}→${n}`); kills[key] = n; }
+      }
+    }
   }
 
   const clampRoot = (key: "shards" | "blood" | "pathXp", prevValue: number) => {

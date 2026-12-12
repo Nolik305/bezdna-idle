@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useGame } from "../game/useGame";
-import { activeSeasonalEvent, ACTS, CLASSES, DAILIES, ONLINE_BONUS, QUESTS, WEEKLIES, ZONES } from "../game/data";
-import { actClaimable, boardOf, featureLockLabel, featureUnlocked, getMetric, todayStr } from "../game/logic";
+import { activeSeasonalEvent, ACTS, CLASSES, DAILIES, ONLINE_BONUS, WEEKLIES, ZONES } from "../game/data";
+import { actClaimable, boardOf, featureLockLabel, featureUnlocked, getMetric, todayStr, chainReady } from "../game/logic";
 import { HeroArt } from "./art";
 import { Icon } from "./bits";
 import type { MoreSegment } from "./MoreScreen";
@@ -95,8 +95,7 @@ export function HubScreen({ onNavigate }: { onNavigate: (target: HubTarget, segm
   const activeEvent = activeSeasonalEvent();
   const eventReady = !!activeEvent && activeEvent.tiers.some((tier, index) =>
     !s.seasonal.claimed.includes(index) && s.seasonal.points >= tier.pts);
-  const questReady = [
-    ...QUESTS.filter(q => !s.questsClaimed.includes(q.id)),
+  const questReady = chainReady(s) || [
     ...DAILIES.filter(q => !s.daily.claimed.includes(q.id)),
     ...WEEKLIES.filter(q => !s.weekly.claimed.includes(q.id)),
     ...boardOf(s, "daily").filter(c => !s.daily.claimed.includes(c.id)),

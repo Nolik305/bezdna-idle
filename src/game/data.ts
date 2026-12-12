@@ -794,7 +794,7 @@ export function genItem(ilvl: number, minRarity: number, classId: ClassId, luck:
 
 export const INV_CAP = 40;
 
-/* ================= QUESTS ================= */
+/* ================= ЕЖЕДНЕВКИ, ЕЖЕНЕДЕЛЬНИКИ, СВЕРШЕНИЯ ================= */
 export interface QuestDef {
   id: string; title: string; desc: string; metric: string; target: number;
   reward: { gold?: number; gems?: number; tokens?: number }; flavor: string;
@@ -1058,19 +1058,7 @@ export const LOGIN_REWARDS = [
   { gold: 15000, gems: 60, potions: 7 },
   { gold: 30000, gems: 150, potions: 10 },
 ] as const;
-export const QUESTS: QuestDef[] = [
-  { id: "q1", title: "Разминка", desc: "Победи 15 врагов", metric: "kills", target: 15, reward: { gold: 120 }, flavor: "Гильдия даёт новичкам самое грязное дело. Держи метлу... то есть меч." },
-  { id: "q2", title: "Приодеться", desc: "Надень 3 предмета экипировки", metric: "equippedCount", target: 3, reward: { gold: 200, gems: 3 }, flavor: "Голый герой — плохая реклама для гильдии." },
-  { id: "q3", title: "Фокус-покус", desc: "Примени навыки 5 раз", metric: "casts", target: 5, reward: { gold: 180 }, flavor: "Кнопки внизу сами себя не нажмут." },
-  { id: "q4", title: "Первая голова", desc: "Победи босса", metric: "bosses", target: 1, reward: { gems: 10 }, flavor: "Гнилодрев сам себя не срубит." },
-  { id: "q5", title: "Пятый уровень", desc: "Достигни 5 уровня", metric: "level", target: 5, reward: { gold: 350 }, flavor: "Борода растёт — опыт капает." },
-  { id: "q6", title: "Гроза леса", desc: "Одолей босса Прелого леса", metric: "boss1", target: 1, reward: { gems: 12 }, flavor: "Лес больше не пахнет плохими решениями. Только пеплом." },
-  { id: "q7", title: "Плюшкин", desc: "Собери 12 предметов в рюкзаке", metric: "invCount", target: 12, reward: { gold: 500 }, flavor: "«А вдруг пригодится» — девиз всех великих." },
-  { id: "q8", title: "Заклинатель", desc: "Примени навыки 30 раз", metric: "casts", target: 30, reward: { gems: 15 }, flavor: "Мана не бесконечна. А вот энтузиазм — да." },
-  { id: "q9", title: "Владыка пещер", desc: "Одолей Костяного Тирана", metric: "boss2", target: 1, reward: { gems: 25 }, flavor: "Тиран пал. В пещерах ввели демократию скелетов." },
-  { id: "q10", title: "Легенда Бездны", desc: "Добудь легендарный предмет", metric: "legendaries", target: 1, reward: { gems: 50 }, flavor: "О таком луте слагают баллады. Призрак барда уже записывает." },
-];
-
+/* ================= ЕЖЕДНЕВКИ И ЕЖЕНЕДЕЛЬНИКИ ================= */
 export const DAILIES: QuestDef[] = [
   { id: "d1", title: "Ежедневная зачистка", desc: "Победи 100 врагов сегодня", metric: "dkills", target: 100, reward: { gold: 250 }, flavor: "" },
   { id: "d2", title: "Охота на главаря", desc: "Победи 1 босса сегодня", metric: "dbosses", target: 1, reward: { gems: 5, tokens: 1 }, flavor: "" },
@@ -1280,13 +1268,6 @@ export const ZONE_FULL_CLEARS = 3;
 export const ZONE_REPLAY_XP = 0.15;
 
 /**
- * Сколько раз нужно убить зонного босса, чтобы открылась следующая зона.
- * Без этого кампания проходится за двадцать минут (замер): «открыть всё» было
- * дешевле, чем что-либо качать, а престиж становился кнопкой.
- */
-export const ZONE_UNLOCK_CLEARS = 2;
-
-/**
  * Ферма за забитым боссом — кольцо, а не лестница: счётчик волн возвращается на
  * FARM_LOOP_START, доходя до FARM_LOOP_END (в Бездне кольцо длиннее). Награда с
  * моба считается по полосе из десяти волн, поэтому числа выше 20 ничего не
@@ -1325,19 +1306,16 @@ export const XP_LEVEL_FLOOR = 0.08;
 export const PATH_XP_KEEP = 0.5;
 
 /**
- * Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). Поднят с 60 до
- * 80 вместе с кампанией, и уровень до потолка выдаёт именно кампания (см. ACTS),
- * а не фарм: до 60-го нужно 27.6M опыта, до 80-го — 97.9M, при честном доходе
- * ~0.25M в сутки (замер: Трон Пустоты даёт 17 опыта/с, 6 часов фермы + 8 часов
- * офлайна = 0.25M). Опытом восемьдесят не достижим в принципе.
+ * Потолок уровня героя: дальше опыт уходит в Путь (очки Атласа). Опытом потолок
+ * недостижим (до 60-го нужно 27.6M, до 80-го — 97.9M при честном доходе ~0.25M
+ * в сутки), поэтому пол уровня выдаёт цепочка квестов (см. CHAIN), а не кривая.
  */
 export const MAX_HERO_LEVEL = 80;
 
 /* ================= КАМПАНИЯ: ПОХОД =================
- * Хребет прогрессии. Акт закрывается, когда каждая его зона зачищена
- * ACT_DONE_CLEARS раз; закрытие выдаёт награду и ПОЛ уровня — не «+N», а
- * именно «не ниже X», поэтому и ветеран с 60-м, и новичок с 18-го получают
- * один и тот же темп, а авторизованная выдача не фармится повторным CLAIM.
+ * Акт — рамка для цепочки квестов (CHAIN) и источник наград и открытий вкладок.
+ * Акт закрыт, когда сданы все его квесты цепочки, то есть по CHAIN_ACT_STEPS:
+ * зачистки зон остались для престижа, Атласа и дневника, но темп задаёт цепочка.
  *
  * Отдельный источник правды для всего остального: вкладки и экраны смотрят в
  * UNLOCK, а не разбросаны по `if (level > N)`. Игрок видит четыре экрана в
@@ -1351,20 +1329,16 @@ export interface ActDef {
   icon: string;
   /** Индексы зон акта. */
   zones: number[];
-  /** Авторизованный пол уровня после сдачи акта. */
-  levelFloor: number;
   reward: { gold?: number; gems?: number; shards?: number; blood?: number };
   /** id фич (вкладки nav и сегменты «Ещё»), которые открывает этот акт. */
   unlock: string[];
 }
 
-export const ACT_DONE_CLEARS = 2;
-
 export const ACTS: ActDef[] = [
   {
     id: 1, name: "Прелый лес и Костяные пещеры", icon: "tree",
     flavor: "Грибы, слизни и первая могила. Классика жанра",
-    zones: [0, 1], levelFloor: 8,
+    zones: [0, 1],
     reward: { gold: 1500, gems: 20 },
     unlock: ["bestiary", "craft"],
   },
@@ -1373,21 +1347,21 @@ export const ACTS: ActDef[] = [
     // Экспедиция — главный источник осколков, то есть топ-система первой недели.
     id: 2, name: "Логово разбойников", icon: "bag",
     flavor: "Вход бесплатный. Выход — по тарифу",
-    zones: [2], levelFloor: 15,
+    zones: [2],
     reward: { gold: 6000, gems: 30, shards: 200 },
     unlock: ["pet", "journal", "run"],
   },
   {
     id: 3, name: "Цитадель Пустоты", icon: "gate",
     flavor: "Здесь даже эхо говорит шёпотом",
-    zones: [3], levelFloor: 22,
+    zones: [3],
     reward: { gold: 20_000, gems: 40, shards: 400 },
     unlock: ["atlas", "party"],
   },
   {
     id: 4, name: "Бездна и Разлом Эха", icon: "abyss",
     flavor: "Лифт не предусмотрен. И не будет",
-    zones: [4, 5], levelFloor: 30,
+    zones: [4, 5],
     // Кровь в награде: у Портала вход — капля, и открываться он должен вместе с
     // первой каплей, а не «когда-нибудь потом, если повезёт со стражей».
     reward: { gold: 60_000, gems: 60, shards: 800, blood: 2 },
@@ -1396,14 +1370,14 @@ export const ACTS: ActDef[] = [
   {
     id: 5, name: "Сад Костей и Город Цепей", icon: "skeleton",
     flavor: "Цветёт всё. К сожалению. И каждый жилец на цепи",
-    zones: [6, 7], levelFloor: 48,
+    zones: [6, 7],
     reward: { gold: 180_000, gems: 90, shards: 1500, blood: 1 },
     unlock: ["base"],
   },
   {
     id: 6, name: "Трон Пустоты", icon: "crown",
     flavor: "Трон занят. Давно. Навсегда. Придётся освободить",
-    zones: [8], levelFloor: MAX_HERO_LEVEL,
+    zones: [8],
     reward: { gold: 500_000, gems: 150, shards: 3000, blood: 3 },
     unlock: ["prestige"],
   },
@@ -1534,6 +1508,489 @@ export function raidMods(tier: number): { hp: number; dmg: number; gold: number;
 export function abyssPassChance(tier: number): number {
   if (tier < ABYSS_PASS_MIN_TIER) return 0;
   return Math.min(0.4, ABYSS_PASS_CHANCE + ABYSS_PASS_PER_TIER * tier);
+}
+
+/* ================= ЦЕПОЧКА КВЕСТОВ: РИТМ ПОХОДА =================
+ * Хребет прогрессии вместо «зачисток в сутки». Шаг цепочки = одно задание:
+ * убить столько-то конкретных тварей (плюс иногда метрика аккаунта — заточка,
+ * точка предмета, касты). Сдал шаг — получил авторизованный пол уровня,
+ * золото, искры, камни и, если шаг открывает зону, следующую ступень маршрута.
+ *
+ * Почему уровни выдаёт цепочка, а не опыт: кривая до 80-го уровня стоит 97.9M
+ * опыта, а честный доход — ~0.25M в сутки (замер), то есть опытом потолок
+ * недостижим в принципе. Убийства же дают 3–51 опыта: за всю цепочку их
+ * накопилось бы тысячи, а не миллионы. Поэтому «получить опыт за квест» здесь
+ * значит «получить уровень», и сервер авторизует его по сданным шагам.
+ *
+ * Темп: ~6 900 убийств на всю цепочку ≈ 5 часов активной игры (замер симулятором
+ * 1 654 убийства в час). Цели считаются по пулу зоны: чтобы выбить T тварей одного
+ * вида из N видов, нужно ≈ T·N убийств зоны, а каждая 10-я волна — босс (×10/9).
+ */
+export interface ChainGoal {
+  /** Ключи тварей из MOBS. Цель считается по всем указанным видам вместе. */
+  mobs?: string[];
+  /** Метрика аккаунта (см. CHAIN_METRIC_LABELS) — без привязки к убийствам. */
+  metric?: string;
+  target: number;
+}
+
+/** Камни заточки, которые цепочка сыпет игроку: ключи из RESOURCES. */
+export type ChainStone = "stone_common" | "stone_uncommon" | "stone_rare" | "stone_epic" | "stone_legendary";
+
+export interface ChainQuestDef {
+  id: string;
+  /** Акт, к которому привязан шаг: рамка наград и открытий вкладок. */
+  act: number;
+  /** Зона, где живут цели шага: UI ведёт героя туда. */
+  zone: number;
+  /** Авторизованный пол уровня после сдачи шага. */
+  level: number;
+  title: string;
+  /** Короткая подсказка, что именно от игрока хотят. */
+  desc: string;
+  flavor: string;
+  goals: ChainGoal[];
+  reward: {
+    gold?: number;
+    gems?: number;
+    sparks?: number;
+    potions?: number;
+    stones?: Partial<Record<ChainStone, number>>;
+  };
+  /** Индекс зоны, которая открывается после сдачи шага (ступени маршрута). */
+  openZone?: number;
+}
+
+export const CHAIN_METRIC_LABELS: Record<string, string> = {
+  equippedCount: "предметов надето",
+  casts: "заклинаний сотворено",
+  slotLevels: "уровней заточки суммарно",
+  itemPlus: "точка предмета",
+};
+
+/**
+ * Цепочка — единственный источник уровней: сумма опыта до 80-го ≈ 98 млн, а убийство
+ * даёт ничтожную их часть, поэтому шаг выдаёт пол уровня, а не опыт. Числа подобраны
+ * замером восьми силов (tools/chain.sim.ts): быстрый игрок проходит все 48 шагов за
+ * ~5,3 ч, то есть «до капа» — это сдача последнего шага.
+ *
+ * Главарей глубоких зон цепочка намеренно не ставит в ворота: у билда, который
+ * оплачен самой цепочкой, около 300 dps, а Царица Пепла (Город Цепей) и Звездожор
+ * (Трон Пустоты) — 14 264 и 21 893 HP. Такой шаг встал намертво и ломал темп,
+ * поэтому Act V-VI считаются по выводу, а хранители остаются эндшпилем: Портал,
+ * походы, престиж.
+ */
+export const CHAIN: ChainQuestDef[] = [
+  /* ---- Акт I: Прелый лес и Костяные пещеры ---- */
+  {
+    id: "c1", act: 1, zone: 0, level: 3, title: "Первые показания",
+    desc: "Слизни и Гнилошляпы у тропы",
+    flavor: "Лес считает трусы. Пока что — вас",
+    goals: [{ mobs: ["slime", "shroom"], target: 11 }],
+    reward: { gold: 200, potions: 2 },
+  },
+  {
+    id: "c2", act: 1, zone: 0, level: 5, title: "Волки у тропы",
+    desc: "Лютые волки и Терновые вепри",
+    flavor: "Тропа вела сюда. Дальше — по счёту",
+    goals: [{ mobs: ["wolf", "thornbeast"], target: 11 }],
+    reward: { gold: 250 },
+  },
+  {
+    id: "c3", act: 1, zone: 0, level: 6, title: "Топи и споры",
+    desc: "Мохспины, Спорыши и Топеи-глота",
+    flavor: "Спорыш сыпет спорами, топея — спорышем",
+    goals: [{ mobs: ["mossback", "sporeling", "bogmaw"], target: 16 }],
+    reward: { gold: 300, sparks: 1 },
+  },
+  {
+    id: "c4", act: 1, zone: 0, level: 8, title: "Лесной сход",
+    desc: "Трёх боссов зоны — Гнилодрев или Царь-кривокорень; наденьте три вещи",
+    flavor: "Босс зоны — не украшение, а подпись",
+    goals: [{ mobs: ["treant", "treantking"], target: 3 }, { metric: "equippedCount", target: 3 }],
+    reward: { gold: 400, gems: 5 },
+    openZone: 1,
+  },
+  {
+    id: "c5", act: 1, zone: 1, level: 9, title: "Костяной учёт",
+    desc: "Скелеты-работяги и Крысолюды",
+    flavor: "Здесь даже трупы на учёте",
+    goals: [{ mobs: ["skel", "rat"], target: 11 }],
+    reward: { gold: 450, sparks: 1 },
+  },
+  {
+    id: "c6", act: 1, zone: 1, level: 11, title: "Потолок и пол",
+    desc: "Летухи, Костраки и Ухасты-могильщики",
+    flavor: "Смотрите под ноги. И под потолок",
+    goals: [{ mobs: ["bat", "marrowcrab", "owlkin"], target: 16 }],
+    reward: { gold: 500 },
+  },
+  {
+    id: "c7", act: 1, zone: 1, level: 12, title: "Тиран и Червь",
+    desc: "Двух боссов пещер — Тирана или Червя; плюс Валун-руномер",
+    flavor: "Пещеры закрылись. Вроде бы",
+    goals: [{ mobs: ["boneTyrant", "bonewyrm"], target: 2 }, { mobs: ["runegolem"], target: 5 }],
+    // Камней больше номинала: «заточите три слота» стоит 24 камня по прайсу, но
+    // неудача тоже списывает камень (шанс простого 30%), поэтому реальная цена
+    // ступени втрое-впятеро выше — 100 камней оставляли героя на «заточка 2/3».
+    reward: { gold: 600, gems: 10, stones: { stone_common: 120, stone_uncommon: 70 } },
+    openZone: 2,
+  },
+
+  /* ---- Акт II: Логово разбойников ---- */
+  {
+    id: "c8", act: 2, zone: 2, level: 14, title: "Дорожная пыль",
+    desc: "Разбойники и Метатели ножей; сотворите пять заклинаний",
+    flavor: "Вход бесплатный. Выход — по тарифу",
+    goals: [{ metric: "casts", target: 5 }, { mobs: ["bandit", "thrower"], target: 12 }],
+    reward: { gold: 1200, potions: 2 },
+  },
+  {
+    id: "c9", act: 2, zone: 2, level: 15, title: "Кузница лагеря",
+    desc: "Огры и Пепельные многоноги; заточите три слота",
+    flavor: "Камень не верят на слово",
+    goals: [{ metric: "slotLevels", target: 3 }, { mobs: ["ogre", "ashcrawler"], target: 12 }],
+    reward: { gold: 1500, stones: { stone_common: 40, stone_uncommon: 30 } },
+  },
+  {
+    id: "c10", act: 2, zone: 2, level: 17, title: "Терновый забор",
+    desc: "Терновые вепри и Валун-руномер",
+    flavor: "Забор стоит. Вепри — нет",
+    goals: [{ mobs: ["thornbeast", "runegolem"], target: 12 }],
+    reward: { gold: 1800 },
+  },
+  {
+    id: "c11", act: 2, zone: 2, level: 18, title: "Атаман платит",
+    desc: "Двух боссов лагеря — Атамана или Увалень; плюс Разбойники",
+    flavor: "Тариф собран полностью",
+    goals: [{ mobs: ["ataman", "magmaTitan"], target: 2 }, { mobs: ["bandit"], target: 6 }],
+    reward: { gold: 2200, gems: 10, sparks: 2 },
+  },
+  {
+    id: "c12", act: 2, zone: 2, level: 20, title: "Вышибала",
+    desc: "Огр-вышибала",
+    flavor: "Один на все слоты",
+    goals: [{ mobs: ["ogre"], target: 5 }],
+    reward: { gold: 2600 },
+  },
+  {
+    id: "c13", act: 2, zone: 2, level: 21, title: "Ножи и пепел",
+    desc: "Метатели ножей и Пепельные многоноги",
+    flavor: "Метатель стреляет в ответ",
+    goals: [{ mobs: ["thrower", "ashcrawler"], target: 12 }],
+    reward: { gold: 3000, sparks: 1 },
+  },
+  {
+    id: "c14", act: 2, zone: 2, level: 23, title: "Цитадельный пропуск",
+    desc: "Двух Атаманов Шлыка (босс зоны); пять уровней заточки",
+    flavor: "Дальше — шёпотом",
+    goals: [{ mobs: ["ataman"], target: 2 }, { metric: "slotLevels", target: 5 }],
+    reward: { gold: 3500, gems: 15, sparks: 3, stones: { stone_rare: 60 } },
+    openZone: 3,
+  },
+
+  /* ---- Акт III: Цитадель Пустоты ---- */
+  {
+    id: "c15", act: 3, zone: 3, level: 24, title: "Шёпот в коридорах",
+    desc: "Блуждающие огоньки и Голем-консьерж",
+    flavor: "Здесь даже эхо говорит шёпотом",
+    goals: [{ mobs: ["wisp", "golem"], target: 12 }],
+    reward: { gold: 5000, potions: 3 },
+  },
+  {
+    id: "c16", act: 3, zone: 3, level: 26, title: "Первая точка",
+    desc: "Послушники и Пустотели; вскройте точку предмета",
+    flavor: "Камень верит на слово",
+    goals: [{ metric: "itemPlus", target: 1 }, { mobs: ["acolyte", "hollow"], target: 12 }],
+    reward: { gold: 6000, sparks: 1 },
+  },
+  {
+    id: "c17", act: 3, zone: 3, level: 27, title: "Смотрящие",
+    desc: "Сгустки-гляделки и Мрачныши",
+    flavor: "Они не моргают. Их и нет",
+    goals: [{ mobs: ["eyeclot", "gloomling"], target: 12 }],
+    reward: { gold: 7000, stones: { stone_rare: 60 } },
+  },
+  {
+    id: "c18", act: 3, zone: 3, level: 29, title: "Герольд",
+    desc: "Двух боссов Цитадели — Пожирателя или Герольда",
+    flavor: "Шёпот закончился",
+    goals: [{ mobs: ["devourer", "voidherald"], target: 2 }],
+    reward: { gold: 8000, gems: 15, sparks: 2 },
+  },
+  {
+    id: "c19", act: 3, zone: 3, level: 30, title: "Коридор счёта",
+    desc: "Огоньки, Послушники и Пустотели",
+    flavor: "Считают не вас. Вас слушают",
+    goals: [{ mobs: ["wisp", "acolyte", "hollow"], target: 16 }],
+    reward: { gold: 9000, sparks: 3 },
+  },
+  {
+    id: "c20", act: 3, zone: 3, level: 32, title: "Ремесленный этаж",
+    desc: "Голем и Сгусток-гляделка; восемь уровней заточки",
+    flavor: "Камень считает каждый удар",
+    goals: [{ metric: "slotLevels", target: 8 }, { mobs: ["golem", "eyeclot"], target: 9 }],
+    reward: { gold: 10_000, sparks: 4, stones: { stone_rare: 80, stone_epic: 20 } },
+  },
+  {
+    id: "c21", act: 3, zone: 3, level: 33, title: "Пожирающий счёт",
+    desc: "Двух Пожирателей Пустоты (босс зоны); третья точка предмета",
+    flavor: "Цитадель принята на баланс",
+    goals: [{ mobs: ["devourer"], target: 2 }, { metric: "itemPlus", target: 3 }],
+    reward: { gold: 12_000, gems: 20, stones: { stone_epic: 30 } },
+    openZone: 4,
+  },
+
+  /* ---- Акт IV: Бездна и Разлом Эха ---- */
+  {
+    id: "c22", act: 4, zone: 4, level: 35, title: "Бесконечный этаж",
+    desc: "Отголоски Бездны и Щупальщики-неотпускай",
+    flavor: "Лифт не предусмотрен. И не будет",
+    goals: [{ mobs: ["voidling", "tentaclebeast"], target: 10 }],
+    reward: { gold: 16_000, gems: 20, sparks: 3, potions: 3 },
+  },
+  {
+    id: "c23", act: 4, zone: 4, level: 36, title: "Отродье",
+    desc: "Двух боссов Бездны — Отродье или Всепасть; пятая точка предмета",
+    flavor: "У Бездны два лица, и оба голодны",
+    goals: [{ mobs: ["voidmaw", "abyssmaw"], target: 2 }, { metric: "itemPlus", target: 5 }],
+    reward: { gold: 18_000, stones: { stone_rare: 60 } },
+  },
+  {
+    id: "c24", act: 4, zone: 4, level: 38, title: "Эхо на выходе",
+    desc: "Щупальщик, Сгусток-гляделка и Пустотель",
+    flavor: "Разлом открыт. Если смотреть изнутри",
+    goals: [{ mobs: ["tentaclebeast", "eyeclot", "hollow"], target: 14 }],
+    reward: { gold: 20_000 },
+    openZone: 5,
+  },
+  {
+    id: "c25", act: 4, zone: 5, level: 39, title: "Стужун",
+    desc: "Стужуны-волчата и Ухасты-могильщики",
+    flavor: "Звук приходит раньше, чем его источник",
+    goals: [{ mobs: ["frostpup", "owlkin"], target: 12 }],
+    reward: { gold: 22_000, sparks: 4 },
+  },
+  {
+    id: "c26", act: 4, zone: 5, level: 41, title: "Близнец",
+    desc: "Двух боссов Разлома — Близнец или Пожиратель; плюс Отголоски",
+    flavor: "Близнец всегда на полшага впереди",
+    goals: [{ mobs: ["echoTwin", "devourer"], target: 2 }, { mobs: ["voidling"], target: 6 }],
+    reward: { gold: 24_000, gems: 20 },
+  },
+  {
+    id: "c27", act: 4, zone: 5, level: 42, title: "Разлом вглубь",
+    desc: "Отголоски, Послушники и Голем-консьерж",
+    flavor: "Трещина шире, чем кажется",
+    goals: [{ mobs: ["voidling", "acolyte", "golem"], target: 16 }],
+    reward: { gold: 26_000, sparks: 4, stones: { stone_epic: 40 } },
+  },
+  {
+    id: "c28", act: 4, zone: 5, level: 44, title: "Свод эха",
+    desc: "Стужун-волчонок; шестая точка и двенадцать уровней заточки",
+    flavor: "Свод держится на камне. Камень — на вас",
+    goals: [{ metric: "itemPlus", target: 6 }, { metric: "slotLevels", target: 12 }, { mobs: ["frostpup"], target: 5 }],
+    reward: { gold: 28_000 },
+  },
+  {
+    id: "c29", act: 4, level: 45, zone: 5, title: "Город за разломом",
+    desc: "Двух боссов Разлома — Пожирателя или Близнеца",
+    flavor: "Разлом закрыт. Город — открыт",
+    goals: [{ mobs: ["devourer", "echoTwin"], target: 2 }],
+    reward: { gold: 32_000, gems: 25, sparks: 3 },
+    openZone: 6,
+  },
+
+  /* ---- Акт V: Сад Костей и Город Цепей ---- */
+  {
+    id: "c30", act: 5, zone: 6, level: 50, title: "Сад цветёт",
+    desc: "Скелеты, Летухи и Мохспины",
+    flavor: "Цветёт всё. К сожалению",
+    goals: [{ mobs: ["skel", "bat", "mossback"], target: 14 }],
+    reward: { gold: 45_000, sparks: 3, potions: 3 },
+  },
+  {
+    id: "c31", act: 5, zone: 6, level: 54, title: "Костяной раскат",
+    desc: "Ухасты, Спорыши и Костраки",
+    flavor: "Земля тут мягкая. Это не земля",
+    goals: [{ mobs: ["owlkin", "sporeling", "marrowcrab"], target: 14 }],
+    reward: { gold: 50_000, sparks: 2, stones: { stone_epic: 60 } },
+  },
+  {
+    id: "c32", act: 5, zone: 6, level: 59, title: "Царь-утопленник",
+    desc: "Двух боссов Сада Костей — Царя или Тирана; плюс Скелеты",
+    flavor: "Он тоже когда-то цветал",
+    goals: [{ mobs: ["drownedTsar", "boneTyrant"], target: 2 }, { mobs: ["skel"], target: 5 }],
+    reward: { gold: 55_000, gems: 25, sparks: 2 },
+  },
+  {
+    id: "c33", act: 5, zone: 6, level: 63, title: "Грибной надзиратель",
+    desc: "Гнилошляпы и Скелеты-работяги",
+    flavor: "Надзиратель без смены",
+    goals: [{ mobs: ["shroom", "skel"], target: 10 }],
+    reward: { gold: 60_000, sparks: 2 },
+    openZone: 7,
+  },
+  {
+    id: "c34", act: 5, zone: 7, level: 66, title: "Цепи и пепел",
+    desc: "Разбойники и Пепельные многоноги",
+    flavor: "В каждом доме жилец. На цепи",
+    goals: [{ mobs: ["bandit", "ashcrawler"], target: 12 }],
+    reward: { gold: 70_000, sparks: 4 },
+  },
+  {
+    id: "c35", act: 5, zone: 7, level: 69, title: "Пепельная вдовица",
+    desc: "Пепельные многоноги и Валун-руномер — дети вдовы",
+    flavor: "Счёт за цепи платят живые",
+    goals: [{ mobs: ["ashcrawler", "runegolem"], target: 8 }, { mobs: ["bogmaw"], target: 5 }],
+    reward: { gold: 80_000, gems: 30, stones: { stone_epic: 60, stone_legendary: 20 } },
+  },
+  {
+    id: "c36", act: 5, zone: 7, level: 71, title: "Городской обход",
+    desc: "Голем, Блуждающий огонёк и Валун-руномер",
+    flavor: "Обход закрыт. Жильцы — нет",
+    goals: [{ mobs: ["golem", "wisp", "runegolem"], target: 16 }],
+    reward: { gold: 90_000, sparks: 3 },
+  },
+  {
+    id: "c37", act: 5, zone: 7, level: 72, title: "Тронный ключ",
+    desc: "Топея-глота; восьмая точка и восемнадцать уровней заточки",
+    flavor: "Ключ тёплый. Будто его только что держали",
+    goals: [{ metric: "itemPlus", target: 8 }, { metric: "slotLevels", target: 18 }, { mobs: ["bogmaw"], target: 5 }],
+    reward: { gold: 110_000, gems: 35, stones: { stone_legendary: 30 } },
+    openZone: 8,
+  },
+
+  /* ---- Акт VI: Трон Пустоты ---- */
+  {
+    id: "c38", act: 6, zone: 8, level: 77, title: "Порог трона",
+    desc: "Послушники Пустоты и Отголоски Бездны",
+    flavor: "Трон занят. Давно. Навсегда",
+    goals: [{ mobs: ["acolyte", "voidling"], target: 8 }],
+    reward: { gold: 65_000, sparks: 4, potions: 3 },
+  },
+  {
+    id: "c39", act: 6, zone: 8, level: 80, title: "Свеча и пустота",
+    desc: "Блуждающие огоньки и Пустотели",
+    flavor: "Свет здесь — не приветствие",
+    goals: [{ mobs: ["wisp", "hollow"], target: 8 }],
+    reward: { gold: 70_000, gems: 40, sparks: 4, stones: { stone_legendary: 40 } },
+  },
+  {
+    id: "c40", act: 6, zone: 8, level: 80, title: "Щупальца трона",
+    desc: "Щупальщик-неотпускай и Мрачныш",
+    flavor: "Не отпускай — и не обещай",
+    goals: [{ mobs: ["tentaclebeast", "gloomling"], target: 8 }],
+    reward: { gold: 75_000, sparks: 4 },
+  },
+  {
+    id: "c41", act: 6, zone: 8, level: 80, title: "Рой трона",
+    desc: "Послушники, Пустотели и Огоньки",
+    flavor: "Счёт ведут не главарём, а роем",
+    goals: [{ mobs: ["acolyte", "voidling", "wisp"], target: 16 }],
+    reward: { gold: 80_000, gems: 40, sparks: 4, stones: { stone_legendary: 40 } },
+  },
+  {
+    id: "c42", act: 6, zone: 8, level: 80, title: "Девятая точка",
+    desc: "Огоньки и Мрачныши; девятая точка и двадцать один уровень заточки",
+    flavor: "Камень считает до девяти",
+    goals: [{ metric: "itemPlus", target: 9 }, { metric: "slotLevels", target: 21 }, { mobs: ["wisp", "gloomling"], target: 8 }],
+    reward: { gold: 85_000, sparks: 4 },
+  },
+  {
+    id: "c43", act: 6, zone: 8, level: 80, title: "Послушники счёта",
+    desc: "Послушники, Отголоски и Огоньки",
+    flavor: "Их трое. Счёт один",
+    goals: [{ mobs: ["acolyte", "voidling", "wisp"], target: 12 }],
+    reward: { gold: 90_000, sparks: 4 },
+  },
+  {
+    id: "c44", act: 6, zone: 8, level: 80, title: "Пустотель у трона",
+    desc: "Отголоски Бездны и Пустотели",
+    flavor: "Он ждал именно этого счёта",
+    goals: [{ mobs: ["voidling", "hollow"], target: 8 }, { mobs: ["wisp"], target: 5 }],
+    reward: { gold: 95_000, gems: 40, sparks: 4 },
+  },
+  {
+    id: "c45", act: 6, zone: 8, level: 80, title: "Жор без дна",
+    desc: "Пустотель и Щупальщик-неотпускай",
+    flavor: "Жор не насыщается. Счёт — да",
+    goals: [{ mobs: ["hollow", "tentaclebeast"], target: 8 }, { mobs: ["gloomling"], target: 5 }],
+    reward: { gold: 100_000, sparks: 5, stones: { stone_legendary: 50 } },
+  },
+  {
+    id: "c46", act: 6, zone: 8, level: 80, title: "Десятая точка",
+    desc: "Пустотель и Щупальщик; максимум точки и двадцать четыре уровня заточки",
+    flavor: "Дальше — только Путь",
+    goals: [{ metric: "itemPlus", target: 10 }, { metric: "slotLevels", target: 24 }, { mobs: ["hollow", "tentaclebeast"], target: 8 }],
+    reward: { gold: 110_000, sparks: 5 },
+  },
+  {
+    id: "c47", act: 6, zone: 8, level: 80, title: "Полный учёт трона",
+    desc: "Все шесть видов Трона Пустоты",
+    flavor: "Трон ведёт учёт всех. Считайте с ним",
+    goals: [{ mobs: ["acolyte", "voidling", "wisp", "hollow", "tentaclebeast", "gloomling"], target: 24 }],
+    reward: { gold: 120_000 },
+  },
+  {
+    id: "c48", act: 6, zone: 8, level: MAX_HERO_LEVEL, title: "Трон Пустоты",
+    desc: "Все шесть видов Трона Пустоты",
+    flavor: "Трон пуст. Дальше — походы",
+    goals: [{ mobs: ["acolyte", "voidling", "wisp", "hollow", "tentaclebeast", "gloomling"], target: 32 }],
+    reward: { gold: 150_000, gems: 60 },
+  },
+];
+
+/** Сколько шагов цепочки закрывает акт (накопительно, по id акта). */
+export const CHAIN_ACT_STEPS: Record<number, number> = Object.fromEntries(
+  ACTS.map(a => [a.id, CHAIN.filter(q => q.act <= a.id).length]),
+);
+
+/** Цена шага в убийствах: метрики аккаунта в счёт не идут, они бесплатны. */
+export function chainKillCost(q: ChainQuestDef): number {
+  return q.goals.reduce((n, g) => n + (g.mobs ? g.target : 0), 0);
+}
+
+/** Сумма целей цепочки: нижняя оценка убийств (цель одна на весь список видов). */
+export const CHAIN_KILL_TOTAL = CHAIN.reduce((n, q) => n + chainKillCost(q), 0);
+
+/**
+ * Ожидаемое число убийств на шаг: замер восьми силов (tools/chain.sim.ts) —
+ * 1 593 убийства на 48 шагов, то есть около 33. Реально тварей падает втрое-
+ * впятеро больше суммы целей: цель одна на весь список видов, а главарь выпадает
+ * раз в десять убийств. Потолок сервера (48) взят с запасом над ожиданием: иначе
+ * честный игрок, дошедший до шага на 1 300 убийств, получал бы кламп на 32-й шаг
+ * и терял уровни, пока не добьёт остаток.
+ * По этому темпу сервер авторизует шаги цепочки (server/state-simulator.ts).
+ */
+export const CHAIN_KILLS_PER_STEP = 48;
+
+/**
+ * Шаг, после которого Бездна перестаёт быть ступенью маршрута: пока цепочка идёт
+ * через неё, спуск свободный, дальше вход покупается проходкой (см. raidBossKill).
+ */
+export const CHAIN_ABYSS_PASS_STEP = (() => {
+  const i = CHAIN.findIndex(q => (q.openZone ?? -1) >= ABYSS_ZONE + 1);
+  return i < 0 ? CHAIN.length : i + 1;
+})();
+
+/** Сколько зон открыто к шагу N: ступени маршрута, которые уже сданы. */
+export function chainZones(step: number): number {
+  let n = 1;
+  for (const q of CHAIN.slice(0, Math.max(0, Math.floor(step)))) {
+    if (q.openZone !== undefined) n = Math.max(n, q.openZone + 1);
+  }
+  return Math.min(ZONES.length, n);
+}
+
+/**
+ * С какого шага начинать цепочку сейву, собранному до неё: первому квесту, уровень
+ * которого игрок ещё не перерос. Зоны при этом догоняются (chainZones), иначе
+ * ветеран упрёлся бы в квест зоны, которой у него нет.
+ */
+export function chainStartStep(level: number): number {
+  const i = CHAIN.findIndex(q => q.level > level);
+  return i < 0 ? CHAIN.length : i;
 }
 
 /**

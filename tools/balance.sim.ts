@@ -1,11 +1,13 @@
 import { it, expect } from "vitest";
 import {
   newGame, reducer, getStats, itemPower, prestigeInfo, emptyWeekly, getMetric,
-  SLOTS, atlasPointsSpent, pathXpInto,
+  SLOTS, atlasPointsSpent, pathXpInto, chainStep, chainQuest, chainReady, chainGoalDone, chainGoalLabel,
+  actClaimable,
 } from "../src/game/logic";
 import {
-  PASSIVES, ATLAS_NODES, META, SKILLS, QUESTS, DAILIES, WEEKLIES, ACHS, ZONES, RUN_WAVES, JOURNAL,
+  PASSIVES, ATLAS_NODES, META, SKILLS, DAILIES, WEEKLIES, ACHS, ZONES, RUN_WAVES, JOURNAL, ACTS, CHAIN,
   EXPEDITION_RUNE_RECIPES, CRAFT_RECIPES, SHARPEN_STONES, DUNGEONS,
+  SPARK_KEY, itemPlusSparks, itemPlusGold, sharpenStones, sharpenGoldCost,
 } from "../src/game/data";
 import type { Action, GameState } from "../src/game/types";
 
@@ -47,7 +49,11 @@ const CLASS = (process.env.SIM_CLASS || "archer") as "mage" | "archer";
 const POLICY = (process.env.SIM_POLICY || "active") as "active" | "idle";
 const SEED = Number(process.env.SIM_SEED || 7);
 const HOURS_LOG = process.env.SIM_HOURS === "1";
-/** Индекс зоны, на которой симулятор останавливается и фармит кольцо; -1 = ходит вперёд. */
+/**
+ * Индекс зоны, на которой симулятор останавливается и фармит кольцо; -1 = ходит вперёд.
+ * SIM_HOLD_ZONE=4 — встать на ферме в Бездне: иначе политика уходит из кольца на
+ * следующую зону через сутки и глубина пояса (волны 25-40) в замерах не участвует.
+ */
 const HOLD_ZONE = process.env.SIM_HOLD_ZONE === undefined ? -1 : Number(process.env.SIM_HOLD_ZONE);
 /** SIM_NO_JOURNAL=1 — не забирать записи Летописи: замер, сколько в кривой ДПС именно её. */
 const NO_JOURNAL = process.env.SIM_NO_JOURNAL === "1";
@@ -111,6 +117,13 @@ function report(s: GameState, day: number, hours: number) {
     altar: `${altar}/${altarMax}`, atlas: `${atlasPointsSpent(s.atlas)}`,
     journal: s.journal?.claimed?.length ?? 0, pathLvl: pathXpInto(s.pathXp || 0).lvl,
     pathXp: Math.floor(s.pathXp || 0), kills: s.totals.kills,
+    // Цепочка — источник уровней: по шагу в час видно, укладывается ли рост в 5 часов до капа.
+    chain: chainStep(s),
+    // Прогресс активной цели: без него «цепочка 36» не отличает «мало убийств»
+    // от «метрика не растёт», а это два разных ремонта.
+    chainGoal: chainQuest(s)?.goals
+      .map((g, i) => `${chainGoalLabel(g)} ${chainGoalDone(s, g, i)}/${g.target}`)
+      .join(" ; ") ?? "цепочка сдана",
     tier: s.expeditionDepth, portal: s.portalDepth, prestige: s.prestige.count,
     dps: Math.round(st.dps), hp: Math.round(st.maxHp), crit: Math.round(st.crit * 10) / 10,
     // Пулы до свёртки: по итоговому «crit 95» не понять, насыщение ли это базы
@@ -183,7 +196,9 @@ function applyPolicy(s: GameState, t: number): GameState {
   }
 
   if (every(12)) {
-    for (const q of QUESTS) s = act(s, { type: "CLAIM_QUEST", id: q.id });
+    // Цепочка — единственный источник уровней: акт закрывается её шагами.
+    if (chainReady(s)) s = act(s, { type: "CLAIM_CHAIN" });
+    for (const a of ACTS) if (actClaimable(s, a)) s = act(s, { type: "CLAIM_ACT", id: a.id });
     for (const q of DAILIES) s = act(s, { type: "CLAIM_DAILY", id: q.id });
     for (const q of WEEKLIES) s = act(s, { type: "CLAIM_WEEKLY", id: q.id });
     for (const q of ACHS) s = act(s, { type: "CLAIM_ACH", id: q.id });
@@ -212,12 +227,50 @@ function applyPolicy(s: GameState, t: number): GameState {
       }
     }
   }
+  // Заточка: слот с самой низкой ступенью и лучший камень, которого хватает по
+  // количеству и по золоту. Случайный слот из восьми в четыре из пяти пуст, а
+  // «легендарный камень» их не было вовсе — и заточка не росла (замер: 2 ступени
+  // за сутки при 64 камнях в запасе). Цепочка квестов требует slotLevels, поэтому
+  // эта строка теперь не косметика, а темп всей прогрессии.
   if (every(50)) {
-    let stone = -1;
-    for (let i = SHARPEN_STONES.length - 1; i >= 0; i--) {
-      if ((s.resources[SHARPEN_STONES[i].key] || 0) > 0) { stone = i; break; }
+    let slot = -1;
+    let worst = Infinity;
+    for (const sl of SLOTS) {
+      if (!s.equip[sl]) continue;
+      const lvl = s.slotLevel[sl] || 0;
+      if (lvl < worst) { worst = lvl; slot = SLOTS.indexOf(sl); }
     }
-    if (stone >= 0) s = act(s, { type: "UPGRADE_SLOT", slot: SLOTS[Math.floor(rnd() * SLOTS.length)] as any, stone });
+    if (slot >= 0) {
+      const need = sharpenStones(worst);
+      const gold = sharpenGoldCost(worst);
+      if (s.hero.gold >= gold) {
+        for (let i = SHARPEN_STONES.length - 1; i >= 0; i--) {
+          if ((s.resources[SHARPEN_STONES[i].key] || 0) >= need) {
+            s = act(s, { type: "UPGRADE_SLOT", slot: SLOTS[slot], stone: i });
+            break;
+          }
+        }
+      }
+    }
+  }
+  // Точка предмета: метрика цепочки — максимум по надетым слотам, поэтому искры
+  // вкладываются в один предмет (с наибольшим +N). Распыление по восьми предметам
+  // держало метрику на +1 при потраченных искрах (замер chain.sim).
+  if (every(50)) {
+    let slot = -1;
+    let best = -1;
+    for (const sl of SLOTS) {
+      const it = s.equip[sl];
+      if (!it || it.isTool) continue;
+      const plus = it.plus ?? 0;
+      if (plus > best) { best = plus; slot = SLOTS.indexOf(sl); }
+    }
+    if (slot >= 0 && best < 10) {
+      const it = s.equip[SLOTS[slot]]!;
+      if ((s.resources[SPARK_KEY] || 0) >= itemPlusSparks(best) && s.hero.gold >= itemPlusGold(best)) {
+        s = act(s, { type: "UPGRADE_ITEM", uid: it.uid });
+      }
+    }
   }
   // Пати-подземелья: билеты копятся сами, а политика их не тратила, и «Победи 3
   // пати-подземелья» оставалась недостижимой записью Летописи.
@@ -271,10 +324,17 @@ function applyPolicy(s: GameState, t: number): GameState {
   if (every(8) && s.battle.bossLocked) s = act(s, { type: "SUMMON_BOSS" });
   if (every(8)) {
     const z = s.battle.zone;
-    // SIM_HOLD_ZONE=4 — встать на ферме в Бездне и больше не ходить вперёд:
-    // иначе политика уходит из кольца на следующую зону через сутки и глубина
-    // пояса (волны 25-40) в замерах не участвует вовсе.
-    if (s.bossDone[z] && z + 1 < s.zones && z + 1 < ZONES.length && !(HOLD_ZONE >= 0 && z >= HOLD_ZONE)) {
+    const hold = HOLD_ZONE >= 0 && z >= HOLD_ZONE;
+    // Цепочка ведёт героя в свою зону: цели убийств засчитываются только там,
+    // поэтому политика идёт за квестом, а не вперёд по карте.
+    const want = chainQuest(s)?.zone ?? -1;
+    if (!hold && want >= 0 && want < s.zones && want !== z) {
+      s = act(s, { type: "SET_ZONE", zone: want });
+    } else if (!hold && want < 0 && s.bossDone[z] && z + 1 < s.zones && z + 1 < ZONES.length) {
+      // Вперёд по карте — только когда квеста нет. Пока он есть, «вперёд» и «к
+      // квесту» драли героя каждые четыре секунды: SET_ZONE гасит волну на 1, и
+      // зонный босс — единственный источник Гнилодревов для c4 — не успевал
+      // появиться вовсе (замер: после престижа цепочка стояла на 3/48 сутки).
       s = act(s, { type: "SET_ZONE", zone: z + 1 });
     }
   }
@@ -364,13 +424,14 @@ function simulate(seed: number, verbose: boolean) {
     if (verbose && HOURS_LOG && i % Math.round(3600 / DT) === 0) {
       const r = report(s, day - 1, t / 3600) as Record<string, string | number>;
       console.log(
-        `ч ${String(r.hours).padStart(3)} · ур ${r.lvl} · зона ${r.zone}/${r.zones} волна ${r.wave}` +
+        `ч ${String(r.hours).padStart(3)} · ур ${r.lvl} · цепочка ${r.chain}/${CHAIN.length} · зона ${r.zone}/${r.zones} волна ${r.wave}` +
         ` · боссов ${r.bosses} · смертей ${r.deaths} · осколков ${r.shards} · алтарь ${r.altar}` +
         ` · dps ${r.dps} · hp ${r.hp} · крит ${r.crit}% · зелья ${s.hero.potions} · инв ${s.inv.length}` +
         ` · пауза ${s.battle.paused} · модал ${s.modal?.t ?? "-"} · герой ${s.hero.hp}` +
         ` · враг ${s.battle.enemy ? `${Math.round(s.battle.enemy.hp)}/${Math.round(s.battle.enemy.maxHp)} dmg${Math.round(s.battle.enemy.dmg)}` : "нет"}` +
         ` · party ${s.party ? "ЕСТЬ" : "нет"} · respawn ${Math.round(s.battle.respawnT)}` +
-        ` · забег ${s.run.active ? `${s.run.kind} в${s.run.wave} хп${Math.round(s.run.hp)}/${Math.round(s.run.maxHp)} враг ${Math.round(s.run.enemy?.hp ?? -1)}` : "нет"}`,
+        ` · забег ${s.run.active ? `${s.run.kind} в${s.run.wave} хп${Math.round(s.run.hp)}/${Math.round(s.run.maxHp)} враг ${Math.round(s.run.enemy?.hp ?? -1)}` : "нет"}` +
+        ` · цель ${String(r.chainGoal).slice(0, 70)}`,
       );
     }
     if (verbose && process.env.SIM_TRACE === "1" && t <= 3600 && i % 60 === 0) {
@@ -389,7 +450,7 @@ function simulate(seed: number, verbose: boolean) {
         const r = rows[rows.length - 1] as Record<string, string | number>;
         const prev = (rows[rows.length - 2] || r) as Record<string, string | number>;
         console.log(
-          `день ${String(r.day).padStart(2)} · ур ${String(r.lvl).padStart(3)} · зона ${r.zone}/${r.zones} (волна ${r.wave}, рекорд ${r.best})` +
+          `день ${String(r.day).padStart(2)} · ур ${String(r.lvl).padStart(3)} · цепочка ${r.chain}/${CHAIN.length} · зона ${r.zone}/${r.zones} (волна ${r.wave}, рекорд ${r.best})` +
           ` · боссов +${r.bosses - prev.bosses} · смертей +${r.deaths - prev.deaths} · осколки ${r.shards} · алтарь ${r.altar}` +
           ` · атлас ${r.atlas} · летопись ${r.journal} (путь ${r.pathLvl}, опыта +${((r.pathXp - prev.pathXp) / 1000).toFixed(0)}к, убийств +${r.kills - prev.kills}) · тир ${r.tier} · портал ${r.portal} · престиж ${r.prestige}` +
           ` · реген ${r.regen}%/с (сыр ${r.regenRaw}) вамп ${r.lifesteal}% броня -${Math.round((r.mit as number) * 100)}% зелий ${r.pots} (выпито +${r.potUse - prev.potUse}/сут)` +

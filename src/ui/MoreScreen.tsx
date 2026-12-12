@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
-import { QUESTS, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, type QuestDef, type ContractReward } from "../game/data";
-import { fmt, getMetric, saveGame, currentShopOffers, boardOf, rewardText } from "../game/logic";
+import { CHAIN, SHARPEN_STONES, ZONES, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, ROMAN, type QuestDef, type ContractReward, type ChainQuestDef } from "../game/data";
+import { fmt, getMetric, saveGame, currentShopOffers, boardOf, rewardText, chainStep, chainQuest, chainReady, chainGoalDone, chainGoalLabel, chainLevelGain } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { AdButton } from "./AdButton";
 import { useVk, API_URL } from "../platform/vk";
@@ -114,29 +114,109 @@ function ContractBoard({ period }: { period: "daily" | "weekly" }) {
   );
 }
 
+/** Награды шага: золото, кристаллы, искры, зелья, камни заточки. */
+function ChainRewards({ q }: { q: ChainQuestDef }) {
+  const r = q.reward;
+  return (
+    <div className="flex flex-wrap items-center gap-2 justify-end text-[11px] font-bold">
+      {r.gold && <span className="text-gold flex items-center gap-0.5"><Icon n="coin" className="w-3.5 h-3.5" filled />{fmt(r.gold)}</span>}
+      {r.gems && <span className="text-mana flex items-center gap-0.5"><Icon n="gem" className="w-3.5 h-3.5" filled />{r.gems}</span>}
+      {r.sparks && <span className="text-arc flex items-center gap-0.5"><Icon n="spark" className="w-3.5 h-3.5" filled />{r.sparks}</span>}
+      {r.potions && <span className="text-purple-300 flex items-center gap-0.5"><Icon n="flask" className="w-3.5 h-3.5" />{r.potions}</span>}
+      {Object.entries(r.stones ?? {}).map(([key, n]) => {
+        const def = SHARPEN_STONES.find(x => x.key === key);
+        return <span key={key} className="flex items-center gap-0.5" style={{ color: def?.color ?? "#9aa5b1" }}><Icon n="stone" className="w-3.5 h-3.5" />{n}</span>;
+      })}
+    </div>
+  );
+}
+
+/**
+ * Цепочка: один активный шаг за раз. Уровень — пол, а не «+N»: кривая на 80
+ * уровней стоит 97.9M опыта, поэтому шаги дают уровни, а сырой опыт идёт с тварей.
+ */
+function ChainPanel() {
+  const { s, d } = useGame();
+  const step = chainStep(s);
+  const q = chainQuest(s);
+  const ready = chainReady(s);
+  const gain = q ? chainLevelGain(s, q) : 0;
+  const zone = q ? ZONES[q.zone] : null;
+  const next = CHAIN.slice(step + 1, step + 4);
+  return (
+    <div className="panel p-3">
+      <SectionTitle icon="scroll" right={<span className="text-[10px] text-dim">шаг {Math.min(step + 1, CHAIN.length)}/{CHAIN.length}</span>}>
+        ЦЕПОЧКА
+      </SectionTitle>
+      {!q ? (
+        <p className="text-[11px] text-gold">
+          Все {CHAIN.length} шагов сданы. Дальше — Бездна, походы и престиж: после сброса цепочка играется заново.
+        </p>
+      ) : (
+        <>
+          <div className={`bg-abyss/60 border rounded-xl p-3 ${ready ? "border-gold/50" : "border-line/60"}`}
+            style={ready ? { boxShadow: "0 0 14px rgba(240,180,41,0.15)" } : undefined}>
+            <div className="flex items-start gap-2">
+              <div className="flex-1 min-w-0">
+                <div className="text-[10px] text-dim">акт {ROMAN[q.act - 1] ?? q.act} · {zone?.name ?? "зона"} · уровень {q.level}</div>
+                <div className="font-display text-[13px] text-fog flex items-center gap-1.5">
+                  {ready && <Icon n="check" className="w-3.5 h-3.5 text-gold" />}{q.title}
+                </div>
+                <div className="text-[11px] text-dim">{q.desc}</div>
+                {q.flavor && <div className="text-[10px] text-dim/70 italic mt-0.5">«{q.flavor}»</div>}
+              </div>
+              <div className="shrink-0 text-right">
+                <ChainRewards q={q} />
+                {gain > 0 && <div className="text-[11px] text-gold font-bold mt-1">уровень {q.level} (+{gain})</div>}
+                <div className="flex gap-1.5 justify-end mt-1">
+                  {s.battle.zone !== q.zone && s.zones > q.zone && (
+                    <button onClick={() => d({ type: "SET_ZONE", zone: q.zone })} className="btn px-2.5 py-1.5 text-[11px]">В зону</button>
+                  )}
+                  <button disabled={!ready} onClick={() => d({ type: "CLAIM_CHAIN" })} className="btn btn-gold px-3 py-1.5 text-[11px]">Забрать</button>
+                </div>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-col gap-1.5">
+              {q.goals.map((g, i) => {
+                const done = chainGoalDone(s, g, i);
+                const full = done >= g.target;
+                return (
+                  <div key={i} className="flex items-center gap-2">
+                    <span className={`text-[10px] w-40 shrink-0 truncate ${full ? "text-gold" : "text-dim"}`}>{chainGoalLabel(g)}</span>
+                    <Bar v={done} max={g.target} color={full ? "#f0b429" : "#3fd0b6"} h="h-1.5" className="flex-1" />
+                    <span className="text-[10px] text-dim tabular-nums w-16 text-right">{fmt(Math.min(done, g.target))}/{fmt(g.target)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {!!next.length && (
+            <div className="mt-2 flex flex-col gap-1">
+              {next.map((n, i) => (
+                <div key={n.id} className="flex items-center gap-2 text-[10px] text-dim/70">
+                  <Icon n="lock" className="w-3 h-3 shrink-0" />
+                  <span className="truncate flex-1">{step + 2 + i}. {n.title}</span>
+                  <span className="shrink-0">{ZONES[n.zone]?.name} · ур. {n.level}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function QuestsSeg() {
   const { s, d } = useGame();
-  const doneChain = s.questsClaimed.length;
   // выполненные (готовые к забору) поднимаем наверх
-  const chain = [...QUESTS].sort((a, b) =>
-    (getMetric(s, b.metric) >= b.target ? 1 : 0) - (getMetric(s, a.metric) >= a.target ? 1 : 0));
   const dailies = [...DAILIES].sort((a, b) =>
     (getMetric(s, b.metric) >= b.target ? 1 : 0) - (getMetric(s, a.metric) >= a.target ? 1 : 0));
   const weeklies = [...WEEKLIES].sort((a, b) =>
     (getMetric(s, b.metric) >= b.target ? 1 : 0) - (getMetric(s, a.metric) >= a.target ? 1 : 0));
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="panel p-3">
-        <SectionTitle icon="map" right={<span className="text-[10px] text-dim">глава {Math.min(doneChain + 1, QUESTS.length)}/{QUESTS.length}</span>}>
-          КАМПАНИЯ
-        </SectionTitle>
-        <div className="flex flex-col gap-2">
-          {chain.map(q => (
-            <QuestRow key={q.id} def={q} done={s.questsClaimed.includes(q.id)} progress={getMetric(s, q.metric)}
-              onClaim={() => d({ type: "CLAIM_QUEST", id: q.id })} />
-          ))}
-        </div>
-      </div>
+      <ChainPanel />
       <ContractBoard period="daily" />
       <ContractBoard period="weekly" />
       <div className="panel p-3">

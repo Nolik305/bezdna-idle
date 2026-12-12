@@ -1,11 +1,11 @@
 import { useGame } from "../game/useGame";
 import {
-  ABYSS_PASS_DAILY_CAP, ABYSS_ZONE, ACTS, ACT_DONE_CLEARS, FEATURE_NAMES, MAX_HERO_LEVEL,
-  RAID_MAX_TIER, RAID_POINTS, RAID_ZONE_CLEARS, ROMAN, ZONES, abyssPassChance, raidMods,
+  ABYSS_PASS_DAILY_CAP, ABYSS_ZONE, ACTS, CHAIN, CHAIN_ACT_STEPS, FEATURE_NAMES, MAX_HERO_LEVEL,
+  RAID_MAX_TIER, RAID_POINTS, RAID_ZONE_CLEARS, ROMAN, ZONE_FULL_CLEARS, ZONES, abyssPassChance, raidMods,
 } from "../game/data";
 import type { ActDef } from "../game/data";
 import {
-  abyssNeedsPass, actClaimable, actCleared, actLevelGain, campaignReach, currentAct, featureUnlocked,
+  abyssNeedsPass, actClaimable, actCleared, campaignReach, chainQuest, chainStep, currentAct, featureUnlocked,
   fmt, passesToday, raidTier, raidZonesDone,
 } from "../game/logic";
 import { Icon, SectionTitle } from "./bits";
@@ -21,13 +21,20 @@ function rewardChips(act: ActDef): string[] {
   return out;
 }
 
+/** Границы шагов цепочки для акта: [начало, конец] в индексах CHAIN. */
+function actChainSpan(act: ActDef): [number, number] {
+  const from = CHAIN_ACT_STEPS[act.id - 1] ?? 0;
+  const to = CHAIN_ACT_STEPS[act.id] ?? CHAIN.length;
+  return [from, to];
+}
+
 function ZoneRow({ zone, onGo }: { zone: number; onGo: () => void }) {
   const { s, d } = useGame();
   const z = ZONES[zone];
   const open = zone < s.zones;
-  const clears = Math.min(s.zoneClears?.[zone] || 0, ACT_DONE_CLEARS);
+  const clears = Math.min(s.zoneClears?.[zone] || 0, ZONE_FULL_CLEARS);
   const boss = !!s.bossDone?.[zone];
-  const done = boss && clears >= ACT_DONE_CLEARS;
+  const done = boss && clears >= ZONE_FULL_CLEARS;
   // Бездна после зачистки маршрута продаётся проходкой, а не свободным спуском.
   const gated = zone === ABYSS_ZONE && abyssNeedsPass(s);
   const hasPass = (s.campaign?.passes ?? 0) > 0;
@@ -55,14 +62,14 @@ function ZoneRow({ zone, onGo }: { zone: number; onGo: () => void }) {
           />
         )}
         <span className="ml-auto text-[9px] text-dim shrink-0">
-          {gated && !hasPass ? "нужна проходка · " : ""}{boss ? "" : "босс жив · "}{clears}/{ACT_DONE_CLEARS}
+          {gated && !hasPass ? "нужна проходка · " : ""}{boss ? "" : "босс жив · "}{clears}/{ZONE_FULL_CLEARS}
         </span>
       </div>
       <div className="mt-1 h-1 rounded-full bg-line/60 overflow-hidden">
         <div
           className="h-full rounded-full"
           style={{
-            width: `${Math.round((done ? 1 : clears / ACT_DONE_CLEARS) * 100)}%`,
+            width: `${Math.round((done ? 1 : clears / ZONE_FULL_CLEARS) * 100)}%`,
             background: done ? "#3fd0b6" : "#f0b429",
           }}
         />
@@ -76,8 +83,10 @@ function ActCard({ act, onGo }: { act: ActDef; onGo: () => void }) {
   const cleared = actCleared(s, act);
   const claimed = (s.campaign?.claimed || []).includes(act.id);
   const claimable = actClaimable(s, act);
-  const levels = actLevelGain(s, act);
   const reach = campaignReach(s);
+  const [from, to] = actChainSpan(act);
+  const stepsDone = Math.max(0, Math.min(chainStep(s), to) - from);
+  const stepsTotal = to - from;
   // Акт «в пути» только один: предыдущие уже закрыты, следующий ещё нет.
   const next = !cleared && act.id === currentAct(s);
   const locked = act.id > reach + 1;
@@ -103,19 +112,12 @@ function ActCard({ act, onGo }: { act: ActDef; onGo: () => void }) {
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1">
+        <span className={`text-[9px] px-1.5 py-0.5 rounded-md border ${stepsDone >= stepsTotal ? "border-arc/40 text-arc" : "border-line/60 text-dim"}`}>
+          шагов цепочки {stepsDone}/{stepsTotal}
+        </span>
         {rewardChips(act).map(t => (
           <span key={t} className="text-[9px] px-1.5 py-0.5 rounded-md border border-line/60 text-dim">{t}</span>
         ))}
-        {levels > 0 && (
-          <span className="text-[9px] px-1.5 py-0.5 rounded-md border border-gold/50 text-gold">
-            уровень {Math.min(MAX_HERO_LEVEL, act.levelFloor)} (+{levels})
-          </span>
-        )}
-        {levels === 0 && !claimed && (
-          <span className="text-[9px] px-1.5 py-0.5 rounded-md border border-line/60 text-dim">
-            пол {act.levelFloor} · уже есть
-          </span>
-        )}
         {act.unlock.map(id => (
           <span
             key={id}
@@ -136,7 +138,7 @@ function ActCard({ act, onGo }: { act: ActDef; onGo: () => void }) {
       ) : !claimed && (
         <div className="mt-2 text-[10px] text-dim">
           {next
-            ? `Зачистите зоны акта ${ACT_DONE_CLEARS} раза и снимите босса — зачётный проход один в сутки.`
+            ? `Акт закрывается шагами цепочки: осталось ${stepsTotal - stepsDone} из ${stepsTotal}. Забирайте их на экране «Квесты».`
             : "Акт откроется после предыдущего."}
         </div>
       )}
@@ -250,8 +252,8 @@ function RaidPanel({ onGo }: { onGo: () => void }) {
           // Проходки переживают престиж, а зоны откатываются: кнопка оставалась
           // видна и не делала ничего — SET_ZONE молча отказывал на закрытой зоне.
           <div className="flex-1 self-center text-[9px] text-dim leading-tight">
-            Проходки есть ({passes}), но спуск закрыт: после сброса цикла сначала
-            снова открой Бездну зачистками зон.
+            Проходки есть ({passes}), но спуск закрыт: после сброса цикла Бездну
+            снова открывает цепочка — дойдите до её шагов четвёртого акта.
           </div>
         ))}
       </div>
@@ -271,6 +273,7 @@ export function CampaignScreen({ onGoToBattle }: { onGoToBattle?: () => void }) 
   const finished = done === ACTS.length;
   const go = () => onGoToBattle?.();
   const upcoming = ACTS.find(a => a.id === reach + 1);
+  const q = chainQuest(s);
 
   return (
     <div className="space-y-4">
@@ -297,6 +300,10 @@ export function CampaignScreen({ onGoToBattle }: { onGoToBattle?: () => void }) 
         </div>
         <div className="mt-2 text-[10px] text-dim">
           Зоны идут по порядку: {ZONES.slice(0, Math.max(1, Math.min(ZONES.length, s.zones))).map(z => z.name).join(" → ")}
+        </div>
+        <div className="mt-1 text-[10px] text-dim">
+          Цепочка: шаг {Math.min(chainStep(s) + (q ? 1 : 0), CHAIN.length)}/{CHAIN.length}
+          {q ? ` · «${q.title}» — ${ZONES[q.zone]?.name}, уровень ${q.level}` : " · сдана, дальше Бездна и походы"}
         </div>
       </div>
 

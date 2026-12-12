@@ -1537,6 +1537,15 @@ export interface ChainGoal {
 /** Камни заточки, которые цепочка сыпет игроку: ключи из RESOURCES. */
 export type ChainStone = "stone_common" | "stone_uncommon" | "stone_rare" | "stone_epic" | "stone_legendary";
 
+/** Награда шага цепочки: материалы, которые выдаются при сдаче. */
+export interface ChainReward {
+  gold?: number;
+  gems?: number;
+  sparks?: number;
+  potions?: number;
+  stones?: Partial<Record<ChainStone, number>>;
+}
+
 export interface ChainQuestDef {
   id: string;
   /** Акт, к которому привязан шаг: рамка наград и открытий вкладок. */
@@ -1550,13 +1559,7 @@ export interface ChainQuestDef {
   desc: string;
   flavor: string;
   goals: ChainGoal[];
-  reward: {
-    gold?: number;
-    gems?: number;
-    sparks?: number;
-    potions?: number;
-    stones?: Partial<Record<ChainStone, number>>;
-  };
+  reward: ChainReward;
   /** Индекс зоны, которая открывается после сдачи шага (ступени маршрута). */
   openZone?: number;
 }
@@ -1991,6 +1994,47 @@ export function chainZones(step: number): number {
 export function chainStartStep(level: number): number {
   const i = CHAIN.findIndex(q => q.level > level);
   return i < 0 ? CHAIN.length : i;
+}
+
+/**
+ * Повторный круг цепочки платит половину награды.
+ *
+ * Первый круг — это прогрессия: он проводит героя от первого уровня до 80-го и
+ * имеет право стоить пять часов. После престижа круг играется заново, но уровни
+ * и шмот герой не теряет, поэтому остаются только материалы — и платить их
+ * полностью означало бы дневную премию больше первой зарплаты.
+ *
+ * Замер (tools/chain.sim.ts, восемь сидов): первый круг — медиана 5.30 ч, повтор
+ * до урезания — 2.92 ч (2.56..3.11) при том же числе убийств, около 1600. То есть
+ * за час повтор давал в 1.8 раза больше первого. Половина возвращает ставку к
+ * паритету: после урезания повтор идёт 3.18 ч (2.61..3.42) — золота меньше,
+ * заточка медленнее — и это уже 0.8 ставки первого круга вместо 1.8.
+ */
+export const CHAIN_LOOP_REWARD_DIVISOR = 2;
+
+/** Множитель наград шага: 1 для первого круга, 1/2 — для каждого последующего. */
+export function chainRewardScale(prestigeCount: number): number {
+  return (prestigeCount || 0) > 0 ? 1 / CHAIN_LOOP_REWARD_DIVISOR : 1;
+}
+
+/**
+ * Награда шага с учётом круга. Считают её и клиент (CLAIM_CHAIN), и сервер
+ * (chainGrant): разойдись две формулы — потолок золота перестал бы совпадать с
+ * тем, что реально выдано, и честный сейв резался бы клампом.
+ */
+export function chainRewardOf(q: ChainQuestDef, prestigeCount: number): ChainReward {
+  const k = chainRewardScale(prestigeCount);
+  if (k === 1) return q.reward;
+  const half = (n: number) => Math.round(n * k);
+  const stones: Partial<Record<ChainStone, number>> = {};
+  for (const [key, v] of Object.entries(q.reward.stones ?? {})) stones[key as ChainStone] = half(v ?? 0);
+  return {
+    gold: half(q.reward.gold ?? 0),
+    gems: half(q.reward.gems ?? 0),
+    sparks: half(q.reward.sparks ?? 0),
+    potions: half(q.reward.potions ?? 0),
+    stones,
+  };
 }
 
 /**

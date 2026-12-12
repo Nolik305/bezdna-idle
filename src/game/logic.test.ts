@@ -4,7 +4,8 @@ import { GEAR_VERSION, itemStatRange } from "./equipment";
 import { LOGIN_REWARDS, CRAFT_RECIPES, FEATURE_NAMES, ZONE_RESOURCES, ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_ABYSS_PASS_STEP, chainZones, ACT_POINTS, UNLOCK, FEATURE_LEVELS, UNLOCK_SCHEMA, PATH_XP_KEEP, ZONE_MOB_LEVEL, activeSeasonalEvent, SEASONAL_EVENTS, sharpenChance, skillCost, EXPEDITION_MAX_TIER, EXPEDITION_RUNE_RECIPES, RUNES, expeditionDef, expeditionHpMult, expeditionDmgMult, expeditionGoldMult, expeditionXpMult, expeditionShardMult, PETS, petPowerMult, PET_LEVEL_CAP, PET_STAR_CAP, RARITY, affixCapAt, RUN_WAVES, RUN_SPAWN_GAP, BOSS_FREEZE_MULT, RUN_POTION_CHARGES, ZONES, PRESTIGE_CONFIG, PRESTIGE_BONUSES, INVITE_REWARD_GEMS, BP_XP_PER_KILL, BP_XP_PER_BOSS, battlePassXpNeed, BATTLE_PASS_CONFIG, TOURNAMENT_CONFIG, TOURNAMENT_TIERS, DUEL_TOKENS_MAX, BESTIARY_BONUSES, BESTIARY_STUDY_KILLS, BESTIARY_STUDY_GOLD, EXP_DAILY_FULL, EXP_DAILY_SOFT, PARTY_TICKETS_DAILY, JOURNAL, JOURNAL_BOOKS, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, RAID_ZONE_CLEARS, RAID_POINTS, RAID_HP_MULT, RAID_GOLD_CAP, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, abyssPassChance, raidMods, FARM_LOOP_START, FARM_LOOP_END, FARM_LOOP_END_ABYSS, POTION_CAP, XP_LEVEL_FLOOR, CLASSES, classOpen, SLOT_UP_MAX, PORTAL_MAX_DEPTH, OFFLINE_SHARE, OFFLINE_MIN_SEC, OFFLINE_CAP_SEC, sharpenGoldCost, sharpenStones, SETS, PORTAL_BASES, INV_CAP, PORTAL_SET_DROP_CHANCE, SKILLS, SKILL_LEVEL_CAP, autoCastMult, AUTO_CAST_MULT, critExpect, skillsFor, VULN_T, CDR_MIN_CD, PORTAL_RETREAT_PAY, PORTAL_DEATH_PAY, PORTAL_TIER_SHARDS, PORTAL_BLOOD_STEP, PORTAL_RECORD_GEMS, PORTAL_FOCUS_PAY, SPARK_KEY, ITEM_PLUS_MAX, ITEM_PLUS_FLAT_BONUS, ITEM_PLUS_DEF_BONUS, ITEM_PLUS_AFFIX_BONUS, itemPlusSparks, itemPlusGold, shopAbyssDepth,
   shopOffers, shopSeed, shopPeriod, SHOP_CARDS, SHOP_ROTATION_MS, plusMult, clampItemAffixes, fixItemName,
   AD_SLOTS, shopRefreshCost, SHOP_SPARK_GEM_COST, SHOP_ABYSS_GEM_BASE, SHOP_ABYSS_GEM_PER_DEPTH,
-  FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP } from "./data";
+  FARM_SPARK_DAILY_CAP, PORTAL_SPARK_DAILY_CAP, PORTAL_SPARK_FIRST_CLEAR, EXP_SPARK_DAILY_CAP,
+  chainRewardOf, CHAIN_LOOP_REWARD_DIVISOR } from "./data";
 import { newGame, reducer, emptyCampaign, getStats, godstoneBonus, migrateState, loadGame, saveGame, setSaveScope, getSaveKey, accrueOffline, mobLevel, xpLevelCut, actCleared, actClaimable, campaignReach, chainStep, chainQuest, chainReady, chainLevelGain, syncCampaignReach, clearedActs, currentAct, featureLockLabel, featureUnlocked, newFeatureUnlocks, itemPower, equipDelta, DEATH_WAVE_ROLLBACK, respawnTime, RESPAWN_PENALTY_CAP, spawnEnemy, spawnRunEnemy, runStats, genItem, genSetItem, genAbyssItem, portalIlvl, progressIlvl, todayStr, prestigeInfo, rollBattlePassSeason, rollTournamentSeason, getMetric, mitigationAt, mitigationVs, SATURATION, SLOTS, farmRates, offlineRates, raidBossKill, raidTier, abyssNeedsPass, combatDps, portalEntryCost, portalBloodChance, portalFocusDepth, currentShopOffers } from "./logic";
 import type { BaseSlot, ClassId, GameState, Item } from "./types";
 
@@ -3325,6 +3326,25 @@ describe("цепочка квестов: шаг, пол уровня и ступ
     expect(chainStep(after)).toBe(1);
     // Счётчики живут только внутри активного шага: следующий начинается с нуля.
     expect(after.chain.kills).toEqual({});
+  });
+
+  it("повторный круг платит вдвое: дневная премия, а не вторая зарплата", () => {
+    // Ветеран после престижа: пол уровня уже выбран, остаются материалы — и они
+    // идут по половине ставки. Первый круг при этом не тронут вовсе.
+    for (const q of CHAIN) {
+      expect(chainRewardOf(q, 0)).toEqual(q.reward);
+      const two = chainRewardOf(q, 1);
+      expect(two.gold ?? 0).toBe(Math.round((q.reward.gold ?? 0) / CHAIN_LOOP_REWARD_DIVISOR));
+      expect(two.gems ?? 0).toBe(Math.round((q.reward.gems ?? 0) / CHAIN_LOOP_REWARD_DIVISOR));
+    }
+    const veteran = ready(0, MAX_HERO_LEVEL);
+    const again = { ...veteran, prestige: { ...veteran.prestige, count: 1 } };
+    const full = reducer(veteran, { type: "CLAIM_CHAIN" });
+    const half = reducer(again, { type: "CLAIM_CHAIN" });
+    expect(full.hero.gold - veteran.hero.gold).toBe(CHAIN[0].reward.gold ?? 0);
+    expect(half.hero.gold - again.hero.gold).toBe(Math.round((CHAIN[0].reward.gold ?? 0) / CHAIN_LOOP_REWARD_DIVISOR));
+    expect(half.hero.level).toBe(MAX_HERO_LEVEL);
+    expect(chainStep(half)).toBe(1);
   });
 
   it("пол не откатывает переросшего героя", () => {

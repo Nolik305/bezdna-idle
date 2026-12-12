@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isProgressSafe, getOfflineIncome, maxGains, chainGrant, chainStepsForKills, confirmedActClaims, sanitizeRaid, auditProgress, saveWindowSec, HEAL_CATCHUP_SEC } from "./state-simulator.ts";
 import { newGame, reducer, getStats, farmRates } from "../src/game/logic.ts";
-import { ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
+import { ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, CHAIN_LOOP_REWARD_DIVISOR, MAX_HERO_LEVEL, RAID_MAX_TIER, RAID_TIERS_PER_DAY, RAID_POINTS, ABYSS_PASS_DAILY_CAP, POTION_CAP, ZONES } from "../src/game/data.ts";
 import type { GameState } from "../src/game/types.ts";
 
 function tick(s: GameState, dt = 0.1): GameState {
@@ -280,6 +280,10 @@ describe("chainGrant: пол уровня выдаёт сервер, а не с�
     chain: { step, kills: {} },
     hero: { ...prev.hero, level },
   });
+  /** Тот же сейв, но уже после N престижей: цепочка идёт повторным кругом. */
+  const looped = (prev: GameState, count: number): GameState => ({
+    ...prev, prestige: { ...prev.prestige, count },
+  });
   const goldOf = (steps: number): number =>
     CHAIN.slice(0, steps).reduce((n, q) => n + (q.reward.gold ?? 0), 0);
 
@@ -312,6 +316,21 @@ describe("chainGrant: пол уровня выдаёт сервер, а не с�
   it("престиж не откатывает потолок: уровень герой не теряет", () => {
     const prev = steppedPrev(CHAIN.length, CHAIN_KILLS_PER_STEP * CHAIN.length);
     expect(chainGrant(prev, claimed(prev, 0, 1))).toEqual({ level: 0, gold: 0, gems: 0 });
+  });
+
+  it("повторный круг: потолок золота следует за урезанной выдачей", () => {
+    // На повторном круге клиент получает половину (CHAIN_LOOP_REWARD_DIVISOR).
+    // Потолок, посчитанный по полной ставке, разрешал бы сейву золота больше, чем
+    // цепочка реально выдала, — две формулы обязаны совпадать.
+    const first = steppedPrev(0, CHAIN_KILLS_PER_STEP);
+    const full = chainGrant(first, claimed(first, 1, CHAIN[0].level));
+    const again = looped(first, 1);
+    const half = chainGrant(again, claimed(again, 1, CHAIN[0].level));
+    expect(half.gold).toBe(Math.round((CHAIN[0].reward.gold ?? 0) / CHAIN_LOOP_REWARD_DIVISOR));
+    expect(half.gems).toBe(Math.round((CHAIN[0].reward.gems ?? 0) / CHAIN_LOOP_REWARD_DIVISOR));
+    expect(half.gold).toBeLessThan(full.gold);
+    // Пол уровня от круга не зависит: его авторизуют убийства, а не престиж.
+    expect(half.level).toBe(full.level);
   });
 
   it("chainStepsForKills растёт с банком убийств и упирается в конец цепочки", () => {

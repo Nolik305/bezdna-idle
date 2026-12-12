@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useGame } from "../game/useGame";
-import { CHAIN, SHARPEN_STONES, ZONES, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, ROMAN, type QuestDef, type ContractReward, type ChainQuestDef } from "../game/data";
+import { CHAIN, SHARPEN_STONES, ZONES, DAILIES, WEEKLIES, ACHS, SHOP, SHOP_ROTATION_MS, shopRefreshCost, VIP_LEVELS, CONTRACT_BOARD_BONUS, CONTRACT_WEEK_BONUS, ROMAN, chainRewardOf, type QuestDef, type ContractReward, type ChainQuestDef } from "../game/data";
 import { fmt, getMetric, saveGame, currentShopOffers, boardOf, rewardText, chainStep, chainQuest, chainReady, chainGoalDone, chainGoalLabel, chainLevelGain } from "../game/logic";
 import { Bar, Icon, SectionTitle } from "./bits";
 import { AdButton } from "./AdButton";
@@ -115,8 +115,9 @@ function ContractBoard({ period }: { period: "daily" | "weekly" }) {
 }
 
 /** Награды шага: золото, кристаллы, искры, зелья, камни заточки. */
-function ChainRewards({ q }: { q: ChainQuestDef }) {
-  const r = q.reward;
+function ChainRewards({ q, prestigeCount }: { q: ChainQuestDef; prestigeCount: number }) {
+  // Повторный круг показывает ту же долю, что реально выдаст CLAIM_CHAIN.
+  const r = chainRewardOf(q, prestigeCount);
   return (
     <div className="flex flex-wrap items-center gap-2 justify-end text-[11px] font-bold">
       {r.gold && <span className="text-gold flex items-center gap-0.5"><Icon n="coin" className="w-3.5 h-3.5" filled />{fmt(r.gold)}</span>}
@@ -166,7 +167,10 @@ function ChainPanel() {
                 {q.flavor && <div className="text-[10px] text-dim/70 italic mt-0.5">«{q.flavor}»</div>}
               </div>
               <div className="shrink-0 text-right">
-                <ChainRewards q={q} />
+                <ChainRewards q={q} prestigeCount={s.prestige.count} />
+                {s.prestige.count > 0 && (
+                  <div className="text-[10px] text-dim mt-0.5">повторный круг: награды вдвое</div>
+                )}
                 {gain > 0 && <div className="text-[11px] text-gold font-bold mt-1">уровень {q.level} (+{gain})</div>}
                 <div className="flex gap-1.5 justify-end mt-1">
                   {s.battle.zone !== q.zone && s.zones > q.zone && (

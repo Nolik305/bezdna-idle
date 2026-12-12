@@ -4,7 +4,7 @@
  * Сервер — единственный авторитетный источник истины для финальных статов.
  */
 import { getStats, farmRates, offlineRates, xpNeed, actCleared, campaignReach, chainStep } from "../src/game/logic.ts";
-import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, PASSIVE_EXCLUDES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
+import { OFFLINE_CAP_SEC, MAX_HERO_LEVEL, ACTS, CHAIN, CHAIN_ACT_STEPS, CHAIN_KILLS_PER_STEP, chainRewardOf, RAID_MAX_TIER, RAID_TIERS_PER_DAY, ACT_POINTS, RAID_POINTS, ABYSS_PASS_DAILY_CAP, ZONES, FARM_LOOP_END_ABYSS, POTION_CAP, PORTAL_MAX_DEPTH, EXPEDITION_MAX_TIER, PASSIVES, PASSIVE_EXCLUDES, JOURNAL, SKILLS, SKILL_LEVEL_CAP, SKILL_ENHANCE_CAP, clampItemAffixes, type ActDef } from "../src/game/data.ts";
 import type { GameState, Item } from "../src/game/types.ts";
 import { getBalance } from "../src/game/balanceConfig.ts";
 
@@ -149,15 +149,27 @@ export function confirmedActClaims(prev: GameState | null, incoming: GameState):
  * Возвращает абсолютный потолок уровня и надбавки к золоту/гемам, 0 — если
  * выдавать нечего (например, после престижа цепочка пошла заново, а уровень герой
  * не потерял — тогда потолок держит прошлый уровень).
+ *
+ * Материалы повторного круга считаются тем же множителем, что и на клиенте
+ * (chainRewardOf): потолок по полной ставке разрешал бы сейву золота больше, чем
+ * цепочка ему реально выдала.
  */
 export function chainGrant(prev: GameState | null, incoming: GameState): { level: number; gold: number; gems: number } {
   const from = prev ? chainStep(prev) : 0;
   const bank = prev ? Number(prev.totals?.kills) || 0 : Number(incoming?.totals?.kills) || 0;
   const to = Math.min(chainStep(incoming), chainStepsForKills(bank));
   if (to <= from) return { level: 0, gold: 0, gems: 0 };
+  // Круг берётся из incoming: пока to > from, престижа внутри окна не было и
+  // счётчик совпадает с прошлым сейвом, а при первом сейве (prev === null) возраст
+  // аккаунта несёт именно incoming.
+  const loops = Number(incoming?.prestige?.count) || 0;
   let gold = 0;
   let gems = 0;
-  for (let i = from; i < to; i++) { gold += CHAIN[i].reward.gold ?? 0; gems += CHAIN[i].reward.gems ?? 0; }
+  for (let i = from; i < to; i++) {
+    const r = chainRewardOf(CHAIN[i], loops);
+    gold += r.gold ?? 0;
+    gems += r.gems ?? 0;
+  }
   return { level: Math.min(MAX_HERO_LEVEL, CHAIN[to - 1].level), gold, gems };
 }
 

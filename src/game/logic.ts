@@ -18,6 +18,7 @@ import {
   JOURNAL, MAX_HERO_LEVEL, ZONE_FULL_CLEARS, ZONE_REPLAY_XP, journalModLabel,
   ACTS, UNLOCK, FEATURE_LEVELS, FEATURE_NAMES, ROMAN, UNLOCK_SCHEMA, type ActDef,
   CHAIN, CHAIN_ACT_STEPS, CHAIN_ABYSS_PASS_STEP, CHAIN_METRIC_LABELS, chainZones, chainStartStep,
+  chainRewardOf,
   type ChainQuestDef, type ChainGoal,
   RAID_MAX_TIER, RAID_ZONE_CLEARS, RAID_POINTS, ACT_POINTS, ABYSS_ZONE, ABYSS_PASS_DAILY_CAP, raidMods, abyssPassChance,
   FARM_BLOOD_CHANCE, BLOOD_DAILY_CAP, FARM_SHARD_DAILY_CAP, HERO_ATLAS_CAP, POTION_CAP, VULN_T, CDR_MIN_CD,
@@ -3772,7 +3773,9 @@ export function reducer(s: GameState, a: Action): GameState {
       if (!q || !chainReady(s)) return s;
       const step = chainStep(s);
       const st = { ...s, hero: { ...s.hero }, totals: { ...s.totals }, resources: { ...s.resources } };
-      const r = q.reward;
+      // Повторный круг платит половину: уровень-пол уже выбран, а материалы шли бы
+      // полностью — дневная премия дороже первой зарплаты (см. CHAIN_LOOP_REWARD_DIVISOR).
+      const r = chainRewardOf(q, s.prestige.count);
       const notes: string[] = [];
       if (r.gold) { st.hero.gold += r.gold; st.totals.goldEarned += r.gold; notes.push(`+${fmt(r.gold)} золота`); }
       if (r.gems) { st.hero.gems += r.gems; notes.push(`+${r.gems} крист.`); }
@@ -4510,9 +4513,10 @@ export function reducer(s: GameState, a: Action): GameState {
         daily: { ...s.daily, prestigeDate: todayStr() },
         zoneClears: {},
         // Цепочка играется заново: уровни и шмот герой не теряет, поэтому второй
-        // круг короче первого — замер balance.sim: все 48 шагов закрываются меньше
-        // чем за два часа. Награды актов остаются разовыми (campaign.claimed
-        // переживает сброс).
+        // круг короче первого — замер chain.sim: 3.18 ч против 5.30 ч у первого.
+        // Материалы при этом платятся вдвое (CHAIN_LOOP_REWARD_DIVISOR), иначе
+        // сброс раз в сутки становился бы конвейером на полную ставку. Награды
+        // актов остаются разовыми (campaign.claimed переживает сброс).
         chain: { step: 0, kills: {} },
         expeditionDepth: 1,
         portalDepth: 1,

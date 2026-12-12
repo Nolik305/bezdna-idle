@@ -20,8 +20,12 @@ import type { Action, GameState } from "../src/game/types";
  * Политика: ферма в зоне активного шага, билд на очках, которые платит сама
  * цепочка (пассивки, навыки, атлас, алтарь), заточка и точка предмета на выданных
  * камнях и искрах, крафт камней заточки из руды и кости, плюс ежедневные/
- * недельные/Летопись. Забегов и престижа нет: они уводят героя с фермы, а мерить
- * нужно именно темп цепочки.
+ * недельные/Летопись. Забегов нет: они уводят героя с фермы, а мерить нужно
+ * именно темп цепочки.
+ *
+ * После сдачи всех 48 шагов прогон делает престиж и доигрывает круг заново:
+ * отношение «первый круг / повтор» — знаменатель CHAIN_LOOP_REWARD_DIVISOR,
+ * поэтому оно меряется здесь, а не берётся на глаз.
  *
  * Два места, где политика легко врёт, и оба платят за это тупиком замера:
  *  - главарь призывается только когда его просит цель. Иначе герой будит босса,
@@ -237,6 +241,8 @@ interface RunRec {
   seed: number;
   steps: StepRec[];
   seconds: number;
+  /** Секунд повторного круга после престижа: 0 — второй круг не сдался. */
+  loop2Seconds: number;
   kills: number;
   level: number;
   stuck: boolean;
@@ -296,6 +302,26 @@ function runChain(seed: number, verbose: boolean): RunRec {
     }
   }
 
+  // Второй круг: престиж и повтор цепочки с сохранённым шмотом и уровнем. Нужен
+  // как знаменатель CHAIN_LOOP_REWARD_DIVISOR — повтор платит половину награды
+  // именно потому, что закрывает те же 48 шагов быстрее первого.
+  let loop2Seconds = 0;
+  if (doneAt > 0) {
+    const s2 = act(s, { type: "PRESTIGE_DO" });
+    if (s2.prestige.count > s.prestige.count) {
+      let cur = s2;
+      for (let i = 1; i <= totalTicks; i++) {
+        const t = i * DT;
+        cur = act(cur, { type: "TICK", dt: DT });
+        cur = applyPolicy(cur, t);
+        if (chainReady(cur)) {
+          cur = act(cur, { type: "CLAIM_CHAIN" });
+          if (chainStep(cur) >= CHAIN.length) { loop2Seconds = t; break; }
+        }
+      }
+    }
+  }
+
   Math.random = realRandom;
   const stuck = doneAt === 0;
   if (verbose && stuck) {
@@ -310,7 +336,7 @@ function runChain(seed: number, verbose: boolean): RunRec {
       ` · искры ${s.resources[SPARK_KEY] || 0}, камни ${SHARPEN_STONES.reduce((n, d) => n + (s.resources[d.key] || 0), 0)}, золото ${Math.round(s.hero.gold)}`,
     );
   }
-  return { seed, steps, seconds: doneAt, kills: s.totals.kills, level: s.hero.level, stuck };
+  return { seed, steps, seconds: doneAt, loop2Seconds, kills: s.totals.kills, level: s.hero.level, stuck };
 }
 
 const median = (xs: number[]) => {
@@ -332,6 +358,18 @@ it("цепочка сдаётся быстрым игроком за часы, �
 
   const stuck = runs.filter(r => r.stuck);
   expect(stuck, `цепочка застряла на сидах ${stuck.map(r => r.seed).join(",")}`).toHaveLength(0);
+
+  const loop2 = runs.map(r => r.loop2Seconds / 3600);
+  const missed = runs.filter(r => r.loop2Seconds === 0);
+  expect(missed, `второй круг не сдался на сидах ${missed.map(r => r.seed).join(",")}`).toHaveLength(0);
+  console.log(
+    `повторный круг: медиана ${median(loop2).toFixed(2)} ч против ${med.toFixed(2)} ч у первого` +
+    ` · разброс ${Math.min(...loop2).toFixed(2)}..${Math.max(...loop2).toFixed(2)} ч` +
+    ` · награда вдвое (CHAIN_LOOP_REWARD_DIVISOR)`,
+  );
+  // Повтор обязан быть короче первого: именно на этом соотношении стоит половина
+  // награды. Длиннее — значит константа перестала соответствовать замеру.
+  expect(median(loop2), "повторный круга не короче первого").toBeLessThan(med);
 
   expect(med, "темп цепочки вышел из заявленного окна").toBeGreaterThan(HOUR_FLOOR);
   expect(med).toBeLessThan(HOUR_CEIL);
